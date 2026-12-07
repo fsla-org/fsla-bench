@@ -85,7 +85,7 @@ Each target that stores keeps its samples at its own label (`records/fsla_bench/
 repository): a session at `@fsla_bench//measure:session_<group>_<arms>`, a memory pass at `memory_<group>` (each stored by the session program), a cross-commit verdict at `store_diff_<surface>`, through
 `fsla_devtools.results`. A
 session's samples are raw and ordered (round, rep, position); which bundle is the reference for a ratio is chosen when
-the records are read (`python -m fsla_devtools.results verdict --reference @baseline`), within a session.
+the records are read (`bazel run //:results -- verdict --reference @baseline`), within a session.
 
 ### Tests
 
