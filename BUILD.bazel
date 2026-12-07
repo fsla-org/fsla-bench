@@ -1,9 +1,8 @@
 """fsla-bench's root package: its checks and gate (the tracked tree beside them: fsla_bench/ and tests/ hold no BUILD
 file, so their files are this package's)."""
 
-load("@bench_env//:flags.bzl", "VENV")
-load("@fsla_devtools//bazel:defs.bzl", "bazel_version_test", "hermetic_test", "starlark_layout_test", "stub_test")
-load("//bazel:defs.bzl", "bench_python", "docrefs_test", "pytest_tier", "research_python", "stray_files_test", "tree_part", "tree_test")
+load("@bench_tree//:tree.bzl", "TRACKED")
+load("//bazel:defs.bzl", "bench_python", "pytest_tier", "repo_checks", "research_python", "tree_part")
 
 exports_files([
     "MODULE.bazel",
@@ -17,23 +16,7 @@ tree_part()
 
 filegroup(
     name = "tree",
-    srcs = [
-        ":tracked",
-        "//bazel:tracked",
-        "//fsla_bench:tracked",
-        "//fsla_bench/measure:tracked",
-        "//fsla_bench/models:tracked",
-        "//fsla_bench/mqar:tracked",
-        "//fsla_bench/mqar/analysis:tracked",
-        "//fsla_bench/mqar/experiments:tracked",
-        "//measure:tracked",
-        "//mqar:tracked",
-        "//tests:tracked",
-        "//tests/measure:tracked",
-        "//tests/models:tracked",
-        "//tests/mqar:tracked",
-        "//tests/results:tracked",
-    ],
+    srcs = ["//%s:tracked" % package for package in TRACKED],
 )
 
 #: what an MQAR cell's chunk and row read of the tree: the bench's package and its specs (`mqar/grids.bzl`)
@@ -54,39 +37,21 @@ filegroup(
     visibility = ["//measure:__pkg__"],
 )
 
-#: fsla's rule set (`pyproject.toml`'s `[tool.ruff]`: the selected rules, the 127-column limit and the blank-line family), one run over
-#: the bench package and its tests
-tree_test(
-    name = "ruff",
-    size = "small",
-    cmd = ["ruff", "check", "fsla_bench", "tests"],
-    data = [":tree"],
-)
-
-tree_test(
-    name = "declarations",
-    size = "small",
-    cmd = ["python3", "-m", "fsla_devtools.mirror", "--check"],
-    data = [":tree"],
-    git = True,
-)
-
-#: THE RULES' CHECK (fsla-devtools' `fsla_devtools.rules`): every rule and spec under docs/rules/ and docs/specs/ in its
-#: form, in its folder, its id its own, its guide held and each of its globs matching a tracked file
-tree_test(
-    name = "rules",
-    size = "small",
-    cmd = ["python3", "-m", "fsla_devtools.rules", "check"],
-    data = [":tree"],
-    git = True,
-)
-
-#: THE STRAY-FILE CHECK (fsla-devtools' `stray_files_test`, docs/rules/structure/ownership.md): every tracked file is named by a
-#: target or listed here with its reason
-stray_files_test(
-    name = "stray_files",
-    size = "small",
-    data = [":tree"],
+#: THE STANDARD CHECKS (fsla-devtools' `repo_checks`): the Bazel release (.bazelversion is the release fsla-devtools' shared pins are
+#: tested with), the front door stub (`bazel/bazel`, fsla-devtools' own file byte for byte: the pinned commit's), ruff (fsla's rule
+#: set: `pyproject.toml`'s `[tool.ruff]`, the selected rules, the 127-column limit and the blank-line family, one run over the
+#: bench package and its tests), the declarations, the rules, the doc references (every citation the docs make of the tree pinned
+#: and read: a dotted name resolves under the package and the tests), the Starlark layout (the tree's .bzl keep the standard layout
+#: -- bazel/defs.bzl only wraps and re-exports, each of the bench's own rules and extensions a file of bazel/private/), the
+#: stray files (every tracked file is named by a target or listed as an exemption) and THE HERMETIC CHECK: the gate's checks and
+#: the runs read whole -- no machine path, no machine tool but fsla-devtools' default allowlist's -- with the lockfile,
+#: `.bazelrc` and the repository rules' Starlark (`bazel/groups.bzl` among them); the measurements by the bench's bundle and the
+#: gate's sessions (their members: the attention reference's entries and the fsla bundles' exported ones), and the CPU test
+#: tiers. Not among them: the diffs (a verdict produces both commits' sides, so each is run on purpose) and the device tier (a
+#: machine that serves its needs alone builds it, and the check would skip)
+repo_checks(
+    docrefs = {"packages": {"fsla_bench": "", "tests": ""}},
+    ruff = ["fsla_bench", "tests"],
     exempt = {
         ".bazeliskrc": "the root's configuration",
         ".bazelrc": "the root's configuration",
@@ -106,64 +71,15 @@ stray_files_test(
         ".githooks/*": "the git hooks the front door wires into each checkout",
         ".github/**": "CI's workflow and declarations, read by GitHub and the declarations check",
     },
-)
-
-#: every citation the docs make of the tree pinned and read (fsla-devtools' `fsla_devtools.docrefs`): a dotted name
-#: resolves under the package and the tests
-docrefs_test(
-    name = "docrefs",
-    size = "small",
-    packages = {
-        "fsla_bench": "",
-        "tests": "",
-    },
-)
-
-#: .bazelversion is the Bazel release fsla-devtools' shared pins are tested with
-bazel_version_test(
-    name = "bazelversion",
-    version = ".bazelversion",
-)
-
-#: THE FRONT DOOR STUB (`bazel/bazel`) is fsla-devtools' own file, byte for byte: the pinned commit's
-stub_test(
-    name = "stub",
-    size = "small",
-    stub = "//bazel:bazel",
-)
-
-#: THE STARLARK LAYOUT LINT (fsla-devtools' `starlark_layout_test`): the tree's .bzl keep the standard layout --
-#: bazel/defs.bzl only wraps and re-exports, each of the bench's own rules and extensions a file of bazel/private/
-starlark_layout_test(
-    name = "starlark_layout",
-    size = "small",
-    venv = VENV,
-)
-
-#: THE HERMETIC CHECK (fsla-devtools' `hermetic_test`): the gate's checks and the runs read whole -- no machine path, no
-#: machine tool but fsla-devtools' default allowlist's -- with the lockfile, `.bazelrc` and the repository rules'
-#: Starlark (`bazel/groups.bzl` among them); the measurements by the bench's bundle and the gate's sessions (their members:
-#: the attention reference's entries and the fsla bundles' exported ones), and the CPU test tiers. Not among them: the
-#: diffs (a verdict produces both commits' sides, so each is run on purpose) and the device tier (a machine that serves
-#: its needs alone builds it, and the check would skip)
-hermetic_test(
-    name = "hermetic",
-    size = "small",
-    #: the bench's own allowlist: the runs it states, each with why
-    allowlist = "hermetic.json",
+    #: the bench's own allowlist: the runs it states, each with why; and the `.bazelrc` that sends every action to the router's
+    #: workers: its flags, every opt-out
+    hermetic = {"allowlist": "hermetic.json", "sandbox": True},
     targets = [
-        ":bazelversion",
         ":bench_python",
-        ":declarations",
-        ":docrefs",
-        ":stray_files",
         ":mqar_cells",
         ":mqar_cells_test",
         ":mqar_smoke",
         ":research_python",
-        ":ruff",
-        ":starlark_layout",
-        ":stub",
         "//tests/measure:test_sessions",
         "//tests/models:test_fsla",
         "//tests/mqar:cpu",
@@ -172,9 +88,6 @@ hermetic_test(
         "//measure:sessions",
         "//mqar:chain_smoke.rows",
     ],
-    #: and the `.bazelrc` that sends every action to the router's workers: its flags, every opt-out
-    sandbox = True,
-    venv = VENV,
 )
 
 #: THE RUNS (docs/guides/local-runs.md): each environment's interpreter, and the documented commands. A run that imports fsla

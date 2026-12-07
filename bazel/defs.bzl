@@ -1,6 +1,6 @@
 """fsla-bench's rules: fsla-devtools' generic and measurement rules, each handed this workspace's environment
-(`bench_env`) and tracked tree, the doc references (`docrefs_test`), and the runs on its two environments
-(`bench_python`, `research_python`, whose rule is `private/python_run.bzl`'s), and the MQAR cells' chunks and rows
+(`bench_env`) and tracked tree, the standard checks (`repo_checks`), and the runs on its two environments
+(`bench_python`, `research_python`: fsla-devtools' `tool_run`), and the MQAR cells' chunks and rows
 (`private/mqar.bzl`), each on the bench environment over the bench's package and the candidate fsla bundle, and the test
 tiers (`pytest_tier`). This file defines no rule (fsla-devtools' layout lint)."""
 
@@ -12,36 +12,31 @@ load(
     _device_session = "device_session",
     _diff_test = "diff_test",
     _diff_verdict = "diff_verdict",
-    _docrefs_test = "docrefs_test",
     _pytest_tier = "pytest_tier",
+    _repo_checks = "repo_checks",
     _results_store = "results_store",
-    _stray_files_test = "stray_files_test",
     _timing_bundle = "timing_bundle",
     _timing_entry = "timing_entry",
     _tree_part = "tree_part",
+    _tool_run = "tool_run",
     _tree_test = "tree_test",
 )
 load("@research_env//:flags.bzl", RESEARCH_VENV = "VENV")
 load(":private/mqar.bzl", "mqar_host_chunk", _mqar_chunk = "mqar_chunk", _mqar_row = "mqar_row")
-load(":private/python_run.bzl", "python_run")
 
 def tree_test(**kwargs):
     """A check over the tree's tracked files, the bench environment's tools on PATH."""
     _tree_test(venv = VENV, **kwargs)
 
-def stray_files_test(**kwargs):
-    """The stray-file check (fsla-devtools' `stray_files_test`): every tracked file is named by a target or listed as an exemption."""
-    _stray_files_test(venv = VENV, **kwargs)
-
 def tree_part(parts = {}):
     """This package's part of the tree: `tracked` and `tracked_python`."""
     _tree_part(TRACKED, parts)
 
-def docrefs_test(**kwargs):
-    """The doc references (fsla-devtools' `fsla_devtools.docrefs`), on the bench environment's interpreter, in the
-    checkout."""
-    _docrefs_test(python = Label("@bench_env//:python"), tool = Label("@docrefs//:docrefs.py"),
-                  anchor = Label("//:MODULE.bazel"), **kwargs)
+def repo_checks(docrefs, **kwargs):
+    """THE STANDARD CHECKS (fsla-devtools' `repo_checks`) on the bench environment, its doc references (`fsla_devtools.docrefs`) on
+    that environment's interpreter, in the checkout."""
+    _repo_checks(venv = VENV, docrefs = {"python": Label("@bench_env//:python"), "tool": Label("@docrefs//:docrefs.py"),
+                                          "anchor": Label("//:MODULE.bazel")} | docrefs, **kwargs)
 
 #: THE MEASUREMENT RULES (fsla-devtools' `bazel/defs.bzl`) on the bench environment: the bench's own bundle (the
 #: attention reference), its entries, the sessions over its and the fsla bundles' entries, the diffs across commits
@@ -80,13 +75,17 @@ def pytest_tier(name, data = None, candidate = True, **kwargs):
     _pytest_tier(name = name, venv = VENV, data = data or [Label("//:tree")],
                  pythonpath = {Label("@candidate//:tree"): "tree/_main"} if candidate else {}, **kwargs)
 
-def bench_python(**kwargs):
-    """A run on the bench environment (the fork's stack)."""
-    python_run(venv = VENV, **kwargs)
+#: the fsla bundle's tree the runs that import fsla read it from (`@candidate//:tree`): its root in the runfiles, never a checkout
+_FSLA = {Label("@candidate//:tree"): "tree/_main"}
 
-def research_python(**kwargs):
-    """A run on the research environment (the baselines' stack)."""
-    python_run(venv = RESEARCH_VENV, **kwargs)
+def bench_python(fsla = False, **kwargs):
+    """A run on the bench environment (the fork's stack), the checkout importable, and the candidate fsla bundle's tree after it
+    where the run imports fsla."""
+    _tool_run(venv = VENV, path = True, pythonpath = _FSLA if fsla else {}, **kwargs)
+
+def research_python(fsla = False, **kwargs):
+    """A run on the research environment (the baselines' stack), the checkout importable."""
+    _tool_run(venv = RESEARCH_VENV, path = True, pythonpath = _FSLA if fsla else {}, **kwargs)
 
 #: THE MQAR CELLS (`private/mqar.bzl`): over the bench's package and specs, and the candidate fsla bundle's tree
 _CELL = {"sources": [Label("//:mqar_package")], "fsla": Label("@candidate//:tree"), "venv": VENV}
