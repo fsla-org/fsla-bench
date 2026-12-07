@@ -29,6 +29,17 @@ dependencies = [
 include = ["fsla_bench*"]
 namespaces = false
 
+#: ONE RUFF RUN (`//:ruff`), fsla's rule set: E501 is the 127-column limit, and `preview` with `explicit-preview-rules` turns on
+#: only the blank-line family (E301-E306), which ruff gates behind preview, by its exact codes
+[tool.ruff]
+line-length = 127
+target-version = "py310"
+preview = true
+
+[tool.ruff.lint]
+explicit-preview-rules = true
+select = ["E", "F", "UP", "B", "SIM", "I", "C4", "E301", "E302", "E303", "E304", "E305", "E306"]
+
 [tool.pytest.ini_options]
 #: `-p no:cacheprovider`: it writes no `.pytest_cache` into the tree it runs in
 addopts = "-p no:cacheprovider"
