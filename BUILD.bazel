@@ -3,7 +3,7 @@ file, so their files are this package's)."""
 
 load("@bench_env//:flags.bzl", "VENV")
 load("@fsla_devtools//bazel:defs.bzl", "bazel_version_test", "hermetic_test", "starlark_layout_test", "stub_test")
-load("//bazel:defs.bzl", "bench_python", "docrefs_test", "research_python", "tree_part", "tree_test")
+load("//bazel:defs.bzl", "bench_python", "docrefs_test", "research_python", "stray_files_test", "tree_part", "tree_test")
 
 exports_files([
     "MODULE.bazel",
@@ -90,6 +90,33 @@ tree_test(
     git = True,
 )
 
+#: THE STRAY-FILE CHECK (fsla-devtools' `stray_files_test`, docs/rules/structure/ownership.md): every tracked file is named by a
+#: target or listed here with its reason
+stray_files_test(
+    name = "stray_files",
+    size = "small",
+    data = [":tree"],
+    exempt = {
+        ".bazeliskrc": "the root's configuration",
+        ".bazelrc": "the root's configuration",
+        ".bazelversion": "the root's configuration",
+        ".gitignore": "the root's configuration",
+        "pyproject.toml": "the root's configuration",
+        "requirements.in": "the root's configuration",
+        "requirements.lock": "the root's configuration",
+        "research.in": "the root's configuration",
+        "research.lock": "the root's configuration",
+        "LICENSE": "the licenses",
+        "**/README.md": "the READMEs",
+        "**/*.refs": "the doc references' pins, read by the docrefs check",
+        "docs/**": "docs/ is the repository's documentation",
+        "MODULE.bazel.lock": "Bazel's own lockfile, written by Bazel",
+        ".claude/**": "the agent files, read by Claude Code",
+        ".githooks/*": "the git hooks the front door wires into each checkout",
+        ".github/**": "CI's workflow and declarations, read by GitHub and the declarations check",
+    },
+)
+
 #: every citation the docs make of the tree pinned and read (fsla-devtools' `fsla_devtools.docrefs`): a dotted name
 #: resolves under the package and the tests
 docrefs_test(
@@ -138,6 +165,7 @@ hermetic_test(
         ":bench_python",
         ":declarations",
         ":docrefs",
+        ":stray_files",
         ":mqar_cells",
         ":mqar_cells_test",
         ":mqar_smoke",

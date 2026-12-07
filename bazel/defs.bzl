@@ -15,6 +15,7 @@ load(
     _docrefs_test = "docrefs_test",
     _pytest_tier = "pytest_tier",
     _results_store = "results_store",
+    _stray_files_test = "stray_files_test",
     _timing_bundle = "timing_bundle",
     _timing_entry = "timing_entry",
     _tree_part = "tree_part",
@@ -27,6 +28,10 @@ load(":private/python_run.bzl", "python_run")
 def tree_test(**kwargs):
     """A check over the tree's tracked files, the bench environment's tools on PATH."""
     _tree_test(venv = VENV, **kwargs)
+
+def stray_files_test(**kwargs):
+    """The stray-file check (fsla-devtools' `stray_files_test`): every tracked file is named by a target or listed as an exemption."""
+    _stray_files_test(venv = VENV, **kwargs)
 
 def tree_part(parts = {}):
     """This package's part of the tree: `tracked` and `tracked_python`."""
