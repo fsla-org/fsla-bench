@@ -5,7 +5,11 @@ load("@bench_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "bench_python", "pytest_tier", "repo_checks", "research_python", "tree_part")
 
 exports_files([
+    #: the hermetic check's inputs, which `//tests/mqar:hermetic` reads too
+    ".bazelrc",
     "MODULE.bazel",
+    "MODULE.bazel.lock",
+    "hermetic.json",
     "pyproject.toml",
     "requirements.lock",
     "research.lock",
@@ -17,6 +21,8 @@ tree_part()
 filegroup(
     name = "tree",
     srcs = ["//%s:tracked" % package for package in TRACKED],
+    #: the hermetic check's Starlark scan, which `//tests/mqar:hermetic` reads too
+    visibility = ["//tests/mqar:__pkg__"],
 )
 
 #: what an MQAR cell's chunk and row read of the tree: the bench's package and its specs (`mqar/grids.bzl`)
@@ -74,6 +80,12 @@ repo_checks(
     #: the bench's own allowlist: the runs it states, each with why; and the `.bazelrc` that sends every action to the router's
     #: workers: its flags, every opt-out
     hermetic = {"allowlist": "hermetic.json", "sandbox": True},
+    #: the aggregates the bench keeps (fsla-devtools' `aggregates`): each a test suite a run names, with why
+    aggregates = {
+        "measure/sessions.bzl:diffs": "`//measure:diffs` runs every cross-commit verdict's gate, each `manual` (a verdict builds both " +
+                                      "commits' sides, the fp64 oracle's among them): a pattern never reaches a manual test, so a tag " +
+                                      "cannot select them and the suite names them",
+    },
     targets = [
         ":bench_python",
         ":mqar_cells",
@@ -82,7 +94,6 @@ repo_checks(
         ":research_python",
         "//tests/measure:test_sessions",
         "//tests/models:test_fsla",
-        "//tests/mqar:cpu",
         "//tests/results:test_records",
         "//measure:bundle",
         "//measure:sessions",
@@ -116,22 +127,4 @@ pytest_tier(
     #: on the bench environment's interpreter, the candidate fsla bundle's tree on its import path (the specs' arms are built from fsla)
     cmd = ["python", "-m", "fsla_bench.mqar.cells", "check"],
     data = ["//fsla_bench:package"],
-)
-
-#: THE TEST TIERS (docs/guides/testing.md), a suite each of the per-file targets of `tests/<area>/`: the model and MQAR files run with no device visible, on the
-#: candidate fsla bundle's tree where a file imports fsla, and the kernel test, which trains a wiring on the CUDA op, is a device test that declares the architecture
-#: fsla's kernels are built for, routed there (a machine that serves none refuses it by name)
-test_suite(
-    name = "tests_models",
-    tests = ["//tests/models:test_fsla"],
-)
-
-test_suite(
-    name = "tests_mqar",
-    tests = ["//tests/mqar:cpu"],
-)
-
-test_suite(
-    name = "tests_kernel",
-    tests = ["//tests/mqar:test_mqar_grid_kernel"],
 )

@@ -1,18 +1,24 @@
 # Tests and the gate
 
 Tests run per area, each test FILE a target of its area's directory (`tests/<area>/BUILD.bazel`: `bazel test //tests/mqar:test_chunk`) over the files it
-reads, on the candidate fsla bundle's tree where it imports fsla (a file that does not, `test_mqar_determinism` and `test_sessions`, builds no bundle); a tier is the
-suite of an area's files (its `needs` route a device test, as a cell's chunk is routed):
+reads, on the candidate fsla bundle's tree where it imports fsla (a file that does not, `test_mqar_determinism` and `test_sessions`, builds no bundle). A run
+selects an area by its package and a device test by its tag (fsla-devtools' docs/guides/gate.md#the-tags: `gpu`, which its `needs` give it, as a cell's chunk
+is routed); no target groups tests (`//:aggregates`):
 
 ```bash
-bazel test //:tests_models --repo_env=FSLA_CANDIDATE=<fsla checkout>   # the model wrappers, with no device visible
-bazel test //:tests_mqar   --repo_env=FSLA_CANDIDATE=<fsla checkout>   # the MQAR grid, chain and analysis, no device visible
-bazel test //:tests_kernel --repo_env=FSLA_CANDIDATE=<fsla checkout>   # training on the CUDA op: a device tier, needs sm_90a
+bazel test //tests/models/... --repo_env=FSLA_CANDIDATE=<fsla checkout>                         # the model wrappers, with no device visible
+bazel test //tests/mqar/... --test_tag_filters=-gpu,-lint --repo_env=FSLA_CANDIDATE=<fsla checkout>   # the MQAR grid, chain and analysis, no device visible
+bazel test //... --build_tests_only --test_tag_filters=gpu --repo_env=FSLA_CANDIDATE=<fsla checkout>   # training on the CUDA op: needs sm_90a
+bazel test //... --build_tests_only --test_tag_filters=commit   # what the commit hook runs
 ```
 
-`//:tests_kernel` declares the architecture fsla's kernels are built for, so it runs on the first platform that has it
+`//tests/mqar:test_mqar_grid_kernel` declares the architecture fsla's kernels are built for, so it runs on the first platform that has it
 (a rented card, held by its platform) and a machine that serves none refuses it by name; `--test_filter` selects tests
-within a tier.
+within a file.
+
+The commit hook (`.githooks/pre-commit`, fsla-devtools' `bazel/bazel --pre-commit`) runs the content tripwire over the staged diff and then the
+checks tagged `commit` -- the Bazel release, the stub, the declarations, the rules, the Starlark layout and the aggregates -- and refuses the commit
+where either fails, naming each failing check and the command that reruns it.
 
 The gate is `bazel test --config=gate //...` (the config fsla-devtools ships in `bazel/gate.bazelrc`, which its front door reads; this
 repository's own need, the candidate, is named on the command: `--repo_env=FSLA_CANDIDATE=<fsla checkout>`), the whole graph less what needs a device, which

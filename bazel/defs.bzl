@@ -12,6 +12,7 @@ load(
     _device_session = "device_session",
     _diff_test = "diff_test",
     _diff_verdict = "diff_verdict",
+    _package_hermetic_test = "package_hermetic_test",
     _pytest_tier = "pytest_tier",
     _repo_checks = "repo_checks",
     _results_store = "results_store",
@@ -31,6 +32,11 @@ def tree_test(**kwargs):
 def tree_part(parts = {}):
     """This package's part of the tree: `tracked` and `tracked_python`."""
     _tree_part(TRACKED, parts)
+
+def package_hermetic_test(**kwargs):
+    """THE HERMETIC CHECK OF A PACKAGE'S TESTS (fsla-devtools' `package_hermetic_test`), the last call of its BUILD file, on the
+    bench environment against the bench's allowlist."""
+    _package_hermetic_test(venv = VENV, allowlist = Label("//:hermetic.json"), sandbox = True, tags = ["lint"], **kwargs)
 
 def repo_checks(docrefs, **kwargs):
     """THE STANDARD CHECKS (fsla-devtools' `repo_checks`) on the bench environment, its doc references (`fsla_devtools.docrefs`) on

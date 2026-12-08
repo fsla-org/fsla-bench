@@ -7,7 +7,7 @@
   at 8 and 4 threads differ in 9 weights, at 8 and 8 in none), and a CI runner's count is not the bit-for-bit claim's
   to depend on (CI run 46800343626, whole and chained differing in 12 weights, passed on its rerun).
 - A fault (the device lost) is no refusal: it is raised, so the chunk exits non-zero and nothing is cached.
-`bazel test //:tests_mqar --repo_env=FSLA_CANDIDATE=PATH --test_filter=test_chunk`"""
+`bazel test //tests/mqar:test_chunk --repo_env=FSLA_CANDIDATE=PATH`"""
 from __future__ import annotations
 
 import copy
