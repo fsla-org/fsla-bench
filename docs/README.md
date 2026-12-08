@@ -10,6 +10,6 @@ Docs are three kinds, and a fact is stated once, by the doc that owns it:
 - [`guides/`](guides/) -- how to do a thing properly: [local runs](guides/local-runs.md) and [the tests and the
   gate](guides/testing.md).
 
-The rules hook shows an agent every rule and spec of a file a tool call references, on any tool call, once a file a session; `python -m fsla_devtools.rules for PATH`
+The rules hook shows an agent every rule and spec of a file a tool call uses as a parameter, on any tool call, whole and once a file a session, in slices the harness delivers whole; `python -m fsla_devtools.rules for PATH`
 lists them. Each repository's docs hold its current state only: what was removed, and why, is in commit messages, and what
 is planned is outside the repository.
