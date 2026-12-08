@@ -43,4 +43,4 @@ select = ["E", "F", "UP", "B", "SIM", "I", "C4", "E301", "E302", "E303", "E304",
 [tool.pytest.ini_options]
 #: `-p no:cacheprovider`: it writes no `.pytest_cache` into the tree it runs in
 addopts = "-p no:cacheprovider"
-markers = ["kernel: trains on the CUDA op, so it runs in the device tier (`//:tests_kernel`) and the CPU tiers leave it out"]
+markers = ["kernel: trains on the CUDA op, so it runs in the device test (`//tests/mqar:test_mqar_grid_kernel`, tagged `gpu`) and the CPU tests leave it out"]

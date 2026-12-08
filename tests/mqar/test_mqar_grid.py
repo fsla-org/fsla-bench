@@ -52,8 +52,9 @@ def test_every_wiring_constructs(wiring):
 @pytest.mark.parametrize("wiring", ["fsla-arm1-densread-sparsewrite", "fsla-arm3-levelsplit",
                                     "fsla-d1-dense"])
 def test_canonical_wirings_train_on_the_kernel(wiring):
-    """Forward and backward on the CUDA op at the grid's own geometry: the `kernel` tier (`//:tests_kernel`, a device
-    tier on the architecture fsla's kernels are built for), which a CPU tier leaves out."""
+    """Forward and backward on the CUDA op at the grid's own geometry: the `kernel` test
+    (`//tests/mqar:test_mqar_grid_kernel`, a device test on the architecture fsla's kernels are built for, tagged `gpu`),
+    which a CPU test leaves out."""
     import torch
 
     assert torch.cuda.is_available(), "the kernel tier runs on a device"
