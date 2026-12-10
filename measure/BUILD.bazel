@@ -6,8 +6,9 @@ fsla bundles and the attention reference, and the diffs across the two commits (
     bazel test //measure:diffs --repo_env=FSLA_CANDIDATE=PATH                     # the verdicts across the commits
 """
 
+load("@bench_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "timing_bundle", "tree_part")
-load(":sessions.bzl", "diffs", "flash_entries", "sessions")
+load(":sessions.bzl", "diff", "diffs", "flash", "gate_sessions", "labels", "memory", "sessions", "store_diff")
 
 #: the root's hermetic check reads the bundle and the gate groups' sessions
 package(default_visibility = ["//:__pkg__", "//tests/measure:__pkg__"])
@@ -19,10 +20,40 @@ timing_bundle(
     data = ["//:measure_bundle"],
 )
 
-flash_entries()
+flash(name = "flash")
 
-sessions()
+sessions(
+    name = "session",
+    workspace = module_name(),
+)
 
-diffs()
+memory(
+    name = "memory",
+    workspace = module_name(),
+)
 
-tree_part()
+#: the gate groups' session programs
+gate_sessions(name = "sessions")
+
+#: THE STORED LABELS, every session's and memory pass's, which a test holds to the store's form
+labels(
+    name = "session_labels",
+    prefix = "@%s//%s" % (module_name(), package_name()),
+)
+
+diff(name = "diff")
+
+store_diff(
+    name = "store_diff",
+    workspace = module_name(),
+)
+
+#: kept for the verdicts' gates, each `manual` (see the root `aggregates`)
+diffs(name = "diffs")
+
+#: this package's part of the tree the checks read
+tree_part(
+    name = "tracked",
+    srcs = TRACKED[package_name()],
+    visibility = ["//:__pkg__"],
+)

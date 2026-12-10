@@ -1,10 +1,12 @@
 """THE MEASUREMENT SUITE'S GROUPS and the attention reference its bundle carries."""
 
+load("@bench_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
 
-package(default_visibility = ["//visibility:public"])
-
-exports_files(glob(["*.py"]))
+exports_files(
+    glob(["*.py"]),
+    visibility = ["//:__subpackages__"],
+)
 
 #: this directory's files, with the directories its modules import
 filegroup(
@@ -13,7 +15,12 @@ filegroup(
     data = [
         "//fsla_bench:files",
     ],
+    visibility = ["//:__subpackages__"],
 )
 
 #: this package's part of the tree the checks read
-tree_part()
+tree_part(
+    name = "tracked",
+    srcs = TRACKED[package_name()],
+    visibility = ["//:__pkg__"],
+)

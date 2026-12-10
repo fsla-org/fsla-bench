@@ -1,5 +1,5 @@
 """THE BENCH'S MQAR RECORDS: every cell's row, stored through `fsla_devtools.results` by its grid's store target
-(`mqar/grids.bzl`'s `results_store`, at `@fsla_bench//mqar:<grid>[.<tier>]`): one sample a row, whose semantics are the
+(`mqar/grids.bzl`'s `results_store`, at `@fsla_bench//mqar:grid.<config>[.<tier>]`): one sample a row, whose semantics are the
 row's file and the digests of what produced it (the bench's package and specs, the fsla bundle's tree), so a cell is
 stored once for the code that trained it and again when that code moves. A reading (`rows`) takes one bench config's
 successful samples at every one of its labels (its tiers', its other architectures'), the newest ok row per run id.
@@ -15,8 +15,9 @@ MQAR = "@fsla_bench//mqar:"
 
 
 def grid_of(label: str) -> str:
-    """The config a grid store's label names (`@fsla_bench//mqar:graph_grid.sm_90a.decoupling` -> graph_grid)."""
-    return label.removeprefix(MQAR).split(".", 1)[0]
+    """The config a grid store's label names (`@fsla_bench//mqar:grid.graph_grid.sm_90a.decoupling` -> graph_grid); a label
+    with no `grid.` prefix names its config first (`@fsla_bench//mqar:graph_grid.sm_90a.decoupling`)."""
+    return label.removeprefix(MQAR).removeprefix("grid.").split(".", 1)[0]
 
 
 def rows(bench: str, config: str | None = None, root: Path | str | None = None) -> list[dict]:

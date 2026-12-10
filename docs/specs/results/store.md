@@ -11,7 +11,7 @@ guide: docs/guides/local-runs.md
 
 Every result is stored through `fsla_devtools.results` (fsla-devtools' store), in the data repository fsla-results (the
 checkout the dev config's `store.root` names), at the label of the target that produced it: each grid's rows at its
-store target's (`@fsla_bench//mqar:<config>`, `<config>.<tier>`, `<config>.<arch>...`: `fsla_bench/results.py`), one
+store target's (`@fsla_bench//mqar:grid.<config>`, `grid.<config>.<tier>`, `grid.<config>.<arch>...`: `fsla_bench/results.py`), one
 sample a row whose semantics are its file and the digests of what produced it (the bench's package and specs, the
 candidate's tree), stored once for that code; and the measurement suite at each storing target's own label
 (`@fsla_bench//measure:session_<group>_<arms>`, `memory_<group>`, `store_diff_<surface>`). Failures are

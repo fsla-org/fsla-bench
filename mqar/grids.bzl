@@ -1,12 +1,12 @@
 """THE MQAR GRIDS AS TARGETS, declared from their manifests (`@mqar_cells//:cells.bzl`, `fsla_bench/mqar/cells.py`).
 
-For each grid (a spec, or the seed confirmation) and each architecture its `graph.archs` names -- the first the
-unsuffixed targets', each other's `<config>.<arch>` -- and each cell (its run_id):
+For each grid (a spec, or the seed confirmation; `<grid>` is `<name>.<config>`, `<name>` the macro's) and each architecture its
+`graph.archs` names -- the first the unsuffixed targets', each other's `<config>.<arch>` -- and each cell (its run_id):
 
-    <grid>/<run_id>.c<k>   chunk k of the cell's K, a device action routed by its needs ([arch], with gpu_exclusive
+    <grid>-<run_id>.c<k>   chunk k of the cell's K, a device action routed by its needs ([arch], with gpu_exclusive
                            where the spec asks) with its timeout (the manifest's, from the chunk's expected length),
                            chunk k-1 its input; `cpu` is Bazel's host platform, no device
-    <grid>/<run_id>        the cell's row, from its last chunk
+    <grid>-<run_id>        the cell's row, from its last chunk
 and for the grid and each of its tiers:
     <grid>[.<tier>]        `bazel build` trains what is not cached and stores every row at its own label (results_store,
                            through the store step)
@@ -16,13 +16,18 @@ and for the grid and each of its tiers:
 Every target is manual: a grid is trained on purpose, never by a pattern.
 """
 
+load("@bench_env//:flags.bzl", "VENV")
+load("@fsla_devtools//bazel:defs.bzl", "device_routing", "results_store")
 load("@mqar_cells//:cells.bzl", "GRIDS")
-load("//bazel:defs.bzl", "mqar_chunk", "mqar_row", "results_store")
+load("//bazel:defs.bzl", "mqar_chunk", "mqar_host_chunk", "mqar_row")
 
 #: the architecture of a grid with no device: its chunks run on Bazel's host platform
 CPU = "cpu"
 
-def _grid(name, manifest, arch):
+#: what an MQAR cell's chunk and row read of the tree: the bench's package and its specs, and the candidate fsla bundle's tree
+_CELL = {"sources": [Label("//:mqar_package")], "fsla": Label("@candidate//:tree"), "venv": VENV}
+
+def _grid(name, manifest, arch, workspace, visibility):
     graph = manifest["graph"]
     needs = [] if arch == CPU else [arch] + (["gpu_exclusive"] if graph["exclusive"] else [])
     rows, lasts = {}, []
@@ -31,12 +36,17 @@ def _grid(name, manifest, arch):
                   "seed": cell.get("seed", 0), "tags": ["manual"]}
         before = None
         for k in range(1, cell["chunks"] + 1):
-            chunk = "%s/%s.c%d" % (name, run_id, k)
-            mqar_chunk(name = chunk, needs = needs, chunk = k, of = cell["chunks"], per = cell["chunk_epochs"],
-                       before = before, timeout_s = cell["timeout_s"], **common)
+            chunk = "%s-%s.c%d" % (name, run_id, k)
+            kwargs = dict(chunk = k, of = cell["chunks"], per = cell["chunk_epochs"], before = before,
+                          timeout_s = cell["timeout_s"], **common)
+            if needs:
+                #: a device action routed by its needs, its stated timeout a minute past its own watchdog's
+                mqar_chunk(name = chunk, **(device_routing(chunk, needs, cell["timeout_s"] + 60) | _CELL | kwargs))
+            else:
+                mqar_host_chunk(name = chunk, **(_CELL | kwargs))
             before = ":" + chunk
-        mqar_row(name = "%s/%s" % (name, run_id), last = before, **common)
-        rows[run_id] = ":%s/%s" % (name, run_id)
+        mqar_row(name = "%s-%s" % (name, run_id), **(_CELL | dict(last = before, **common)))
+        rows[run_id] = ":%s-%s" % (name, run_id)
         lasts.append(before)
     groups = {name: sorted(rows.values())}
     for tier, ids in manifest["tiers"].items():
@@ -45,13 +55,20 @@ def _grid(name, manifest, arch):
         if not members:
             continue  #: a tier the manifest refused declares no cell, so no store
         #: the root package's hermetic check reads a grid's rows (its store target is compatible only where a store is)
-        native.filegroup(name = group + ".rows", srcs = members, tags = ["manual"], visibility = ["//:__pkg__"])
-        results_store(name = group, src = ":%s.rows" % group, inputs = ["//:mqar_package", "@candidate//:tree"],
-                      tags = ["manual"], visibility = ["//:__pkg__"])
-    native.filegroup(name = name + ".best", srcs = lasts, tags = ["manual"])
+        native.filegroup(name = group + ".rows", srcs = members, tags = ["manual"], visibility = visibility)
+        results_store(name = group, src = ":%s.rows" % group, inputs = [Label("//:mqar_package"), Label("@candidate//:tree")],
+                      tags = ["manual"], visibility = visibility, workspace = workspace, venv = VENV,
+                      python = Label("@bench_env//:python"))
+    native.filegroup(name = name + ".best", srcs = lasts, tags = ["manual"], visibility = visibility)
 
-def grids():
-    """Every grid's targets, at each architecture its manifest names."""
+def _grids_impl(name, visibility, workspace):
     for config, manifest in sorted(GRIDS.items()):
         for i, arch in enumerate(manifest["graph"]["archs"]):
-            _grid(config if i == 0 else "%s.%s" % (config, arch), manifest, arch)
+            _grid("%s.%s" % (name, config) if i == 0 else "%s.%s.%s" % (name, config, arch), manifest, arch, workspace,
+                  visibility)
+
+grids = macro(
+    doc = "Every grid's targets, at each architecture its manifest names: `<name>.<config>` and its cells, tiers, rows and best.",
+    implementation = _grids_impl,
+    attrs = {"workspace": attr.string(mandatory = True, configurable = False, doc = "the repository's module name")},
+)

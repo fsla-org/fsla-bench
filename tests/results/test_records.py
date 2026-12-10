@@ -1,6 +1,7 @@
 """The bench's MQAR records (`fsla_bench.results`) on a temporary store root, and the manifests' chunk plan
-(`fsla_bench.mqar.cells`). A grid's store target keeps one sample a row at its label (`@fsla_bench//mqar:<grid>`,
-`<grid>.<tier>`, `<grid>.<arch>...`); the readers (`fsla_bench.mqar.analysis.graph._load_rows`, and
+(`fsla_bench.mqar.cells`). A grid's store target keeps one sample a row at its label (`@fsla_bench//mqar:grid.<config>`,
+`grid.<config>.<tier>`, `grid.<config>.<arch>...`; a label with no `grid.` prefix names its config first);
+the readers (`fsla_bench.mqar.analysis.graph._load_rows`, and
 `fsla_bench.mqar.winners.pick_winners`, the winners the seed confirmation's manifest takes) read every label of one
 config, the newest ok row per run id, and never a refused cell's. A chunk holds as many epochs as fill the spec's chunk
 length at its expected epoch, and its timeout is twice its expected length, never under the floor.
@@ -45,6 +46,8 @@ class Records(unittest.TestCase):
     def test_a_label_names_its_grid(self):
         self.assertEqual(grid_of(MQAR + "graph_grid.sm_90a.decoupling"), "graph_grid")
         self.assertEqual(grid_of(MQAR + "canonical"), "canonical")
+        self.assertEqual(grid_of(MQAR + "grid.graph_grid.sm_90a.decoupling"), "graph_grid")
+        self.assertEqual(grid_of(MQAR + "grid.canonical"), "canonical")
 
     def test_the_graph_reads_every_label_of_its_config_the_newest_ok_row_per_run_id(self):
         self.plant()

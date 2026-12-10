@@ -1,8 +1,10 @@
 """fsla-bench's root package: its checks and gate (the tracked tree beside them: fsla_bench/ and tests/ hold no BUILD
 file, so their files are this package's)."""
 
+load("@bench_env//:flags.bzl", "VENV")
 load("@bench_tree//:tree.bzl", "TRACKED")
-load("//bazel:defs.bzl", "bench_python", "pytest_tier", "repo_checks", "research_python", "tree_part")
+load("@fsla_devtools//bazel:defs.bzl", "repo_checks")
+load("//bazel:defs.bzl", "bench_python", "pytest_tier", "research_python", "tree_part")
 
 exports_files([
     ".githooks/pre-commit",
@@ -14,12 +16,23 @@ exports_files([
     "MODULE.bazel.lock",
     "hermetic.json",
     "pyproject.toml",
-    "requirements.lock",
-    "research.lock",
-])
+], visibility = ["//:__subpackages__"])
+
+#: THE LOCKS, which fsla-devtools' environment extension reads into the environments it composes (`MODULE.bazel`'s `lock`):
+#: the one export another module's repositories load
+exports_files(
+    [
+        "requirements.lock",
+        "research.lock",
+    ],
+    visibility = ["//visibility:public"],
+)
 
 #: this package's part of the tree, and the whole tree
-tree_part()
+tree_part(
+    name = "tracked",
+    srcs = TRACKED[package_name()],
+)
 
 filegroup(
     name = "tree",
@@ -59,7 +72,13 @@ filegroup(
 #: tiers. Not among them: the diffs (a verdict produces both commits' sides, so each is run on purpose) and the device tier (a
 #: machine that serves its needs alone builds it, and the check would skip)
 repo_checks(
-    docrefs = {"packages": {"fsla_bench": "", "tests": ""}},
+    venv = VENV,
+    docrefs = {
+        "python": package_relative_label("@bench_env//:python"),
+        "tool": package_relative_label("@docrefs//:docrefs.py"),
+        "anchor": package_relative_label("//:MODULE.bazel"),
+        "packages": {"fsla_bench": "", "tests": ""},
+    },
     hooks = "//:.githooks",
     rules_hook = "//:.claude/hooks/rules.py",
     ruff = ["fsla_bench", "tests"],
@@ -87,7 +106,7 @@ repo_checks(
     hermetic = {"allowlist": "hermetic.json", "sandbox": True},
     #: the aggregates the bench keeps (fsla-devtools' `aggregates`): each a test suite a run names, with why
     aggregates = {
-        "measure/sessions.bzl:diffs": "`//measure:diffs` runs every cross-commit verdict's gate, each `manual` (a verdict builds both " +
+        "measure/sessions.bzl:_diffs_impl": "`//measure:diffs` runs every cross-commit verdict's gate, each `manual` (a verdict builds both " +
                                       "commits' sides, the fp64 oracle's among them): a pattern never reaches a manual test, so a tag " +
                                       "cannot select them and the suite names them",
     },
@@ -102,7 +121,7 @@ repo_checks(
         "//tests/results:test_records",
         "//measure:bundle",
         "//measure:sessions",
-        "//mqar:chain_smoke.rows",
+        "//mqar:grid.chain_smoke.rows",
     ],
 )
 
@@ -129,6 +148,7 @@ bench_python(
 pytest_tier(
     name = "mqar_cells_test",
     size = "medium",
+    tier = "lint",
     #: on the bench environment's interpreter, the candidate fsla bundle's tree on its import path (the specs' arms are built from fsla)
     cmd = ["python", "-m", "fsla_bench.mqar.cells", "check"],
     data = ["//fsla_bench:package"],

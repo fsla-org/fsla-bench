@@ -1,110 +1,27 @@
-"""fsla-bench's rules: fsla-devtools' generic and measurement rules, each handed this workspace's environment
-(`bench_env`) and tracked tree, the standard checks (`repo_checks`), and the runs on its two environments
-(`bench_python`, `research_python`: fsla-devtools' `tool_run`), and the MQAR cells' chunks and rows
-(`private/mqar.bzl`), each on the bench environment over the bench's package and the candidate fsla bundle, and the test
-tiers (`pytest_tier`). This file defines no rule (fsla-devtools' layout lint)."""
+"""fsla-bench's macros: fsla-devtools' generic rules handed this workspace's environment (`bench_env`) -- a check over the
+tracked tree (`tree_test`), the test tiers (`pytest_tier`), a package's part of the tree (`tree_part`), the bench's bundle
+(`timing_bundle`) and the runs on its two environments (`bench_python`, `research_python`) -- all symbolic macros of
+`private/macros.bzl`. The MQAR cells' rules are `private/mqar.bzl`. This file defines nothing (fsla-devtools' layout lint)."""
 
-load("@bench_env//:flags.bzl", "VENV")
-load("@bench_tree//:tree.bzl", "TRACKED")
 load(
-    "@fsla_devtools//bazel:defs.bzl",
-    _device_routing = "device_routing",
-    _device_session = "device_session",
-    _diff_test = "diff_test",
-    _diff_verdict = "diff_verdict",
-    _package_hermetic_test = "package_hermetic_test",
+    ":private/macros.bzl",
+    _bench_python = "bench_python",
     _pytest_tier = "pytest_tier",
-    _repo_checks = "repo_checks",
-    _results_store = "results_store",
+    _research_python = "research_python",
     _timing_bundle = "timing_bundle",
-    _timing_entry = "timing_entry",
     _tree_part = "tree_part",
-    _tool_run = "tool_run",
     _tree_test = "tree_test",
 )
-load("@research_env//:flags.bzl", RESEARCH_VENV = "VENV")
-load(":private/mqar.bzl", "mqar_host_chunk", _mqar_chunk = "mqar_chunk", _mqar_row = "mqar_row")
+load(":private/labels.bzl", _session_labels_file = "session_labels_file")
+load(":private/mqar.bzl", _mqar_chunk = "mqar_chunk", _mqar_host_chunk = "mqar_host_chunk", _mqar_row = "mqar_row")
 
-def tree_test(**kwargs):
-    """A check over the tree's tracked files, the bench environment's tools on PATH."""
-    _tree_test(venv = VENV, **kwargs)
-
-def tree_part(parts = {}):
-    """This package's part of the tree: `tracked` and `tracked_python`."""
-    _tree_part(TRACKED, parts)
-
-def package_hermetic_test(**kwargs):
-    """THE HERMETIC CHECK OF A PACKAGE'S TESTS (fsla-devtools' `package_hermetic_test`), the last call of its BUILD file, on the
-    bench environment against the bench's allowlist."""
-    _package_hermetic_test(venv = VENV, allowlist = Label("//:hermetic.json"), sandbox = True, tags = ["lint"], **kwargs)
-
-def repo_checks(docrefs, **kwargs):
-    """THE STANDARD CHECKS (fsla-devtools' `repo_checks`) on the bench environment, its doc references (`fsla_devtools.docrefs`) on
-    that environment's interpreter, in the checkout."""
-    _repo_checks(venv = VENV, docrefs = {"python": Label("@bench_env//:python"), "tool": Label("@docrefs//:docrefs.py"),
-                                          "anchor": Label("//:MODULE.bazel")} | docrefs, **kwargs)
-
-#: THE MEASUREMENT RULES (fsla-devtools' `bazel/defs.bzl`) on the bench environment: the bench's own bundle (the
-#: attention reference), its entries, the sessions over its and the fsla bundles' entries, the diffs across commits
-
-def timing_bundle(name, **kwargs):
-    """A bundle of this tree, on the bench environment."""
-    _timing_bundle(name = name, venv = VENV, python = Label("@bench_env//:python"), **kwargs)
-
-def timing_entry(name, **kwargs):
-    """A timing entry of this tree, in its bundle (`//measure:bundle`)."""
-    _timing_entry(name = name, bundle = Label("//measure:bundle"), **kwargs)
-
-def device_session(name, **kwargs):
-    """A session or a memory pass as a device action on the bench environment, routed by its needs and
-    stored by its store step at its own label (`bazel build`)."""
-    _device_session(name = name, workspace = native.module_name(), venv = VENV, **kwargs)
-
-def diff_verdict(name, **kwargs):
-    """Two diff sides compared on the bench environment."""
-    _diff_verdict(name = name, venv = VENV, **kwargs)
-
-def diff_test(name, **kwargs):
-    """A diff verdict's gate."""
-    _diff_test(name = name, venv = VENV, **kwargs)
-
-def results_store(name, **kwargs):
-    """A build output's record, on the bench environment: `bazel build` stores it at this target's label through the
-    store step (fsla-devtools' README.md#the-store-step), unless the store holds it."""
-    _results_store(name = name, workspace = native.module_name(), venv = VENV, python = Label("@bench_env//:python"),
-                   **kwargs)
-
-def pytest_tier(name, data = None, candidate = True, **kwargs):
-    """A test file of the bench's (fsla-devtools' `pytest_tier`) on the bench environment, over `data` (what it reads; the whole tree where
-    none is given), the candidate fsla bundle's tree after its own on the import path where the file imports fsla (`candidate`); `needs` makes
-    it a device test, routed by them."""
-    _pytest_tier(name = name, venv = VENV, data = data or [Label("//:tree")],
-                 pythonpath = {Label("@candidate//:tree"): "tree/_main"} if candidate else {}, **kwargs)
-
-#: the fsla bundle's tree the runs that import fsla read it from (`@candidate//:tree`): its root in the runfiles, never a checkout
-_FSLA = {Label("@candidate//:tree"): "tree/_main"}
-
-def bench_python(fsla = False, **kwargs):
-    """A run on the bench environment (the fork's stack), the checkout importable, and the candidate fsla bundle's tree after it
-    where the run imports fsla."""
-    _tool_run(venv = VENV, path = True, pythonpath = _FSLA if fsla else {}, **kwargs)
-
-def research_python(fsla = False, **kwargs):
-    """A run on the research environment (the baselines' stack), the checkout importable."""
-    _tool_run(venv = RESEARCH_VENV, path = True, pythonpath = _FSLA if fsla else {}, **kwargs)
-
-#: THE MQAR CELLS (`private/mqar.bzl`): over the bench's package and specs, and the candidate fsla bundle's tree
-_CELL = {"sources": [Label("//:mqar_package")], "fsla": Label("@candidate//:tree"), "venv": VENV}
-
-def mqar_chunk(name, needs, timeout_s, **kwargs):
-    """A cell's chunk: a device action routed by its `needs`, its stated timeout a minute past its own watchdog's
-    (`timeout_s`), or on Bazel's host platform where it has none."""
-    kwargs["timeout_s"] = timeout_s
-    if needs:
-        _mqar_chunk(name = name, **(_device_routing(name, needs, timeout_s + 60) | _CELL | kwargs))
-    else:
-        mqar_host_chunk(name = name, **(_CELL | kwargs))
-
-def mqar_row(name, **kwargs):
-    """A cell's row, from its last chunk."""
-    _mqar_row(name = name, **(_CELL | kwargs))
+bench_python = _bench_python
+pytest_tier = _pytest_tier
+research_python = _research_python
+timing_bundle = _timing_bundle
+tree_part = _tree_part
+tree_test = _tree_test
+mqar_chunk = _mqar_chunk
+mqar_host_chunk = _mqar_host_chunk
+mqar_row = _mqar_row
+session_labels_file = _session_labels_file

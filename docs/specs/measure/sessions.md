@@ -32,7 +32,7 @@ and its stamped commit. A commit older than fsla-devtools' `timing_entry` rule i
 targets must be built with the same `FSLA_BASELINE` (or the same master head): another is a rebuild.
 
 `attention.py` is fsla-bench's own entry: `flash`, causal attention through torch's forced flash backend, a timing entry
-on every QKV cell a group names (`flash_<cell>`, and each of a group's own arms, `flash@T=4096_<cell>`), in the bench's
+on every QKV cell a group names (`flash_<cell>`, and each of a group's own arms, `flash.T=4096_<cell>`), in the bench's
 bundle (`//measure:bundle`). On a rented card it is timed as every entry is: in a device session (below).
 
 ### Groups and sessions (`groups.py`, `measure/sessions.bzl`)

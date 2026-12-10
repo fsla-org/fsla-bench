@@ -32,16 +32,16 @@ For each grid (`mqar/grids.bzl`), every target manual:
 
 | target | what it is |
 |---|---|
-| `//mqar:<config>/<run_id>.c<k>` | chunk k, a device action (fsla-devtools' `device_routing`): its needs `[arch]` (and `gpu_exclusive` where the spec asks), its stated timeout, routed by Bazel to the first platform that serves them |
-| `//mqar:<config>/<run_id>` | the cell's row, from its last chunk, on the host platform |
-| `//mqar:<config>`, `//mqar:<config>.<tier>` | `bazel build` trains what is not cached and stores every row through the store step (`results_store`, fsla-devtools' docs/specs/results/store.md) |
-| `//mqar:<config>.best` | each cell's last state, its `best.pt` the best-by-validation model |
+| `//mqar:grid.<config>-<run_id>.c<k>` | chunk k, a device action (fsla-devtools' `device_routing`): its needs `[arch]` (and `gpu_exclusive` where the spec asks), its stated timeout, routed by Bazel to the first platform that serves them |
+| `//mqar:grid.<config>-<run_id>` | the cell's row, from its last chunk, on the host platform |
+| `//mqar:grid.<config>`, `//mqar:grid.<config>.<tier>` | `bazel build` trains what is not cached and stores every row through the store step (`results_store`, fsla-devtools' docs/specs/results/store.md) |
+| `//mqar:grid.<config>.best` | each cell's last state, its `best.pt` the best-by-validation model |
 
 ```bash
-bazel build //mqar:canonical --repo_env=FSLA_CANDIDATE=<fsla checkout>             # the grid: train what is missing, store
-bazel build //mqar:graph_grid.decoupling --repo_env=FSLA_CANDIDATE=<fsla checkout> # one tier (sm_86: this machine's card)
-bazel build //mqar:chain_smoke --repo_env=FSLA_CANDIDATE=<fsla checkout>           # the graph's path end to end, on the CPU
-bazel build //mqar:canonical.best --repo_env=FSLA_CANDIDATE=<fsla checkout>        # the best checkpoints
+bazel build //mqar:grid.canonical --repo_env=FSLA_CANDIDATE=<fsla checkout>             # the grid: train what is missing, store
+bazel build //mqar:grid.graph_grid.decoupling --repo_env=FSLA_CANDIDATE=<fsla checkout> # one tier (sm_86: this machine's card)
+bazel build //mqar:grid.chain_smoke --repo_env=FSLA_CANDIDATE=<fsla checkout>           # the graph's path end to end, on the CPU
+bazel build //mqar:grid.canonical.best --repo_env=FSLA_CANDIDATE=<fsla checkout>        # the best checkpoints
 bazel run //:bench_python -- -m fsla_bench.mqar.analysis.graph --config graph_grid
 ```
 

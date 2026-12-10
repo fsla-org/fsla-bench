@@ -1,0 +1,49 @@
+---
+id: build/bazel
+rule: Every BUILD.bazel, .bzl, .bazelrc and MODULE.bazel of this repository keeps the Bazel rules below, which fsla-devtools' docs/rules/build/ states once.
+applies-to:
+  - "**/BUILD.bazel"
+  - "BUILD.bazel"
+  - "**/*.bzl"
+  - ".bazelrc"
+  - "MODULE.bazel"
+enforced-by: //:starlark_layout, //:aggregates and //:hermetic for the parts they read, and Bazel's own load-time checks of symbolic macros, typed attributes and visibility; review: the rest
+---
+The rules, each one line:
+
+1. Every directory of buildable files is a package with its own BUILD file; no BUILD file names files in a subdirectory.
+2. A target is one module, one source file or one test file, with its direct dependencies only.
+3. A run selects targets by tag and package; no target exists only to group others.
+4. A package's own tests live in its `tests/` subfolder, with a BUILD file of its own; tests that cross packages stay in the top-level `tests/`.
+5. A declaration is an argument of the target it is about, in that target's BUILD file.
+6. Nothing is hand-kept that the build can derive; a value computed from the build's inputs uses the build's own selection of them.
+7. Every action declares every input and uses no network, no host tool and no host path; an opt-out is declared with its reason.
+8. Tools come from pinned toolchains or declared tool targets, never from `PATH`.
+9. A target states what it needs (an architecture, a GPU capability), never where it runs.
+10. A measurement or report is an action with declared outputs, and anything not a pure function of its inputs is marked out of the cache.
+11. A generated file is a build output; one that must be committed is a test plus an update target.
+12. Every test states its tier tag and its `size`; `manual` is only for what must stay out of wildcards, with a specific tag saying why.
+13. `.bazelrc` holds named configurations and names no machine; a user's overrides are imported last.
+14. Repository rules and module extensions fetch by digest, compile nothing on the host and are reproducible.
+15. Many similar targets come from one macro call, each generated target named `<name>.<parameter>` and selectable alone; the fan-out is inside the macro, never a comprehension at the top level of a BUILD file.
+16. Every macro is a SYMBOLIC macro (`macro(implementation = ..., attrs = {...})`, Bazel 8 and later; the repositories are on 9.3): typed attributes, every target it creates named its `name` or `name` plus a `.`, `_` or `-` suffix, helper targets private unless exported, no `glob()` and no reading of the package inside it (inputs are passed at the call). Existing legacy macros (a `def` that calls rules) are converted. Where the naming rule forces a generated target's label to change, it changes: the renaming is accepted.
+17. Visibility is private by default; `//visibility:public` is only for a package's declared exports (what another repository or another package tree is meant to load).
+18. A real rule, not a `genrule`, wherever an action runs a tool with its own inputs and outputs; a `genrule` that stays is a one-line transformation of declared files with its binaries in `tools`.
+19. Configuration is typed build settings, never `--define`; transitions are few and only at top-level targets.
+
+fsla-devtools' pages under docs/rules/build/ hold each rule's Good and Bad examples and are the one statement if the two ever differ.
+
+In this repository the rules govern the bench's own macros (`bazel/private/macros.bzl`, `measure/sessions.bzl`, `mqar/grids.bzl`), its BUILD files, `.bazelrc` and `MODULE.bazel`; the `diffs` test suite stays, named with its reason in the root `aggregates`.
+
+## Good
+
+```
+tree_test(name = "test_records", tier = "unit", size = "small", cmd = [...], data = [...])
+```
+
+## Bad
+
+```
+def tree_test(**kwargs):  # a legacy macro: untyped, no tier, no size
+    _tree_test(venv = VENV, **kwargs)
+```
