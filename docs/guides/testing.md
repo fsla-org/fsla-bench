@@ -8,7 +8,7 @@ is routed); no target groups tests (`//:checks.aggregates`):
 ```bash
 bazel test //tests/models/... --repo_env=FSLA_CANDIDATE=<fsla checkout>                         # the model wrappers, with no device visible
 bazel test //tests/mqar/... --test_tag_filters=-gpu,-lint --repo_env=FSLA_CANDIDATE=<fsla checkout>   # the MQAR grid, chain and analysis, no device visible
-bazel test //... --build_tests_only --test_tag_filters=gpu --repo_env=FSLA_CANDIDATE=<fsla checkout>   # training on the CUDA op: needs sm_90a
+bazel test --gpu_work //... --build_tests_only --test_tag_filters=gpu --repo_env=FSLA_CANDIDATE=<fsla checkout>   # training on the CUDA op: needs sm_90a
 bazel test //... --build_tests_only --test_tag_filters=commit   # what the commit hook runs
 ```
 

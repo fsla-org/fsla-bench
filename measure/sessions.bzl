@@ -12,7 +12,7 @@ its members' spread across processes and the verdict refuses a difference under 
 (`memory_<group>`). An FSLA arm is a label: an arm the candidate does not export
 fails this package's analysis (audit D4); a baseline contributes the entries it exports, since a commit may predate an
 arm. For each diff surface both bundles export and this bench holds a rule for (`RULES`), one verdict across the two
-commits (`diff_<surface>`), its gate and its store; they are manual, run on purpose (`bazel test //measure:diffs`),
+commits (`diff_<surface>`), its gate and its store; they are manual, run on purpose (`bazel test --gpu_work //measure:diffs`),
 since a verdict produces both commits' sides. A verdict over a side on the device is a DEVICE ACTION (`DEVICE_SIDE_NEEDS`),
 built on the platform those needs route it to. Which bundle is the reference for a ratio is chosen when the records are
 read (`python -m fsla_devtools.results verdict --reference @baseline`).
@@ -268,6 +268,6 @@ def _diffs_impl(name, visibility):
     )
 
 diffs = macro(
-    doc = "Every cross-commit verdict's gate, `bazel test //measure:diffs`.",
+    doc = "Every cross-commit verdict's gate, `bazel test --gpu_work //measure:diffs`.",
     implementation = _diffs_impl,
 )
