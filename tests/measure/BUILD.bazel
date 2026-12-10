@@ -1,15 +1,19 @@
 """THE MEASUREMENT SUITE'S TESTS: the comparison sessions, each over two processes of each bundle, and every session's and memory pass's label one the store takes."""
 
-load("//bazel:defs.bzl", "pytest_tier", "tree_part", "tree_test")
+load("@bench_tree//:tree.bzl", "TRACKED")
+load("//bazel:defs.bzl", "tree_part", "tree_test")
 
-package(default_visibility = ["//visibility:public"])
-
-exports_files(glob(["*.py"]))
+exports_files(
+    glob(["*.py"]),
+    visibility = ["//:__subpackages__"],
+)
 
 #: the comparison sessions: each the gate builds spreads its entries' calls over two processes of each bundle, and every session's and memory pass's label is one the store takes
 tree_test(
     name = "test_sessions",
+    visibility = ["//:__pkg__"],
     size = "small",
+    tier = "unit",
     cmd = ["python3", "-m", "unittest", "tests.measure.test_sessions"],
     data = [
         "//tests:__init__.py",
@@ -24,4 +28,8 @@ tree_test(
 )
 
 #: this package's part of the tree the checks read
-tree_part()
+tree_part(
+    name = "tracked",
+    srcs = TRACKED[package_name()],
+    visibility = ["//:__pkg__"],
+)

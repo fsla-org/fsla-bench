@@ -22,7 +22,16 @@ load("@bench_groups//:groups.bzl", "GATE", "GROUPS")
 load("@baseline//:exports.bzl", BASELINE = "ENTRIES")
 load("@candidate//:exports.bzl", CANDIDATE = "ENTRIES")
 load("@fsla_cells//:cells.bzl", "CELLS")
-load("//bazel:defs.bzl", "device_session", "diff_test", "diff_verdict", "results_store", "timing_entry")
+load("@bench_env//:flags.bzl", "VENV")
+load(
+    "@fsla_devtools//bazel:defs.bzl",
+    _device_session = "device_session",
+    _diff_test = "diff_test",
+    _diff_verdict = "diff_verdict",
+    _results_store = "results_store",
+    _timing_entry = "timing_entry",
+)
+load("//bazel:defs.bzl", "session_labels_file")
 
 #: WHAT A SESSION NEEDS of its platform (Blake, 2026-11-29: measurements declare their needs like tests): a timing
 #: session and a memory pass the timing architecture and the device to themselves. None needs a clock lock
@@ -65,20 +74,9 @@ def _flash_arms(group):
     """The attention reference's arms a group times: `flash`, and the group's own (`flash@T=...`), with parameters."""
     return dict([("flash", {})] + [(arm, params) for arm, params in group["flash_arms"]])
 
-def flash_entries():
-    """The attention reference on every QKV cell a group names it on, an entry an arm and a cell."""
-    declared = {}
-    for group in GROUPS.values():
-        for arm, params in _flash_arms(group).items():
-            for cell in _qkv(group):
-                declared["%s_%s" % (arm, cell)] = (arm, params, cell)
-    for name, (_arm, params, cell) in sorted(declared.items()):
-        timing_entry(
-            name = name,
-            cells = ["@fsla_cells//:" + cell],
-            executor = "fsla_bench.measure.attention:flash",
-            params = params,
-        )
+def _entry(arm, cell):
+    """An attention reference entry's name, `flash_<cell>` or `flash.T=...<cell>` (an arm's parameters after a `.`)."""
+    return "%s_%s" % (arm.replace("@", "."), cell)
 
 def _fsla_members(bundle, entries, arm, cells):
     return ["%s//:%s" % (bundle, name) for name, e in sorted(entries.items())
@@ -88,7 +86,7 @@ def _members(group, arms):
     flash, members = _flash_arms(group), []
     for arm in arms:
         if arm in flash:
-            members += [":%s_%s" % (arm, cell) for cell in _qkv(group)]
+            members += [":" + _entry(arm, cell) for cell in _qkv(group)]
             continue
         if not [e for e in CANDIDATE.values() if e["params"].get("arm") == arm]:
             fail("group %s times %s, which the candidate exports no entry of" % (group["name"], arm))
@@ -96,85 +94,180 @@ def _members(group, arms):
             members += _fsla_members(bundle, entries, arm, group["cells"])
     return members
 
-def sessions():
-    """Each group's sessions and its memory pass; `sessions`, the gate's groups' sessions; `session_labels`, the label every
-    session and memory pass is stored at."""
-    gate, labels = [], []
+def _plan():
+    """Every session and memory pass, in order, each `(name, members, is_memory)`, and the gate groups' session programs."""
+    planned, gate = [], []
     for name, group in sorted(GROUPS.items()):
         everyone = []
         for arms in group["together"]:
             members = _members(group, arms)
             if not members:
                 continue
-            target = "%s_%s" % (name, "+".join(arms))
-            device_session(
-                name = "session_" + target,
-                clock = "@candidate//:clock",
-                entries = members,
-                needs = TIMING_NEEDS,
-                processes_per_bundle = PROCESSES,
-                rounds = ROUNDS,
-                reps = REPS,
-                actions = ACTIONS,
-            )
-            labels.append("session_" + target)
+            target = "session_%s_%s" % (name, "+".join(arms))
+            planned.append((target, members, False))
             everyone += [m for m in members if m not in everyone]
             if name in GATE:
                 #: the session's action programs, every bundle built (its measurement is the device actions', never the gate's)
-                gate += [":session_%s%s.program" % (target, ".action%d" % i if ACTIONS > 1 else "") for i in range(ACTIONS)]
+                gate += [":%s%s.program" % (target, ".action%d" % i if ACTIONS > 1 else "") for i in range(ACTIONS)]
         if everyone:
-            device_session(
-                name = "memory_" + name,
-                entries = everyone,
+            planned.append(("memory_" + name, everyone, True))
+    return planned, gate
+
+def _flash_impl(name, visibility):
+    declared = {}
+    for group in GROUPS.values():
+        for arm, params in _flash_arms(group).items():
+            if not arm.startswith(name):
+                fail("the attention reference's arm %s is not named from %s" % (arm, name))
+            for cell in _qkv(group):
+                declared[_entry(arm, cell)] = (params, cell)
+    for entry, (params, cell) in sorted(declared.items()):
+        _timing_entry(
+            name = entry,
+            bundle = Label("//measure:bundle"),
+            cells = ["@fsla_cells//:" + cell],
+            executor = "fsla_bench.measure.attention:flash",
+            params = params,
+            visibility = visibility,
+        )
+
+flash = macro(
+    doc = "The attention reference on every QKV cell a group names it on, an entry an arm and a cell: `<name>_<cell>`, an " +
+          "arm's parameters after a `.` (`<name>.T=4096_<cell>`).",
+    implementation = _flash_impl,
+)
+
+def _sessions_impl(name, visibility, workspace):
+    for target, members, memory in _plan()[0]:
+        if memory:
+            continue
+        _device_session(
+            name = target,
+            clock = "@candidate//:clock",
+            entries = members,
+            needs = TIMING_NEEDS,
+            processes_per_bundle = PROCESSES,
+            rounds = ROUNDS,
+            reps = REPS,
+            actions = ACTIONS,
+            workspace = workspace,
+            venv = VENV,
+            visibility = visibility,
+        )
+
+sessions = macro(
+    doc = "Each group's sessions, `<name>_<group>_<arms>`, stored at their own labels.",
+    implementation = _sessions_impl,
+    attrs = {"workspace": attr.string(mandatory = True, configurable = False, doc = "the repository's module name")},
+)
+
+def _memory_impl(name, visibility, workspace):
+    for target, members, memory in _plan()[0]:
+        if memory:
+            _device_session(
+                name = target,
+                entries = members,
                 memory = True,
                 needs = TIMING_NEEDS,
+                workspace = workspace,
+                venv = VENV,
+                visibility = visibility,
             )
-            labels.append("memory_" + name)
-    native.filegroup(
-        name = "sessions",
-        srcs = gate,
+
+memory = macro(
+    doc = "Each group's memory pass, `<name>_<group>`, stored at its own label.",
+    implementation = _memory_impl,
+    attrs = {"workspace": attr.string(mandatory = True, configurable = False, doc = "the repository's module name")},
+)
+
+def _gate_sessions_impl(name, visibility):
+    native.filegroup(name = name, srcs = _plan()[1], visibility = visibility)
+
+gate_sessions = macro(
+    doc = "The gate groups' session programs, every bundle built.",
+    implementation = _gate_sessions_impl,
+)
+
+def _labels_impl(name, visibility, prefix):
+    session_labels_file(
+        name = name,
+        labels = ["%s:%s" % (prefix, target) for target, _members, _memory in _plan()[0]],
+        visibility = visibility,
     )
 
-    #: THE STORED LABELS, every session's and memory pass's (`@<workspace>//measure:<name>`), which a test holds to the
-    #: store's form: a group's arm with parameters is part of its session's name
-    native.genrule(
-        name = "session_labels",
-        outs = ["session_labels.json"],
-        cmd = "cat > $@ <<'EOF'\n%s\nEOF" % json.encode(["@%s//%s:%s" % (native.module_name(), native.package_name(), n)
-                                                              for n in labels]),
-    )
+labels = macro(
+    doc = "THE STORED LABELS, every session's and memory pass's (`@<workspace>//<package>:<name>`), which a test holds to " +
+          "the store's form: a group's arm with parameters is part of its session's name.",
+    implementation = _labels_impl,
+    attrs = {"prefix": attr.string(mandatory = True, configurable = False, doc = "`@<module>//<package>`")},
+)
 
-def diffs():
-    """Each surface both bundles export a side of, compared under `RULES`: its verdict, its gate and its store."""
-    tests = []
+def _surfaces():
+    """Each surface both bundles export a side of and this bench holds a rule for: `(surface, side, strategy, params)`."""
+    found = []
     for name, side in sorted(CANDIDATE.items()):
         surface = name.removeprefix("side_")
         if side["kind"] != "side" or surface not in RULES or name not in BASELINE:
             continue
         strategy, params = RULES[surface]
-        diff_verdict(
-            name = "diff_" + surface,
-            left = "@candidate//:" + name,
+        found.append((surface, name, side, strategy, params))
+    return found
+
+def _diff_impl(name, visibility):
+    for surface, side_name, side, strategy, params in _surfaces():
+        _diff_verdict(
+            name = "%s_%s" % (name, surface),
+            left = "@candidate//:" + side_name,
             minimum = len(side["cells"]),
             needs = DEVICE_SIDE_NEEDS if side["device"] else [],
             params = params,
-            right = "@baseline//:" + name,
+            right = "@baseline//:" + side_name,
             strategy = strategy,
             tags = ["manual"],
+            venv = VENV,
+            visibility = visibility,
         )
-        diff_test(
-            name = "diff_%s_test" % surface,
+        _diff_test(
+            name = "%s_%s_test" % (name, surface),
             tags = ["manual"],
-            verdict = ":diff_" + surface,
+            verdict = ":%s_%s" % (name, surface),
+            venv = VENV,
+            visibility = visibility,
         )
-        results_store(
-            name = "store_diff_" + surface,
+
+diff = macro(
+    doc = "Each surface both bundles export a side of, compared under `RULES`: its verdict `<name>_<surface>` and its gate " +
+          "`<name>_<surface>_test`.",
+    implementation = _diff_impl,
+)
+
+def _store_diff_impl(name, visibility, workspace):
+    for surface, _side_name, _side, _strategy, _params in _surfaces():
+        _results_store(
+            name = "%s_%s" % (name, surface),
             src = ":diff_" + surface,
             tags = ["manual"],
+            workspace = workspace,
+            venv = VENV,
+            python = Label("@bench_env//:python"),
+            visibility = visibility,
         )
-        tests.append(":diff_%s_test" % surface)
+
+store_diff = macro(
+    doc = "The store of each surface's verdict, `<name>_<surface>`, at its own label.",
+    implementation = _store_diff_impl,
+    attrs = {"workspace": attr.string(mandatory = True, configurable = False, doc = "the repository's module name")},
+)
+
+def _diffs_impl(name, visibility):
     native.test_suite(
-        name = "diffs",
+        name = name,
         tags = ["manual"],
-        tests = tests,
+        tests = [":diff_%s_test" % surface for surface, _side_name, _side, _strategy, _params in _surfaces()],
+        visibility = visibility,
     )
+
+diffs = macro(
+    doc = "Every cross-commit verdict's gate, `bazel test //measure:diffs`.",
+    implementation = _diffs_impl,
+)

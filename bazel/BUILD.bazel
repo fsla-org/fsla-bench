@@ -1,10 +1,18 @@
 """fsla-bench's graph machinery: its wrappers of fsla-devtools' rules (defs.bzl) and its front door stub."""
 
+load("@bench_tree//:tree.bzl", "TRACKED")
 load(":defs.bzl", "tree_part")
 
-exports_files([
-    "bazel",
-    "defs.bzl",
-])
+exports_files(
+    [
+        "bazel",
+        "defs.bzl",
+    ],
+    visibility = ["//:__subpackages__"],
+)
 
-tree_part()
+tree_part(
+    name = "tracked",
+    srcs = TRACKED[package_name()],
+    visibility = ["//:__pkg__"],
+)
