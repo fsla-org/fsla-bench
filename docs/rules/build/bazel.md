@@ -1,13 +1,13 @@
 ---
 id: build/bazel
-rule: Every BUILD.bazel, .bzl, .bazelrc and MODULE.bazel of this repository keeps the Bazel rules below, which fsla-devtools' docs/rules/build/ states once.
+rule: Every BUILD.bazel, .bzl, .bazelrc and MODULE.bazel of this repository keeps the Bazel rules below, which the shared rules (`fsla_devtools/rules/shared/build/`) state once.
 applies-to:
   - "**/BUILD.bazel"
   - "BUILD.bazel"
   - "**/*.bzl"
   - ".bazelrc"
   - "MODULE.bazel"
-enforced-by: //:starlark_layout, //:aggregates and //:hermetic for the parts they read, and Bazel's own load-time checks of symbolic macros, typed attributes and visibility; review: the rest
+enforced-by: //:checks.starlark_layout, //:checks.aggregates and //:checks.hermetic for the parts they read, and Bazel's own load-time checks of symbolic macros, typed attributes and visibility; review: the rest
 ---
 The rules, each one line:
 
@@ -31,7 +31,7 @@ The rules, each one line:
 18. A real rule, not a `genrule`, wherever an action runs a tool with its own inputs and outputs; a `genrule` that stays is a one-line transformation of declared files with its binaries in `tools`.
 19. Configuration is typed build settings, never `--define`; transitions are few and only at top-level targets.
 
-fsla-devtools' pages under docs/rules/build/ hold each rule's Good and Bad examples and are the one statement if the two ever differ.
+The shared rules (`fsla_devtools/rules/shared/build/`) state each rule once, with its Good and Bad examples, and are shown beside this page; they are the one statement if the two ever differ.
 
 In this repository the rules govern the bench's own macros (`bazel/private/macros.bzl`, `measure/sessions.bzl`, `mqar/grids.bzl`), its BUILD files, `.bazelrc` and `MODULE.bazel`; the `diffs` test suite stays, named with its reason in the root `aggregates`.
 

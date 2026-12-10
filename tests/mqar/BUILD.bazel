@@ -2,7 +2,7 @@
 
 load("@bench_tree//:tree.bzl", "TRACKED")
 load("@bench_env//:flags.bzl", "VENV")
-load("@fsla_devtools//bazel:defs.bzl", "hermetic_test")
+load("@fsla_devtools//bazel:defs.bzl", "package_hermetic_test")
 load("//bazel:defs.bzl", "pytest_tier", "tree_part")
 
 exports_files(
@@ -119,27 +119,17 @@ pytest_tier(
 #: this package's part of the tree the checks read
 tree_part(
     name = "tracked",
-    srcs = TRACKED[package_name()],
+    files = TRACKED[package_name()],
     visibility = ["//:__pkg__"],
 )
 
-#: THE HERMETIC CHECK of every test of this package (fsla-devtools' `hermetic_test`): the tests' actions read whole, on the bench
-#: environment against the bench's allowlist
-hermetic_test(
+#: THE HERMETIC CHECK of every test of this package (fsla-devtools' `package_hermetic_test`, a finalizer: it reads every test
+#: the file made, so a test the package gains is read with no list to keep), on the bench environment against the bench's
+#: allowlist
+package_hermetic_test(
     name = "hermetic",
     size = "small",
     allowlist = package_relative_label("//:hermetic.json"),
-    runs = False,
     sandbox = True,
-    tags = ["lint"],
-    targets = [
-        ":test_chunk",
-        ":test_cue_consistency",
-        ":test_graph_recall",
-        ":test_mqar_determinism",
-        ":test_mqar_grid",
-        ":test_mqar_grid_kernel",
-        ":test_presence_recall",
-    ],
     venv = VENV,
 )

@@ -8,11 +8,11 @@ exports_files(
         "bazel",
         "defs.bzl",
     ],
-    visibility = ["//:__subpackages__"],
+    visibility = ["//:__subpackages__", "@fsla_devtools//bazel/private/macro:__pkg__"],
 )
 
 tree_part(
     name = "tracked",
-    srcs = TRACKED[package_name()],
+    files = TRACKED[package_name()],
     visibility = ["//:__pkg__"],
 )

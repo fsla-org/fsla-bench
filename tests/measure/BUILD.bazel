@@ -30,6 +30,6 @@ tree_test(
 #: this package's part of the tree the checks read
 tree_part(
     name = "tracked",
-    srcs = TRACKED[package_name()],
+    files = TRACKED[package_name()],
     visibility = ["//:__pkg__"],
 )

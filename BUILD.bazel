@@ -6,17 +6,20 @@ load("@bench_tree//:tree.bzl", "TRACKED")
 load("@fsla_devtools//bazel:defs.bzl", "repo_checks")
 load("//bazel:defs.bzl", "bench_python", "pytest_tier", "research_python", "tree_part")
 
+#: what fsla-devtools' macros read of this repository by default -- the hook files and the Bazel release for `checks`, the lock and
+#: `.bazelrc` for the hermetic checks -- is visible to its macro package, which declares those targets
 exports_files([
     ".githooks/pre-commit",
     ".githooks/pre-push",
     ".claude/hooks/rules.py",
+    ".bazelversion",
     #: the hermetic check's inputs, which `//tests/mqar:hermetic` reads too
     ".bazelrc",
     "MODULE.bazel",
     "MODULE.bazel.lock",
     "hermetic.json",
     "pyproject.toml",
-], visibility = ["//:__subpackages__"])
+], visibility = ["//:__subpackages__", "@fsla_devtools//bazel/private/macro:__pkg__"])
 
 #: THE LOCKS, which fsla-devtools' environment extension reads into the environments it composes (`MODULE.bazel`'s `lock`):
 #: the one export another module's repositories load
@@ -31,14 +34,14 @@ exports_files(
 #: this package's part of the tree, and the whole tree
 tree_part(
     name = "tracked",
-    srcs = TRACKED[package_name()],
+    files = TRACKED[package_name()],
 )
 
 filegroup(
     name = "tree",
     srcs = ["//%s:tracked" % package for package in TRACKED],
     #: the hermetic check's Starlark scan, which `//tests/mqar:hermetic` reads too
-    visibility = ["//tests/mqar:__pkg__"],
+    visibility = ["//tests/mqar:__pkg__", "@fsla_devtools//bazel/private/macro:__pkg__"],
 )
 
 #: what an MQAR cell's chunk and row read of the tree: the bench's package and its specs (`mqar/grids.bzl`)
@@ -72,13 +75,12 @@ filegroup(
 #: tiers. Not among them: the diffs (a verdict produces both commits' sides, so each is run on purpose) and the device tier (a
 #: machine that serves its needs alone builds it, and the check would skip)
 repo_checks(
+    name = "checks",
     venv = VENV,
-    docrefs = {
-        "python": package_relative_label("@bench_env//:python"),
-        "tool": package_relative_label("@docrefs//:docrefs.py"),
-        "anchor": package_relative_label("//:MODULE.bazel"),
-        "packages": {"fsla_bench": "", "tests": ""},
-    },
+    docrefs_python = "@bench_env//:python",
+    docrefs_tool = "@docrefs//:docrefs.py",
+    docrefs_anchor = "//:MODULE.bazel",
+    docrefs_packages = {"fsla_bench": "", "tests": ""},
     hooks = "//:.githooks",
     rules_hook = "//:.claude/hooks/rules.py",
     ruff = ["fsla_bench", "tests"],
@@ -103,8 +105,10 @@ repo_checks(
     },
     #: the bench's own allowlist: the runs it states, each with why; and the `.bazelrc` that sends every action to the router's
     #: workers: its flags, every opt-out
-    hermetic = {"allowlist": "hermetic.json", "sandbox": True},
+    hermetic_allowlist = "hermetic.json",
+    hermetic_sandbox = True,
     #: the aggregates the bench keeps (fsla-devtools' `aggregates`): each a test suite a run names, with why
+    with_aggregates = True,
     aggregates = {
         "measure/sessions.bzl:_diffs_impl": "`//measure:diffs` runs every cross-commit verdict's gate, each `manual` (a verdict builds both " +
                                       "commits' sides, the fp64 oracle's among them): a pattern never reaches a manual test, so a tag " +
