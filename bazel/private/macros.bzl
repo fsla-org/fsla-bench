@@ -1,5 +1,5 @@
 """fsla-bench's SYMBOLIC MACROS over fsla-devtools' rules, each handed this workspace's environment: a check over the tree
-(`tree_test`), a test tier (`pytest_tier`), a package's part of the tree (`tree_part`), the bench's bundle
+(`tree_test`), a test tier (`pytest_tier`), the bench's bundle
 (`timing_bundle`) and the runs on its two environments (`bench_python`, `research_python`). Every test states its tier
 tag (`tier`) and its `size`: both are mandatory typed attributes."""
 
@@ -66,17 +66,6 @@ pytest_tier = macro(
         "cmd": attr.string_list(doc = "a command in place of pytest", configurable = False),
         "needs": attr.string_list(doc = "what the test needs of its platform: a device test", configurable = False),
     },
-)
-
-def _tree_part_impl(name, visibility, srcs):
-    native.filegroup(name = name, srcs = srcs, visibility = visibility)
-    native.filegroup(name = name + "_python", srcs = [f for f in srcs if f.name.endswith(".py")], visibility = visibility)
-
-tree_part = macro(
-    doc = "This package's part of the tree, its tracked files `srcs` (the tree repository's `TRACKED` of the package): " +
-          "`<name>` (every tracked file) and `<name>_python`.",
-    implementation = _tree_part_impl,
-    attrs = {"srcs": attr.label_list(allow_files = True, configurable = False)},
 )
 
 def _timing_bundle_impl(name, visibility, **kwargs):

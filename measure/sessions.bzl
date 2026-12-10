@@ -127,7 +127,7 @@ def _flash_impl(name, visibility):
             bundle = Label("//measure:bundle"),
             cells = ["@fsla_cells//:" + cell],
             executor = "fsla_bench.measure.attention:flash",
-            params = params,
+            params = json.encode(params),
             visibility = visibility,
         )
 
@@ -220,7 +220,7 @@ def _diff_impl(name, visibility):
             left = "@candidate//:" + side_name,
             minimum = len(side["cells"]),
             needs = DEVICE_SIDE_NEEDS if side["device"] else [],
-            params = params,
+            params = json.encode(params),
             right = "@baseline//:" + side_name,
             strategy = strategy,
             tags = ["manual"],

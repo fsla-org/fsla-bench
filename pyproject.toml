@@ -29,7 +29,7 @@ dependencies = [
 include = ["fsla_bench*"]
 namespaces = false
 
-#: ONE RUFF RUN (`//:ruff`), fsla's rule set: E501 is the 127-column limit, and `preview` with `explicit-preview-rules` turns on
+#: ONE RUFF RUN (`//:checks.ruff`), fsla's rule set: E501 is the 127-column limit, and `preview` with `explicit-preview-rules` turns on
 #: only the blank-line family (E301-E306), which ruff gates behind preview, by its exact codes
 [tool.ruff]
 line-length = 127

@@ -3,7 +3,7 @@
 Tests run per area, each test FILE a target of its area's directory (`tests/<area>/BUILD.bazel`: `bazel test //tests/mqar:test_chunk`) over the files it
 reads, on the candidate fsla bundle's tree where it imports fsla (a file that does not, `test_mqar_determinism` and `test_sessions`, builds no bundle). A run
 selects an area by its package and a device test by its tag (fsla-devtools' docs/guides/gate.md#the-tags: `gpu`, which its `needs` give it, as a cell's chunk
-is routed); no target groups tests (`//:aggregates`):
+is routed); no target groups tests (`//:checks.aggregates`):
 
 ```bash
 bazel test //tests/models/... --repo_env=FSLA_CANDIDATE=<fsla checkout>                         # the model wrappers, with no device visible
@@ -27,15 +27,15 @@ the records' readers on a temporary store and the manifests' chunk plan (`tests.
 held to its spec (`//:mqar_cells_test`), every comparison session the gate builds at two processes a bundle and every
 session's and memory pass's label one the store takes (`//tests/measure:test_sessions`, `tests.measure.test_sessions` over `//measure:sessions`'s
 manifests and `//measure:session_labels`), the declaration check, and the doc
-references (`//:docrefs`,
+references (`//:checks.docrefs`,
 fsla-devtools' `fsla_devtools.docrefs`: every citation these docs make of the tree pinned in the lock beside each doc (`<doc>.refs`) and
-read against its target), on the bench environment, and the hermetic check (`//:hermetic`, fsla-devtools'
+read against its target), on the bench environment, and the hermetic check (`//:checks.hermetic`, fsla-devtools'
 `hermetic_test`: no machine path or machine tool in any action of the gate's checks, the runs, the CPU test tiers, the bench's bundle or the
 gate's sessions, beyond fsla-devtools' allowlist, and every action on the router's workers, as `.bazelrc` says), and the
-Starlark layout lint (`//:starlark_layout`). CI runs this gate on each push to master (`.github/workflows/gate.yml`,
+Starlark layout lint (`//:checks.starlark_layout`). CI runs this gate on each push to master (`.github/workflows/gate.yml`,
 with fsla at the commit `MODULE.bazel` pins as the candidate). The commit hook (`.githooks/pre-commit`) and the push hook
 (`.githooks/pre-push`) run only the content tripwire.
 
 Bazel is the pinned bazelisk (`python3 bazel/bazel --bootstrap`, fsla-devtools' bootstrap, links it), and it runs through this
-checkout's front door (`bazel/bazel`, fsla-devtools' stub byte for byte, which `//:stub` holds), which runs fsla-devtools' from the commit `MODULE.bazel` pins
+checkout's front door (`bazel/bazel`, fsla-devtools' stub byte for byte, which `//:checks.stub` holds), which runs fsla-devtools' from the commit `MODULE.bazel` pins
 (checked out once under the build cache; the dev config's `workspace.devtools` the explicit override).
