@@ -13,9 +13,9 @@ measurement rules (`bazel/defs.bzl`): every session is fsla-devtools' session pr
 every input is a central cell (`fsla_devtools.cells`). This package holds the groups (`groups.py`) and the attention
 reference (`attention.py`); it defines no measurement of fsla's.
 
-    bazel build //measure:session_<group>_<arms> --repo_env=FSLA_CANDIDATE=<fsla checkout> # one session, stored
-    bazel build //measure:memory_<group> --repo_env=FSLA_CANDIDATE=<fsla checkout>         # each member alone
-    bazel test //measure:diffs --repo_env=FSLA_CANDIDATE=<fsla checkout>                   # the verdicts across commits
+    bazel build --gpu_work //measure:session_<group>_<arms> --repo_env=FSLA_CANDIDATE=<fsla checkout> # one session, stored
+    bazel build --gpu_work //measure:memory_<group> --repo_env=FSLA_CANDIDATE=<fsla checkout>         # each member alone
+    bazel test --gpu_work //measure:diffs --repo_env=FSLA_CANDIDATE=<fsla checkout>                   # the verdicts across commits
     bazel query //measure:all --repo_env=FSLA_CANDIDATE=<fsla checkout>                    # every target
 
 ### The bundles

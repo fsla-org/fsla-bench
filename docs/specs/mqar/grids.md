@@ -38,10 +38,10 @@ For each grid (`mqar/grids.bzl`), every target manual:
 | `//mqar:grid.<config>.best` | each cell's last state, its `best.pt` the best-by-validation model |
 
 ```bash
-bazel build //mqar:grid.canonical --repo_env=FSLA_CANDIDATE=<fsla checkout>             # the grid: train what is missing, store
-bazel build //mqar:grid.graph_grid.decoupling --repo_env=FSLA_CANDIDATE=<fsla checkout> # one tier (sm_86: this machine's card)
+bazel build --gpu_work //mqar:grid.canonical --repo_env=FSLA_CANDIDATE=<fsla checkout>             # the grid: train what is missing, store
+bazel build --gpu_work //mqar:grid.graph_grid.decoupling --repo_env=FSLA_CANDIDATE=<fsla checkout> # one tier (sm_86: this machine's card)
 bazel build //mqar:grid.chain_smoke --repo_env=FSLA_CANDIDATE=<fsla checkout>           # the graph's path end to end, on the CPU
-bazel build //mqar:grid.canonical.best --repo_env=FSLA_CANDIDATE=<fsla checkout>        # the best checkpoints
+bazel build --gpu_work //mqar:grid.canonical.best --repo_env=FSLA_CANDIDATE=<fsla checkout>        # the best checkpoints
 bazel run //:bench_python -- -m fsla_bench.mqar.analysis.graph --config graph_grid
 ```
 

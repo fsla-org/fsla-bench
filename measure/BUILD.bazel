@@ -1,9 +1,9 @@
 """THE BENCH'S MEASUREMENTS (docs/specs/measure/sessions.md): its groups' sessions and memory passes over the
 fsla bundles and the attention reference, and the diffs across the two commits (`sessions.bzl`).
 
-    bazel build //measure:session_<group>_<arms> --repo_env=FSLA_CANDIDATE=PATH     # measure and store, at its label
-    bazel build //measure:memory_<group> --repo_env=FSLA_CANDIDATE=PATH             # each member alone, at its label
-    bazel test //measure:diffs --repo_env=FSLA_CANDIDATE=PATH                     # the verdicts across the commits
+    bazel build --gpu_work //measure:session_<group>_<arms> --repo_env=FSLA_CANDIDATE=PATH     # measure and store, at its label
+    bazel build --gpu_work //measure:memory_<group> --repo_env=FSLA_CANDIDATE=PATH             # each member alone, at its label
+    bazel test --gpu_work //measure:diffs --repo_env=FSLA_CANDIDATE=PATH                     # the verdicts across the commits
 """
 
 load("@bench_tree//:tree.bzl", "TRACKED")
