@@ -95,16 +95,9 @@ class Cell:
 
     def layer_kwargs(self) -> dict:
         """fla.layers.FSLA's routing argument, fsla's declaration as its JSON so a config can carry it."""
-        return {"routing": _json(self.routing)}
+        from fla.layers.fsla import encode
 
-
-def _json(routing) -> dict:
-    """A routing as fsla's own constructor arguments in JSON (`fla.layers.fsla.decode` reads it back): the declaration's
-    topology, write term, read terms, gain bias and bias, each term its levels and its resolved gain."""
-    from fla.layers.fsla import encode
-
-    return {"type": "Routing", "topology": list(routing.topology.widths), "write": encode(routing.write),
-            "read": encode(routing.read), "gain_bias_init": routing.gain_bias_init, "bias": routing.bias}
+        return {"routing": encode(self.routing)}
 
 
 def cell(wiring: str, n: int, *, widths=None, bias: bool = True) -> Cell:

@@ -160,9 +160,9 @@ http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "ht
 http_archive(
     name = "fla",
     build_file_content = 'filegroup(name = "package", srcs = glob(["fla/**"]), visibility = ["//visibility:public"])\n',
-    sha256 = "0e30791f0921bf970181046e01a8c21830c8397df9e5c1062192a91422273ee3",
-    strip_prefix = "flash-linear-attention-0c8d0b21ca8eb1284d5f8d8779b83973be586c6e",
-    urls = ["https://github.com/Blakexx/flash-linear-attention/archive/0c8d0b21ca8eb1284d5f8d8779b83973be586c6e.tar.gz"],
+    sha256 = "b5b6eafba62aa0fe7618a0fdc5436aecb4a6a64ae37cc8fb95884ca18820f595",
+    strip_prefix = "flash-linear-attention-d8a1d88c666bb4a1faa0c44e411425f3a9c3a22d",
+    urls = ["https://github.com/Blakexx/flash-linear-attention/archive/d8a1d88c666bb4a1faa0c44e411425f3a9c3a22d.tar.gz"],
 )
 
 http_archive(
