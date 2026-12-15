@@ -37,6 +37,7 @@ pytest_tier(
     candidate = False,
     data = [
         "//:pyproject.toml",
+        "//fsla_bench:package",
         "//tests:__init__.py",
         "//tests/measure:__init__.py",
         "//tests/measure:test_attention.py",

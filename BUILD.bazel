@@ -120,6 +120,7 @@ repo_checks(
         ":mqar_cells_test",
         ":mqar_smoke",
         ":research_python",
+        "//tests/measure:test_attention",
         "//tests/measure:test_sessions",
         "//tests/models:test_fsla",
         "//tests/results:test_records",

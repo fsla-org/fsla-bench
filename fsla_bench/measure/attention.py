@@ -1,6 +1,6 @@
 """THE ATTENTION REFERENCE: causal attention through torch's forced flash backend, on a central QKV cell.
 
-    flash(cell, params) -> Timed    a timing entry of fsla-devtools' timing system: the call, what it built, its stopwatch
+    flash(cell, params) -> Timed    a timing entry of fsla-devtools' timing system: its launch, what it built, its reset
 
 `measure/sessions.bzl` declares it a timing entry on every QKV cell a group names, in the bench's bundle. The cell is
 fsla-devtools' (`fsla_devtools.cells.qkv`, in the one form: tokens, value width, heads `H`, batch `B`, dtype, causal)
@@ -9,11 +9,12 @@ the same queries, keys and values. The call runs through Dao's FlashAttention-2 
 `impl` -- FA3 (Hopper) or FA4 (Blackwell: the CuTe DSL FlashAttention, the lock's `flash-attn-4`), which torch
 registers. Torch dispatches every flash call of a process to the one implementation active, and the entries of a bundle
 share its processes, so each entry makes its own implementation the process's before its every call, outside the
-stopwatch: entries of two implementations interleave in one session, and each call runs on its entry's. The backend is
-forced, so torch refuses a call flash cannot take rather than timing its math or memory-efficient backend; building the
-entry makes one call, so that refusal is recorded as the entry's failure before anything is timed. Each sample is one
-call between two CUDA events; a call carries no state, so it needs no reset. What the entry reports records torch's
-version and the active implementation, so a number cites its reference.
+stopwatch's window (its `reset`): entries of two implementations interleave in one session, and each call runs on its
+entry's. The backend is forced, so torch refuses a call flash cannot take rather than timing its math or memory-
+efficient backend; building the entry makes one call, so that refusal is recorded as the entry's failure before anything
+is timed. Each sample is one call under devtools' stopwatch, which wraps the entry's `launch` itself (host time, GPU
+time and the kernels' breakdown); a call carries no state. What the entry reports records torch's version and the active
+implementation, so a number cites its reference.
 
 THE INCREMENTAL CELL: with parameter `context` = T the cell's tokens are c
 NEW tokens after T already absorbed -- their queries attend over a KV cache of T + c keys, bottom-right causal (each new
@@ -135,16 +136,6 @@ def flash(cell, params):
     use()
     launch()
 
-    def call() -> float:
-        start, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
-        use()
-        torch.cuda.synchronize()
-        start.record()
-        launch()
-        end.record()
-        torch.cuda.synchronize()
-        return start.elapsed_time(end)
-
     #: A LAYER-LEVEL ENTRY (Blake, 2026-09-15): attention as a library gives it, which is the only level a comparison
     #: between two libraries is fair at -- FSLA's own layer holds its projections and its state, and a reading pairs
     #: entries of one level or refuses. With `hidden` the entry holds its projection too (2026-10-18).
@@ -154,5 +145,5 @@ def flash(cell, params):
              "heads": heads, "batch": b, "dtype": DTYPES[cell.dtype], "causal": cell.causal,
              "mask": "bottom-right" if (context or hidden or decode) else "full",
              "device": torch.cuda.get_device_name(0)}
-    return Timed(call=call, built=built, instrument="cuda_events")
+    return Timed(launch=launch, built=built, reset=use)
 

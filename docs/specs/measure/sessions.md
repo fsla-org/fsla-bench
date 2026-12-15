@@ -35,7 +35,7 @@ targets must be built with the same `FSLA_BASELINE` (or the same master head): a
 on every QKV cell a group names (`flash_<cell>`, and each of a group's own arms, `flash.T=4096_<cell>`), in the bench's
 bundle (`//measure:bundle`). Its parameter `impl` names the flash implementation torch dispatches the call to -- torch's
 own FA2 when absent, `FA4` the CuTe DSL FlashAttention the lock holds (`flash-attn-4`), which torch registers -- and each
-entry makes its implementation the process's before every call, outside the stopwatch, so entries of two
+entry makes its implementation the process's before every call, outside the stopwatch's window (the `Timed`'s `reset`), so entries of two
 implementations share their bundle's processes and interleave in one session. On a rented card it is timed as every
 entry is: in a device session (below).
 
@@ -95,6 +95,7 @@ the records are read (`bazel run //:checks.results -- verdict --reference @basel
 
 The groups are checked against the central cells at every fetch of `@bench_groups`; fsla-devtools' own tests check the
 session program, the bundle export and the diff (`test_session`, `test_export`, `test_diff`), and the bench's own
+`//tests/measure:test_attention` holds the attention reference's implementations and its `Timed` to devtools' form, and
 `//tests/measure:test_sessions` (`tests.measure.test_sessions`) holds every session the gate builds at two processes a bundle, and every
 session's and memory pass's stored label to the store's form (`//measure:session_labels`).
 
