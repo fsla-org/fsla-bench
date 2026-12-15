@@ -12,7 +12,7 @@ number measured under one attributes or targets a unit and is never reported as 
 ## Good
 
 ```
-a session whose needs are `sm_90a` and `gpu_exclusive`, no clock lock, the clocks it ran at in its record
+a session whose needs are `card_b200` and `gpu_exclusive`, no clock lock, the clocks it ran at in its record
 ```
 
 ## Bad

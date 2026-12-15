@@ -6,10 +6,13 @@
 fsla-devtools' (`fsla_devtools.cells.qkv`, in the one form: tokens, value width, heads `H`, batch `B`, dtype, causal)
 and its tensors are the central draw (`fsla_devtools.cells.qkv.realize`), so every library timed on a QKV cell reads
 the same queries, keys and values. The call runs through Dao's FlashAttention-2 as torch compiles it, or -- parameter
-`impl` -- FA3 (Hopper) or FA4 (Blackwell), which torch registers and the entry activates for its process. The backend
-is forced, so torch refuses a call flash cannot take rather than timing its math or memory-efficient backend; building
-the entry makes one call, so that refusal is recorded as the entry's failure before anything is timed. Each sample is
-one call between two CUDA events; a call carries no state, so it needs no reset. What the entry reports records torch's
+`impl` -- FA3 (Hopper) or FA4 (Blackwell: the CuTe DSL FlashAttention, the lock's `flash-attn-4`), which torch
+registers. Torch dispatches every flash call of a process to the one implementation active, and the entries of a bundle
+share its processes, so each entry makes its own implementation the process's before its every call, outside the
+stopwatch: entries of two implementations interleave in one session, and each call runs on its entry's. The backend is
+forced, so torch refuses a call flash cannot take rather than timing its math or memory-efficient backend; building the
+entry makes one call, so that refusal is recorded as the entry's failure before anything is timed. Each sample is one
+call between two CUDA events; a call carries no state, so it needs no reset. What the entry reports records torch's
 version and the active implementation, so a number cites its reference.
 
 THE INCREMENTAL CELL: with parameter `context` = T the cell's tokens are c
@@ -49,6 +52,7 @@ def flash(cell, params):
         activate_flash_attention_impl,
         current_flash_attention_impl,
         list_flash_attention_impls,
+        restore_flash_attention_impl,
         sdpa_kernel,
     )
 
@@ -67,18 +71,23 @@ def flash(cell, params):
         raise ValueError(f"context and hidden are counts, heads at least 1: got {context}, {hidden}, {heads}")
     if heads != cell.H and not hidden:
         raise ValueError("`heads` sizes a projection: give `hidden` with it")
-    #: THE IMPLEMENTATION is the process's: torch dispatches every flash call of this worker to the one activated, and
-    #: an entry that names another than the one already active is refused, not silently timed on it
+    #: THE IMPLEMENTATION is the entry's: torch dispatches every flash call of the process to the one active, and the
+    #: bundle's entries share the process, so `use` makes this entry's the active one before each call (FA2: none
+    #: activated) and refuses a call torch would not dispatch to it, never timing it on another
     impl = params.get("impl")
-    if impl:
-        if impl not in list_flash_attention_impls():
-            raise ValueError(f"torch registers {list_flash_attention_impls()} as flash implementations, not {impl!r}")
-        if current_flash_attention_impl() not in (None, impl):
-            raise ValueError(f"this process already dispatches flash to {current_flash_attention_impl()}, not {impl}")
-        if current_flash_attention_impl() is None:
-            activate_flash_attention_impl(impl)
-    elif current_flash_attention_impl() is not None:
-        raise ValueError(f"this process dispatches flash to {current_flash_attention_impl()}: name it as `impl`")
+    if impl and impl not in list_flash_attention_impls():
+        raise ValueError(f"torch registers {list_flash_attention_impls()} as flash implementations, not {impl!r}")
+
+    def use():
+        if current_flash_attention_impl() != impl:
+            if impl:
+                activate_flash_attention_impl(impl)
+            else:
+                restore_flash_attention_impl()
+        if current_flash_attention_impl() != impl:
+            raise RuntimeError(f"torch dispatches flash to {current_flash_attention_impl() or 'FA2'}, not "
+                               f"{impl or 'FA2'}")
+
     c, dv, b = cell.tokens, cell.dv, cell.B
     if decode:
         c, context = 1, cell.tokens - 1
@@ -123,10 +132,12 @@ def flash(cell, params):
             cache_v[:, :, context:] = new_v
             return attend(new_q.contiguous())
 
+    use()
     launch()
 
     def call() -> float:
         start, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+        use()
         torch.cuda.synchronize()
         start.record()
         launch()

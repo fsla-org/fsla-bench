@@ -19,6 +19,9 @@ pydantic==2.13.5
 tqdm==4.70.1
 opt-einsum==3.4.0
 wandb==0.30.0
+# the attention reference's FA4: the CuTe DSL FlashAttention (`flash_attn.cute.interface`), which torch registers as the
+# flash implementation `FA4` (`torch.nn.attention.activate_flash_attention_impl`); `cu13`, its CUTLASS DSL's CUDA 13 libraries
+flash-attn-4[cu13]==4.0.0b43
 # the analyses'
 pandas==3.0.3
 matplotlib==3.11.1

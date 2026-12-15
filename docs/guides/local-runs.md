@@ -7,7 +7,7 @@ packages no index serves, pinned by their public commits' archives:
 
 | Environment | Its stack | Its interpreter |
 |---|---|---|
-| `bench_env` | torch 2.14 (CUDA 13.0, fsla's), the fla fork's fsla branch, zoology, chromatic-recall, fsla_devtools (`requirements.lock`) | `bazel run //:bench_python -- <args>` |
+| `bench_env` | torch 2.14 (CUDA 13.0, fsla's), FA4 (`flash-attn-4`, the CuTe DSL FlashAttention torch registers as its flash implementation `FA4`), the fla fork's fsla branch, zoology, chromatic-recall, fsla_devtools (`requirements.lock`) | `bazel run //:bench_python -- <args>` |
 | `research_env` | the baselines' stack: torch 2.6 (CUDA 12.4), flash-attn's release wheel, upstream fla 0.4.2, zoology, chromatic-recall (`research.lock`) | `bazel run //:research_python -- <args>` |
 
 fsla is never installed: a run that imports it (the arms registry does, so the cells' chunks, the manifests' tool, the
@@ -27,7 +27,7 @@ this checkout's pointer (fsla-devtools' `bundle` tag, its docs/specs/measurement
 the lock and packages its bundle ships (`candidate_env`, `baseline_env`), their timing entries beside fsla-bench's
 attention reference in one interleaved session per group of central cells and arm set, each entry's calls spread over
 two processes of its bundle and pooled (the verdict refusing a difference under their spread), a memory pass a group, and the diffs of the surfaces both commits export; every result stored. Each session is a
-device session, measured as an action on a platform its needs (`sm_90a`, `gpu_exclusive`) route it to, its worker
+device session, measured as an action on a platform its needs (`card_b200`, `gpu_exclusive`) route it to, its worker
 holding the card, and stored by its store step, the one action that writes into the store; a diff over a side on the device is a device action too (`needs`), its verdict a build output
 on the platform its needs route it to. See [the measurement suite](../specs/measure/sessions.md). A command naming the candidate builds its bundle first;
 the baseline's is built on its first miss (a master head the machine has none of); the gate reads the bundles the checkout's pointers name:

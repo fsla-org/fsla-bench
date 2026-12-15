@@ -34,9 +34,10 @@ load(
 load("//bazel:defs.bzl", "session_labels_file")
 
 #: WHAT A SESSION NEEDS of its platform (Blake, 2026-11-29: measurements declare their needs like tests): a timing
-#: session and a memory pass the timing architecture and the device to themselves. None needs a clock lock
-#: (each runs at the card's own clocks, which it records), and none reads the counters
-TIMING_NEEDS = ["sm_90a", "gpu_exclusive"]
+#: session and a memory pass the card they measure, the B200 (a measurement of one card names its model, which names
+#: its architecture), and the device to themselves. None needs a clock lock (each runs at the card's own clocks, which
+#: it records), and none reads the counters
+TIMING_NEEDS = ["card_b200", "gpu_exclusive"]
 
 #: THE PROCESSES A COMPARISON SPREADS EACH ENTRY'S CALLS OVER (Blake, 2026-11-30: the bench's 2 and more): each bundle's
 #: entries run in this many processes of it, their calls pooled, and a cross-bundle difference no larger than the
@@ -51,8 +52,9 @@ REPS = 11
 ACTIONS = 1
 
 #: WHAT A VERDICT OVER A SIDE ON THE DEVICE NEEDS of its platform (fsla-devtools' `diff_verdict(needs)`: a device action,
-#: routed as a device test is): the architecture fsla builds its kernels for, the hopper's alone
-DEVICE_SIDE_NEEDS = ["sm_90a"]
+#: routed as a device test is): the architecture fsla builds its kernels for, Blackwell's alone (a correctness test
+#: names the architecture, not a card)
+DEVICE_SIDE_NEEDS = ["sm_100a"]
 
 #: the fsla bundles a session holds, by their repositories
 BUNDLES = {"@candidate": CANDIDATE, "@baseline": BASELINE}

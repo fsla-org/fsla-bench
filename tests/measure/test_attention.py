@@ -1,0 +1,46 @@
+"""The attention reference's flash implementations in the bench's environment, on the host (no device call): torch
+registers FA4 from the lock's `flash-attn-4` (its CuTe DSL FlashAttention, `flash_attn.cute.interface`), and activating
+FA4 and restoring torch's own FA2 move the CUDA kernel of the flash op between them and back, which is what lets an FA2
+entry and an FA4 entry of `fsla_bench.measure.attention` share a process of the bench's bundle, each making its own the
+process's before its call."""
+from __future__ import annotations
+
+import importlib.metadata
+
+import torch
+from torch.nn.attention import (
+    _fa4,
+    activate_flash_attention_impl,
+    current_flash_attention_impl,
+    list_flash_attention_impls,
+    restore_flash_attention_impl,
+)
+
+#: the op the attention reference's calls reach, whose CUDA kernel the implementation decides
+OP = "aten::_scaled_dot_product_flash_attention"
+
+
+def cuda_kernel() -> list[str]:
+    return [line for line in torch._C._dispatch_dump(OP).splitlines() if line.startswith("CUDA")]
+
+
+def test_fa4_resolves_from_the_lock():
+    assert "FA4" in list_flash_attention_impls()
+    module = _fa4._fa4_import_module("flash_attn.cute.interface")
+    assert hasattr(module, "_flash_attn_fwd") and hasattr(module, "_flash_attn_bwd")
+    assert importlib.metadata.version("flash-attn-4")
+
+
+def test_activating_fa4_and_restoring_fa2_move_the_flash_kernel():
+    assert current_flash_attention_impl() is None
+    fa2 = cuda_kernel()
+    try:
+        for _ in range(2):
+            activate_flash_attention_impl("FA4")
+            assert current_flash_attention_impl() == "FA4"
+            assert cuda_kernel() != fa2, "activating FA4 left the flash op's CUDA kernel FA2's"
+            restore_flash_attention_impl()
+            assert current_flash_attention_impl() is None
+            assert cuda_kernel() == fa2, "restoring FA2 left the flash op's CUDA kernel FA4's"
+    finally:
+        restore_flash_attention_impl(_raise_warn=False)

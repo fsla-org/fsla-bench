@@ -25,6 +25,9 @@ over -- a group that breaks its claim fails the fetch.
                                                 each context T, FlashAttention over the T + c KV cache (with `hidden`,
                                                 its QKV projection for `heads` heads too), every context in one session;
                                                 FSLA's side joins once its carry starts from a stored state
+    implementations(tokens, dv, hidden)         FLASHATTENTION'S IMPLEMENTATIONS on the attention cell of that length and
+                                                width, one head: torch's own FA2 and the CuTe DSL FA4 (`impl`), each
+                                                alone and with its QKV projection from `hidden`, one session
 
 `GATE` names the groups the kernel's gate reads first. The capacity-fair comparison is at N = L; a group's claim says
 whether its FSLA cells' state count equals their tokens.
@@ -73,6 +76,19 @@ def incremental(chunk: int, dv: int, contexts: tuple[int, ...], hidden: int = 0,
                  f"{chunk} new tokens after T = {', '.join(map(str, contexts))} absorbed, value width {dv}, bf16: "
                  f"FlashAttention over the T + c cache, bottom-right causal, {what}",
                  ("tokens", "dv"), (f"qkv-L{chunk}-dv{dv}",), (tuple(a for a, _ in arms),), None, arms)
+
+
+def implementations(tokens: int, dv: int, hidden: int) -> Group:
+    """FLASHATTENTION'S IMPLEMENTATIONS SIDE BY SIDE on the attention cell of `tokens` and value width `dv`, one head,
+    causal: torch's own FA2 (`flash`) and FA4 (`impl` FA4, Blackwell's), each at the op level (attention alone) and at
+    the layer level (with its QKV projection from hidden `hidden`, the output projection outside), one session."""
+    layer = {"hidden": hidden, "heads": 1}
+    arms = (("flash@FA4", {"impl": "FA4"}), (f"flash@h={hidden}x1", layer),
+            (f"flash@FA4,h={hidden}x1", {"impl": "FA4", **layer}))
+    return Group(f"fa-impls-L{tokens}-dv{dv}",
+                 f"{tokens} tokens and value width {dv}, bf16, attention one head, causal: torch's FA2 and FA4, each "
+                 f"alone and with its QKV projection from hidden {hidden}, the output projection outside both",
+                 ("tokens", "dv"), (f"qkv-L{tokens}-dv{dv}",), (("flash", *(arm for arm, _ in arms)),), None, arms)
 
 
 def decode(cell: str, tokens: int, dv: int, hidden: int, heads: int) -> Group:
@@ -165,6 +181,7 @@ GROUPS = {g.name: g for g in (
     decode("layer-alt-entmax1.5-256x256-T65536-h64-g4-dec1-s12", 65536, 64, 4096, 64),
     *(incremental(c, 64, (0, 4096, 16384, 65536, 262144, 1048576)) for c in (1024, 4096, 16384)),
     *(incremental(c, 64, (0, 4096, 16384, 65536, 262144), hidden=2048, heads=16) for c in (1024, 4096)),
+    implementations(65536, 64, 256),
 )}
 GATE = ("L65536-N65536-dv64", "L1024-N65536-dv64")
 

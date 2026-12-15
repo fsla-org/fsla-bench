@@ -33,7 +33,11 @@ targets must be built with the same `FSLA_BASELINE` (or the same master head): a
 
 `attention.py` is fsla-bench's own entry: `flash`, causal attention through torch's forced flash backend, a timing entry
 on every QKV cell a group names (`flash_<cell>`, and each of a group's own arms, `flash.T=4096_<cell>`), in the bench's
-bundle (`//measure:bundle`). On a rented card it is timed as every entry is: in a device session (below).
+bundle (`//measure:bundle`). Its parameter `impl` names the flash implementation torch dispatches the call to -- torch's
+own FA2 when absent, `FA4` the CuTe DSL FlashAttention the lock holds (`flash-attn-4`), which torch registers -- and each
+entry makes its implementation the process's before every call, outside the stopwatch, so entries of two
+implementations share their bundle's processes and interleave in one session. On a rented card it is timed as every
+entry is: in a device session (below).
 
 ### Groups and sessions (`groups.py`, `measure/sessions.bzl`)
 
@@ -63,9 +67,9 @@ One MEMORY pass a group (`memory_<group>`) takes each member alone. No session l
 card's own clocks, which it records.
 
 Each of them is a DEVICE SESSION (fsla-devtools' `device_session`, docs/specs/measurement/timing.md there): its needs are
-`TIMING_NEEDS` (`measure/sessions.bzl`: `sm_90a` and `gpu_exclusive`, the measurements' rule -- no clock lock and no
-counters), so `bazel build` measures it as an action on the first platform that serves them (a rented H100 through the
-router, never this machine's card), its worker holding the card to itself, and its store step stores the sample at the
+`TIMING_NEEDS` (`measure/sessions.bzl`: `card_b200` and `gpu_exclusive`, the measurements' rule -- the card it measures by
+its model, no clock lock and no counters), so `bazel build` measures it as an action on the first platform that serves
+them (a rented B200 through the router, never this machine's card), its worker holding the card to itself, and its store step stores the sample at the
 session's own label, once. A machine that serves no such platform, or mounts no store,
 refuses it by name.
 
@@ -76,7 +80,7 @@ For each diff surface both bundles export (`side_oracle`, `side_producer`, ...) 
 until a commit states its reassociation), one verdict across the two commits (`diff_<surface>`), its gate
 (`diff_<surface>_test`) and its store (`store_diff_<surface>`). They are manual -- a verdict produces both commits'
 sides, the fp64 oracle's included -- and `//measure:diffs` runs every gate. A verdict over a side on the device declares
-its `needs` (`DEVICE_SIDE_NEEDS`: `sm_90a`) and is a device action, built where a platform serves them and refused by name
+its `needs` (`DEVICE_SIDE_NEEDS`: `sm_100a`, the architecture fsla builds for) and is a device action, built where a platform serves them and refused by name
 where none does; the oracle's and the producer's sides are on the host.
 
 ### Records

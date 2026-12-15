@@ -4,6 +4,56 @@ annotated-types==0.8.0 \
     --hash=sha256:13b2beaad985e05e2d6407ee4c4f35590b11f8d693a258a561055cac8f64cab7 \
     --hash=sha256:f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0
     # via pydantic
+apache-tvm-ffi==0.1.16 \
+    --hash=sha256:0649b9ade81b984705068aa74a721bcccbe3270fa332b22e40b2471f90d9701e \
+    --hash=sha256:0ab7b5f19e247e6ca6bcf6e319351dc7dfb4ca920bebbb711f2da703a72f1112 \
+    --hash=sha256:0c15446c9b979371495b154db3704fe421ec3ab6f92878b327c5e3f4398b1b20 \
+    --hash=sha256:0c4c5ee5f2b96ef084536329da68622242db8e740c9f3ac422ec84a9f542bff5 \
+    --hash=sha256:10b6659f8bee84a37995e9b02f904b86a49aea79037ae0cf063c79a5160e8498 \
+    --hash=sha256:1805490de24c48135135d97f0fbe71d60c1ba1d264ce1c82994e32299cc24d56 \
+    --hash=sha256:2206cb58c78d842e2068dcaeb8605f0b46611a2fe4bcc719d91d9f6de9192d69 \
+    --hash=sha256:23d6bdfd9bee4a7af77d011fa6f9e5c62bfe130dd465564c7ba585d5fa30c3a5 \
+    --hash=sha256:271fcea365d44a5904378260755fe67707349abb7ead7326becba99fbf4b6555 \
+    --hash=sha256:2778aa58d4dfa681cb9bf0f745daf22abf2b3a82ea14526fcc9fda52809f564e \
+    --hash=sha256:27a1f2b8814fdfd74a1a9735397df3ac1ecc6af68c48ad8eb0db54f42e14015e \
+    --hash=sha256:2e8926324a69779d1447f1b04d5b0268caefe7353bfa67a9aa56989d45e5aab3 \
+    --hash=sha256:30e63c6fee0028fb0458253752ffe31a7b27f123589edaabdc9132e8b6cb6285 \
+    --hash=sha256:35189aec3a2a5232d7548da5909dc3dfe0f9e6e54ea79a86044f24ec53078b24 \
+    --hash=sha256:3bbb38d47c5194ff001f6bebbded718cbd3ebbe1d2b2290554950a56c911a744 \
+    --hash=sha256:3bee71ae4ec466a4157b56f663b929213dc4c4cd1a6cb70b87124004924c6804 \
+    --hash=sha256:4ce6ead3c143aac604e6a50afc822771dc2c6f8a21e79794cda7bd9553daa64a \
+    --hash=sha256:4ddf1768aead148097d2b3a922db4f72776b188323a9ffeb354cd8885a86ffa0 \
+    --hash=sha256:55322fa73cadec892f9a1c4687a524af6f17325233a8e73f791a5aeb6cd4dc01 \
+    --hash=sha256:6293e8d1c3e7e893a86396a229da78fbc6e83a240e020298c9dd18d408070eec \
+    --hash=sha256:62a7882e5e042f4c60e3b113701f1fa698c712381cc31e34582c890f9270a5b1 \
+    --hash=sha256:68a0f8f9a377cd661063a6cbc7ae5b2b35d6379a5ba0330e0ffc029e52aa7afa \
+    --hash=sha256:746d7a28d58fbaf9504e1f08e7c0b7f620416e0688358414e9c655b42d589497 \
+    --hash=sha256:7ced736cd0ec0b808a111c2348bb02fa0665924f086740a7e1721fda2406a215 \
+    --hash=sha256:871fe078af5ea2978e37ebcdc06d6ef0b3dce204719be6e2922220eaa3de6796 \
+    --hash=sha256:903552589c4cfea4445637a3a7d943780e900f8c713b32cd3a3e78cbf744f18e \
+    --hash=sha256:911e1626fc37193f5cb0e1b56d17f69aca146a7b5ccf0e93793565cdb52a970e \
+    --hash=sha256:93b58cf011e8d8125246c97cbbe6eb408dd011c7187e59b2f518cd19931a9eff \
+    --hash=sha256:9432dacdaf9670995fef74f9ad259eb4597ec6aa97dacae9e907ff8289727ddc \
+    --hash=sha256:9b04f3ab43154d984a12655ee82df45d36341c5a9194167c80ce83853bd211da \
+    --hash=sha256:a003cd90fdbde5b83651a983fc9d4bd605c39ae44cd65d23ca3973fd5f562386 \
+    --hash=sha256:a4ad44b13b3df180c3019c6888bd4157433db2e14b69d707c9026daffdf4460f \
+    --hash=sha256:bd48866eb5b62ca48f09dc7083b24f6aa7dc1169201e2a04da5bcf15a731f93a \
+    --hash=sha256:c1935e06ec00d458b8b8c459daf5f1182130d4d7c592413c95901c47a0d6ce84 \
+    --hash=sha256:c9fe92b273494003c0bbc1c60c7dec8100d3e31e65f1397c9e4064b971d9aa25 \
+    --hash=sha256:cbf3344868c9ea922646d3526c386c1ba11bcee0825725a097e25242d504bec4 \
+    --hash=sha256:cce24d5dfdcb07793c4250a27685d6ffc1572d0b97daa724fc05be3ace733510 \
+    --hash=sha256:d4f9dbf82ac9f212eb379033270485b24bac2be51d1e64036be6b9a1e1b77067 \
+    --hash=sha256:db92d2e56e0f390dedcef8f23b8bc3a63930edc464635cc39528c80a3c355441 \
+    --hash=sha256:e4b8a35c0e5ee0165d0a9713768642ae8f7d4d4e90391aa278406a3a5ca666d6 \
+    --hash=sha256:eb6ba11a74be53cbe007872d518010c98fd8047c6e8d31ca0af97f26b25642e4 \
+    --hash=sha256:f101658520316d09766ea51fed8912c9ba631f482bdd88e461ac2c8dbbfc831b \
+    --hash=sha256:fb1d1e8e5e5bdd43bc5a92284ae898e0c82cf88612a1d3d42c5e916a7cd6b6d3 \
+    --hash=sha256:fbdd69d3f16fddff5d98b93557c5a69288018b1b581fb135794b3ca8a626e4d1 \
+    --hash=sha256:fda6a0bfb832fe7ad4bf43726464bc8a55c18f453e538de194092cac37e1974a \
+    --hash=sha256:fe3733856dd99770ad0ebb62d9c1c1a18ef716672cf9f9c35635da56cc3ac575
+    # via
+    #   flash-attn-4
+    #   quack-kernels
 certifi==2026.10.23 \
     --hash=sha256:a9895e6e2758b371e0545e321a3a8fd1fcfd9829ada8824a936dfb16aaaf36cd \
     --hash=sha256:e9b54de76e530bb6cf0ccd036787103acb58fd42ba930ea8bf948ddbaa2f61d1
@@ -289,7 +339,12 @@ cuda-bindings==13.5.0 \
     --hash=sha256:f1faaea572a382e903d8bfe2a066de2879d04775198c0fb28f3791bf1221b8a1 \
     --hash=sha256:f812952466b140cb13a756d2e38709b6f6cc32afcf9ec6d16708afd8b165ff98 \
     --hash=sha256:fb26fb0532d9bb0f5d5469493530c71fe6dce8614e20006beaa546408a97e4bc
-    # via torch
+    # via
+    #   nvidia-cutlass-dsl-libs-base
+    #   nvidia-cutlass-dsl-libs-core
+    #   nvidia-cutlass-dsl-libs-cu12
+    #   nvidia-cutlass-dsl-libs-cu13
+    #   torch
 cuda-pathfinder==1.8.6 \
     --hash=sha256:bf6b3b06323cf95a11d671818392da5da23ddbbb4dfc4b77ca10622783c25980
     # via cuda-bindings
@@ -303,7 +358,10 @@ cycler==0.12.1 \
 einops==0.8.2 \
     --hash=sha256:54058201ac7087911181bfec4af6091bb59380360f069276601256a76af08193 \
     --hash=sha256:609da665570e5e265e27283aab09e7f279ade90c4f01bcfca111f3d3e13f2827
-    # via -r requirements.in
+    # via
+    #   -r requirements.in
+    #   flash-attn-4
+    #   quack-kernels
 filelock==4.2.9 \
     --hash=sha256:96530b7c538d4ea08493ab067247aab7948c54d8cd622cce711c97cccc5d9896 \
     --hash=sha256:a379c50a729e5b68c8519a4d26489f755d9769960a236ecd838190e2a78db2e9
@@ -311,6 +369,10 @@ filelock==4.2.9 \
     #   huggingface-hub
     #   torch
     #   transformers
+flash-attn-4==4.0.0b43 \
+    --hash=sha256:375faf22a86b2aab13222ef7565a26dac6cfca6c49a92e9b328c1ae514cf8034 \
+    --hash=sha256:9eccbcce28fb96baf373bf02681f45a465c72b5b478d8656592280c7ce6db2ff
+    # via -r requirements.in
 fonttools==4.68.0 \
     --hash=sha256:039142b75a068c93f8596ef68787f82c74940b9153d24c224ab31e750eb083a2 \
     --hash=sha256:03c9ef1272e464747f67c623f76449b888da6d5de7fb46275bb36488b9ceedba \
@@ -916,6 +978,65 @@ nvidia-cusparselt-cu13==0.8.1 \
     --hash=sha256:786ce87568c303fadb5afcc7102d454cd3040d75f6f8626f5db460d1871f4dd0 \
     --hash=sha256:dccbd362f91a7b9024d1f55ee9f548ac065027ff15d8c8b0db889ab3a8f31215
     # via torch
+nvidia-cutlass-dsl==4.9.0 \
+    --hash=sha256:ebe9d83514f2316f826fa948bdcd19255101ad36458a2965426298b5d0430190
+    # via
+    #   flash-attn-4
+    #   quack-kernels
+nvidia-cutlass-dsl-libs-base==4.9.0 \
+    --hash=sha256:f2f29db76534b99479ecba584fdcb5ecc487d568270bb1cee09c9e66bc755341
+    # via
+    #   nvidia-cutlass-dsl
+    #   nvidia-cutlass-dsl-libs-cu12
+    #   nvidia-cutlass-dsl-libs-cu13
+nvidia-cutlass-dsl-libs-core==4.9.0 \
+    --hash=sha256:7aafb8bb71fe9181a2e8643440acf8ef69923e91867c4f875d80aff5433a6eca
+    # via nvidia-cutlass-dsl-libs-base
+nvidia-cutlass-dsl-libs-cu12==4.9.0 \
+    --hash=sha256:0cae2428f1ba50f533ce7a9eba3f4141b5b42a8e0f88df7617b77503545dfb5d \
+    --hash=sha256:1eb190c2a720bbaab287f991820be36f5ad8aecffe597a2d0109c30536a07de9 \
+    --hash=sha256:27f304d32fb42213aceaeb120e673e7dc343dfeb169cc7f74897c58f30842864 \
+    --hash=sha256:399fc49c5332d7f44bb16edaa4160ff636f67f87f76c9bc77517081559f6728b \
+    --hash=sha256:535f90953d36af704b72ed77259dba93664c1148070975686d1d32aa6acd8b57 \
+    --hash=sha256:5d8af587f9763165ccc93f0548e689aa2f34466ffd557c06e4388a5e9288be61 \
+    --hash=sha256:5fa5bb37c293ced4233eaa166ec8a75f22b41af762469a25bd7eb7b0ba5a5771 \
+    --hash=sha256:65a0ac53898ae033907b58320d0b4e82f2c84d1ae707574174090aa78d8735d3 \
+    --hash=sha256:67118dd192c239211a7e77b5835379d6407b2cfba6015047d653803d3ed522b9 \
+    --hash=sha256:802efe6c4b82a264b8df3b17e481cc0e8e036eb866372d9cf0ce811c6cf2a40f \
+    --hash=sha256:805a8bf89a493d96e3f4e3c3370ee848244cd2f282dec6eba15e8d74edae1e23 \
+    --hash=sha256:8286b6046992eba43a35c8c2784721c4d3ec97cd593f5a3b54af5fc1a6444d86 \
+    --hash=sha256:a61e4e268d65422da9fc5c95e4ec386f9d15b0b1d7b79c246388fab26bbed800 \
+    --hash=sha256:baf98262dbc409cb94c7e9bd94f6aa7c966b2f850790380978f3d0e9a9fbd37b \
+    --hash=sha256:d281e4a96bd42dd26bdb95ed0c088897eec41781b0ca62421057919a3fc2022a \
+    --hash=sha256:db69a9aa86556111196fc866164e451b4411b3b8e39272450eff2f582bdc5ced \
+    --hash=sha256:efef3b469245c82a307f554118aaaf02e27ffa3da7e1fab58b5be22a9581d7ae \
+    --hash=sha256:f4f4730e28c31f58905f60a27fdaf835ea5635170935bb5665cd5d85a150fcd3
+    # via nvidia-cutlass-dsl
+nvidia-cutlass-dsl-libs-cu13==4.9.0 \
+    --hash=sha256:0693f748478747705d7fdf606635fa77f6975baa929d5966f1d4688bacb326af \
+    --hash=sha256:118cb5c13bb8ee072e2381bd3eff855a2dd579eea3bd047a93b490f0bd70ddbf \
+    --hash=sha256:11e6fe30943cced6d9b5f13738ba8bf41948dcf0bef254a029116d614a6f13ce \
+    --hash=sha256:1e88bf0b2a905a4bfd4fd1b8dc379a0f085eb05655ebfea41264752cd1d15272 \
+    --hash=sha256:3abaf70794fdb228e04216d5c84c22e42e8f920db0e47e27fd2517919ef6e201 \
+    --hash=sha256:3e844650567b6030da9ee197cd7086562bd91f968e21ece055972031e5142744 \
+    --hash=sha256:497e24209d0601efa9f80f0ee933e67e1655a9e7ee20f73b883c92971d0f7971 \
+    --hash=sha256:510ae6e139a8ff8b421e6970da82555b229094e2db67333b9b2d3760cbfb9830 \
+    --hash=sha256:5669a315d80bc878648cb8d82e8ee82ede5051d99335dbfd4f279eac830aff2c \
+    --hash=sha256:566bba5697b2f7b463cfb74aa457f9ba5f72516e973651de648a40fecde26528 \
+    --hash=sha256:5670df542f3005f8841798386ac8e6508d8245c5cbc1fc935d0c77881428704c \
+    --hash=sha256:5811fd1c72b7205f0d04493f8d57da3ad98c9b6f6e4f18ac2461ea1143bfd89a \
+    --hash=sha256:5abef3116dd8d1c7ac4e699df9e9f7f31ba49b756f435dfd817d766d0b4288fd \
+    --hash=sha256:5e6ea78baba93bdd14b3e179eb94da7a670195e50977c7a8ac282ca133bd37f1 \
+    --hash=sha256:721183c6cbd14045b6069b83f797ee307c947dbe0e8e01068bc321c5ab993df0 \
+    --hash=sha256:74aea90b81f13fa709bea8aa2ea866f0eed688dfcae2c30b816799202c604320 \
+    --hash=sha256:7a67c0a1318f829a0b8ec176f23a9603ef6393dc77810209ec96911b83f820ad \
+    --hash=sha256:8211e8dc21cc51a7b65d8b98135224a1e7647d38b6eeb98f362621c8f0ad487d \
+    --hash=sha256:ab947320cebdff4e4fefb81a78974f7e4deb082a8673ad57f0b61d632da4a19f \
+    --hash=sha256:c00316ab209a7ed9f34ce69c35fa90c81eb6f444e730a6d51565602eb84358b2 \
+    --hash=sha256:cfac5c91dc7321f9694208b462ffc8d0fa9f8eb298983a55308dcfd85df955fc \
+    --hash=sha256:e3f8fd65d69ff814bc48203ef65227acce1974a081e523fff38ce88b7f5c2051 \
+    --hash=sha256:e9e6f4105f41300d5df0347204a90ec550ca08a34ecac4c5072b8b6290c47c43
+    # via nvidia-cutlass-dsl
 nvidia-nccl-cu13==2.30.7 \
     --hash=sha256:ca786ffa5a647c75d4d1f5cc72a6c4f537947e2ba8823d7c8aaf768e7a7b9f77 \
     --hash=sha256:cefa7fdb9710efd0f39c5f1be1d61ff6fc9a996c451265bd7fbdcf9455ed4b50
@@ -991,6 +1112,10 @@ packaging==26.3 \
     # via
     #   huggingface-hub
     #   matplotlib
+    #   nvidia-cutlass-dsl-libs-base
+    #   nvidia-cutlass-dsl-libs-core
+    #   nvidia-cutlass-dsl-libs-cu12
+    #   nvidia-cutlass-dsl-libs-cu13
     #   pytest
     #   transformers
     #   wandb
@@ -1376,6 +1501,10 @@ pyyaml==6.0.3 \
     #   huggingface-hub
     #   transformers
     #   wandb
+quack-kernels==0.6.5 \
+    --hash=sha256:dd9405a4a6fa35fc3a5a18fe35b46a14b0bf7e3ad9fe2451903e355047ac471d \
+    --hash=sha256:df1ddd31366c82eb9692fe087c671209189dcbde53c909c81a865d4ee66b158d
+    # via flash-attn-4
 regex==2026.11.9 \
     --hash=sha256:022c80076ecb4a1e967c6ff9feeecfdfc364183281667056d1953cd345b0b9a8 \
     --hash=sha256:0447593c5f4e2b88446da7466c83fc913ddf191600bbb7aebc6c8856595ccfb1 \
@@ -1602,7 +1731,40 @@ torch==2.14.0+cu130 \
     --hash=sha256:c9d9ebc6c552c9e1b1779838b3c236f22e34fac2bcd441c1db8c939dd15f6fff \
     --hash=sha256:e729d57eb3e0c859fa7a9c27f9f274121c2c09ae70a376ac227a650807b0457c \
     --hash=sha256:fca94b3181939ca5bdfc1f7d108a79888dec750f3683f922bda40dc4e78d6eaa
-    # via -r requirements.in
+    # via
+    #   -r requirements.in
+    #   flash-attn-4
+    #   quack-kernels
+    #   torch-c-dlpack-ext
+torch-c-dlpack-ext==0.1.5 \
+    --hash=sha256:30e3eab616dbc81dfdb7492aca557be551a9163ba9b585f97394a42b336b113a \
+    --hash=sha256:3448c4f0d64104d0b2e58080a7efa72304a04960c18f338024b80b13cd3eca26 \
+    --hash=sha256:3562ee411258676f9c38b8ad39306d1c8d027b6a86f6a87c920d2d009a9d1510 \
+    --hash=sha256:3a58fdf45fb0bda7bc459632cec891570f31c11636d5851c825cf308ec8b73c2 \
+    --hash=sha256:3e43083f8f889cdde2b93d7458795aecc95c7268eab40a640d69f71bff7fbcac \
+    --hash=sha256:49f1e99d13c64e22dac0a34a1560e9e5a398a49a9fa81df83053e04fde6ec5bd \
+    --hash=sha256:4a8680c42ead771773657dbdb88f6ea07d662640abf5f1a405f1da753b5a0dbc \
+    --hash=sha256:4b272c1221c3f4988079ea084456f535a25656aa2da5781def43f5bd90afdfd7 \
+    --hash=sha256:56bd25a2af19280bf8a06aa62cff5510106f43235b9327d8561b3e9a659c4d84 \
+    --hash=sha256:670fbbab70123cc228bed41693a3720757af57a0ad22669063c9db25321e8f55 \
+    --hash=sha256:74676474e0afa9a4216c4755ea7cf05e8158be1d168f6bda669ba91097c263f2 \
+    --hash=sha256:74acea2ed395cadda63342845b9e9ee7cd4537846223dacfb4431b4610109265 \
+    --hash=sha256:78dd4904bd26170a2dd7c0eab56367756ee0a15672ce9b84146169e68f0c6ddc \
+    --hash=sha256:7b985a324c68241cf83a9474b28015524b66775b12a91930dd4c0760aa628d01 \
+    --hash=sha256:8244a2a6637f148627fdaec58504633a9751f9e00befafb2229c40b451735589 \
+    --hash=sha256:ba3d88f0f7d5e1d9c3d4a3179037fc8e261c3b77ac1fad23edc0d3a9214ef193 \
+    --hash=sha256:c0f2bd51fcd99c0e5b50314e1985f2728c4941bfa821f065e6c30951d1f995ca \
+    --hash=sha256:c7468df84ec152d930fbc3acf460c44a60b3462b95af3d3a676d133629c7e176 \
+    --hash=sha256:cac94a4905d391889e679a8da31e46dc325af5d55d13b7c70c0ce3d71d1ced6d \
+    --hash=sha256:d06f0357d575d22a168cc77acb9020fc4bae30968ceb6718a055dcbe92bacabe \
+    --hash=sha256:d794e19fa3f330ab7a29987c07e031fc08e4953aec516d35701d0827863e356b \
+    --hash=sha256:debe62e5ef93e631065d6b9f6e60d3d39bae6b89fa1b25d9523f40b3efbf8aba \
+    --hash=sha256:e0f6c197d5293884898b9ebf13d07501de39cb94799b374ed43f91731087d557 \
+    --hash=sha256:e6f9da4bb9af70e27facc777458be62e10dbbbddda7672d16138db0553c5a524 \
+    --hash=sha256:fba674110e1fab0b176bb5a28223e157db65c90767d4ba74abdbee9f537b0e9d
+    # via
+    #   flash-attn-4
+    #   quack-kernels
 tqdm==4.70.1 \
     --hash=sha256:c293e525e6fef9c20e8728fd4612df02a0aa31bb5fe91ecd93e123b1b7bffa73 \
     --hash=sha256:cefd0eca11b2a37a3aee776544d4f4ae913f02688135b5556b8788dfa474afc4
@@ -1636,7 +1798,13 @@ typing-extensions==4.16.0 \
     --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8 \
     --hash=sha256:dc983d19a509c94dba722ee6abd33940f7c05a89e243c47e907eb4db6f1a43e5
     # via
+    #   apache-tvm-ffi
+    #   flash-attn-4
     #   huggingface-hub
+    #   nvidia-cutlass-dsl-libs-base
+    #   nvidia-cutlass-dsl-libs-core
+    #   nvidia-cutlass-dsl-libs-cu12
+    #   nvidia-cutlass-dsl-libs-cu13
     #   opentelemetry-api
     #   opentelemetry-exporter-otlp-proto-http
     #   opentelemetry-sdk
