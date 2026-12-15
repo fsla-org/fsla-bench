@@ -35,8 +35,9 @@ def test_a_cell_is_fslas_own_layer_with_the_wirings_routing():
     layer = cells.layer(c, hidden_size=128, num_heads=2, d_v=64)
     assert type(layer.layer) is fsla.FSLA
     assert layer.topology.widths == (16, 16)
-    assert layer.routing == c.routing == fsla.Routing(topology=(16, 16), write=(fsla.entmax(1.5), fsla.softmax()),
-                                                      read=((fsla.softmax(), fsla.softmax()),), bias=True)
+    assert layer.routing == c.routing == fsla.Routing(
+        topology=(16, 16), write=fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax())),
+        read=(fsla.RoutingTerm((fsla.softmax(), fsla.softmax())),), bias=True)
 
 
 #: EACH ARM'S DOCUMENTED DEFINITION, stated apart from the registry's spelling: its levels outermost first, each
@@ -75,18 +76,19 @@ def test_every_wiring_has_a_documented_definition():
 @pytest.mark.parametrize("wiring", sorted(cells.WIRINGS))
 def test_each_arms_routing_is_its_documented_definition(wiring, bias):
     """The built layer's routing, read off the layer: the widths, each level's write and read (split, dense or tied),
-    one read head a write head, the projection's bias, and the projection's columns a write head -- every write level's
-    width, every untied read level's, then the write gain's."""
+    one read term a write head, the projection's bias, and the projection's columns a write head -- every write level's
+    width, every untied read level's, then the write term's gain and the read term's."""
     widths = (8, 8) if cells.WIRINGS[wiring] == 2 else (64,)
     built = cells.layer(cells.cell(wiring, 64, bias=bias), hidden_size=128, num_heads=2, d_v=64)
     topology = built.routing.topology
-    assert topology.widths == widths and topology.G == 1
+    assert topology.widths == widths and built.routing.read_terms == 1
     assert [(_named(w), _named(r)) for w, r in zip(topology.write, topology.read[0], strict=True)] == DEFINITIONS[wiring]
     assert built.routing.bias is bias and (built.layer.route_bias is not None) is bias
-    assert built.routing.gain is True and built.routing.gain_bias_init is None
+    assert built.routing.write.gain is True and built.routing.read[0].gain is True
+    assert built.routing.gain_bias_init is None and built.routing.gain_columns == 2
     untied = sum(width for width, (_w, r) in zip(widths, DEFINITIONS[wiring], strict=True) if r != "tied")
     assert built.layer.route_W.shape == (2, sum(widths) + untied + built.routing.gain_columns, 128)
-    assert built.layer.query_heads == 2 and built.layer.decay is None
+    assert built.layer.read_terms == 1 and built.layer.decay is None
 
 
 def test_state_is_read_off_the_built_layer():

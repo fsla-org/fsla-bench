@@ -4,8 +4,10 @@ A WIRING is one routing level per entry, outermost first, each a `(write, read)`
 side's activation (`fsla.softmax()`, `fsla.entmax(alpha)`) and the read side's, or `fsla.tied()` where the read IS the
 write side's routing on that level (one solve). A CELL is a wiring at a state count N: every level's width (the uniform
 factorization b**D = N unless widths are given) and the route projection's `bias`, declared as one
-`fsla.Routing(topology=widths, write=..., read=(...,), bias=...)` with one read head: the routing `fsla.FSLA`'s v1 layer
-takes, beside hidden_size, num_heads, d_v and layer_idx. Every bench builds a cell one way -- `mixer_config` for
+`fsla.Routing(topology=widths, write=fsla.RoutingTerm(...), read=(fsla.RoutingTerm(...),), bias=...)` with one read
+term: the routing `fsla.FSLA`'s v1 layer takes, beside hidden_size, num_heads, d_v and layer_idx. Each term's gain is
+fsla's default (on where every activation of the term is scale-free, which every wiring's are).
+Every bench builds a cell one way -- `mixer_config` for
 zoology's MQAR model, `layer` for a bare fla layer -- and reads a built cell's state back off the layer
 (`state_floats`), never from a formula.
 
@@ -83,8 +85,9 @@ class Cell:
         import fsla
 
         write, read = zip(*levels(self.wiring), strict=True)
-        object.__setattr__(self, "routing", fsla.Routing(topology=tuple(int(w) for w in self.widths), write=write,
-                                                         read=(read,), bias=self.bias))
+        object.__setattr__(self, "routing", fsla.Routing(topology=tuple(int(w) for w in self.widths),
+                                                         write=fsla.RoutingTerm(write),
+                                                         read=(fsla.RoutingTerm(read),), bias=self.bias))
 
     @property
     def n(self) -> int:
@@ -92,9 +95,16 @@ class Cell:
 
     def layer_kwargs(self) -> dict:
         """fla.layers.FSLA's routing argument, fsla's declaration as its JSON so a config can carry it."""
-        from fla.layers.fsla import encode
+        return {"routing": _json(self.routing)}
 
-        return {"routing": encode(self.routing)}
+
+def _json(routing) -> dict:
+    """A routing as fsla's own constructor arguments in JSON (`fla.layers.fsla.decode` reads it back): the declaration's
+    topology, write term, read terms, gain bias and bias, each term its levels and its resolved gain."""
+    from fla.layers.fsla import encode
+
+    return {"type": "Routing", "topology": list(routing.topology.widths), "write": encode(routing.write),
+            "read": encode(routing.read), "gain_bias_init": routing.gain_bias_init, "bias": routing.bias}
 
 
 def cell(wiring: str, n: int, *, widths=None, bias: bool = True) -> Cell:
