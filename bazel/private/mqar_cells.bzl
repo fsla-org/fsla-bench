@@ -1,7 +1,7 @@
 """THE CELL MANIFESTS AS STARLARK: fsla-bench's module extension whose one repository (`@mqar_cells//:cells.bzl`) holds
-every MQAR grid's manifest (`fsla_bench/mqar/experiments/<config>.cells.json`, written and checked by
-`fsla_bench.mqar.cells`) by its config, for the grids' macro (`mqar/grids.bzl`). Each manifest is read as JSON, no
-program run: a manifest that is not its spec's fails the gate (`//:mqar_cells_test`), never the fetch.
+every MQAR grid's manifest (`fsla_bench/mqar/experiments/<config>.cells.json`, held to its spec by the graph, `mqar/grids.bzl`'s
+`manifests`) by its config, for the grids' macro (`mqar/grids.bzl`). Each manifest is read as JSON, no
+program run: a spec's manifest that is not its expansion fails the gate (`//mqar:manifest.<config>.committed`), never the fetch.
 
     mqar_cells = use_extension("//bazel:private/mqar_cells.bzl", "mqar_cells")
     use_repo(mqar_cells, "mqar_cells")

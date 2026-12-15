@@ -11,3 +11,4 @@ __pycache__/
 
 # Bazel output links (.bazelrc: --symlink_prefix=.bazel/)
 /.bazel/
+/user.bazelrc

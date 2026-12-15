@@ -1,4 +1,4 @@
-"""THE MQAR BENCHMARK'S TESTS (docs/guides/testing.md): one target a file; the kernel test (`test_mqar_grid_kernel`), tagged `gpu`, a device test that declares the architecture fsla's kernels are built for."""
+"""THE MQAR BENCHMARK'S TESTS (docs/guides/testing.md): one target a file; the kernel test (`test_mqar_grid_kernel`), tagged `gpu`, a device test that declares the architecture fsla's kernels are built for (Blackwell's, sm_100a: fsla has no Blackwell kernel yet, so it does not pass until it has)."""
 
 load("@bench_tree//:tree.bzl", "TRACKED")
 load("@bench_env//:flags.bzl", "VENV")
@@ -16,13 +16,12 @@ pytest_tier(
     tier = "integration",
     data = [
         "//:pyproject.toml",
-        "//tests:__init__.py",
-        "//tests/mqar:__init__.py",
-        "//tests/mqar:test_chunk.py",
+        "//fsla_bench/mqar/tests:__init__.py",
+        "//fsla_bench/mqar/tests:test_chunk.py",
         "//fsla_bench:package",
     ],
     marks = "not kernel",
-    tests = ["tests/mqar/test_chunk.py"],
+    tests = ["fsla_bench/mqar/tests/test_chunk.py"],
 )
 
 pytest_tier(
@@ -31,13 +30,12 @@ pytest_tier(
     tier = "integration",
     data = [
         "//:pyproject.toml",
-        "//tests:__init__.py",
-        "//tests/mqar:__init__.py",
-        "//tests/mqar:test_cue_consistency.py",
+        "//fsla_bench/mqar/tests:__init__.py",
+        "//fsla_bench/mqar/tests:test_cue_consistency.py",
         "//fsla_bench:package",
     ],
     marks = "not kernel",
-    tests = ["tests/mqar/test_cue_consistency.py"],
+    tests = ["fsla_bench/mqar/tests/test_cue_consistency.py"],
 )
 
 pytest_tier(
@@ -46,13 +44,12 @@ pytest_tier(
     tier = "integration",
     data = [
         "//:pyproject.toml",
-        "//tests:__init__.py",
-        "//tests/mqar:__init__.py",
-        "//tests/mqar:test_graph_recall.py",
+        "//fsla_bench/mqar/tests:__init__.py",
+        "//fsla_bench/mqar/tests:test_graph_recall.py",
         "//fsla_bench:package",
     ],
     marks = "not kernel",
-    tests = ["tests/mqar/test_graph_recall.py"],
+    tests = ["fsla_bench/mqar/tests/test_graph_recall.py"],
 )
 
 pytest_tier(
@@ -61,13 +58,12 @@ pytest_tier(
     tier = "integration",
     data = [
         "//:pyproject.toml",
-        "//tests:__init__.py",
-        "//tests/mqar:__init__.py",
-        "//tests/mqar:test_presence_recall.py",
+        "//fsla_bench/mqar/tests:__init__.py",
+        "//fsla_bench/mqar/tests:test_presence_recall.py",
         "//fsla_bench:package",
     ],
     marks = "not kernel",
-    tests = ["tests/mqar/test_presence_recall.py"],
+    tests = ["fsla_bench/mqar/tests/test_presence_recall.py"],
 )
 
 pytest_tier(
@@ -77,12 +73,11 @@ pytest_tier(
     candidate = False,
     data = [
         "//:pyproject.toml",
-        "//tests:__init__.py",
-        "//tests/mqar:__init__.py",
-        "//tests/mqar:test_mqar_determinism.py",
+        "//fsla_bench/mqar/tests:__init__.py",
+        "//fsla_bench/mqar/tests:test_mqar_determinism.py",
     ],
     marks = "not kernel",
-    tests = ["tests/mqar/test_mqar_determinism.py"],
+    tests = ["fsla_bench/mqar/tests/test_mqar_determinism.py"],
 )
 
 pytest_tier(
@@ -91,13 +86,12 @@ pytest_tier(
     tier = "integration",
     data = [
         "//:pyproject.toml",
-        "//tests:__init__.py",
-        "//tests/mqar:__init__.py",
-        "//tests/mqar:test_mqar_grid.py",
+        "//fsla_bench/mqar/tests:__init__.py",
+        "//fsla_bench/mqar/tests:test_mqar_grid.py",
         "//fsla_bench:package",
     ],
     marks = "not kernel",
-    tests = ["tests/mqar/test_mqar_grid.py"],
+    tests = ["fsla_bench/mqar/tests/test_mqar_grid.py"],
 )
 
 pytest_tier(
@@ -106,14 +100,23 @@ pytest_tier(
     tier = "integration",
     data = [
         "//:pyproject.toml",
-        "//tests:__init__.py",
-        "//tests/mqar:__init__.py",
-        "//tests/mqar:test_mqar_grid.py",
+        "//fsla_bench/mqar/tests:__init__.py",
+        "//fsla_bench/mqar/tests:test_mqar_grid.py",
         "//fsla_bench:package",
     ],
     marks = "kernel",
-    needs = ["sm_90a"],
-    tests = ["tests/mqar/test_mqar_grid.py"],
+    needs = ["sm_100a"],
+    tests = ["fsla_bench/mqar/tests/test_mqar_grid.py"],
+)
+
+#: THE MQAR SMOKE (`fsla_bench.mqar.smoke`): every wiring's mixer built on the device, one forward pass each; a device test like any other
+pytest_tier(
+    name = "test_mqar_smoke",
+    size = "medium",
+    tier = "integration",
+    cmd = ["python", "-m", "fsla_bench.mqar.smoke"],
+    data = ["//fsla_bench:package"],
+    needs = ["sm_100a"],
 )
 
 #: this package's part of the tree the checks read

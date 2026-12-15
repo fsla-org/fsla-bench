@@ -76,7 +76,7 @@ environment.cells(
     python = "@python_3_11_host//:python",
 )
 
-#: THE BUNDLES (fsla-devtools' `bundle` tag): fsla's timing entries, clock reader and diff sides, each built in its own
+#: THE BUNDLES (fsla-devtools' `bundle` tag): fsla's timing entries and diff sides, each built in its own
 #: workspace by its own pins through the front door (`bazel --bundle NAME [PATH]`), kept by content in the machine's
 #: bundle cache and read here through this checkout's pointer, so two commits are entries of ONE session. The CANDIDATE
 #: is the fsla checkout a run names (`--repo_env=FSLA_CANDIDATE=PATH`, which builds its bundle first: a module names no

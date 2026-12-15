@@ -17,9 +17,9 @@ Every target is manual: a grid is trained on purpose, never by a pattern.
 """
 
 load("@bench_env//:flags.bzl", "VENV")
-load("@fsla_devtools//bazel:defs.bzl", "device_routing", "results_store")
+load("@fsla_devtools//bazel:defs.bzl", "committed_file", "device_routing", "results_store")
 load("@mqar_cells//:cells.bzl", "GRIDS")
-load("//bazel:defs.bzl", "mqar_chunk", "mqar_host_chunk", "mqar_row")
+load("//bazel:defs.bzl", "mqar_chunk", "mqar_host_chunk", "mqar_manifest", "mqar_row")
 
 #: the architecture of a grid with no device: its chunks run on Bazel's host platform
 CPU = "cpu"
@@ -71,4 +71,23 @@ grids = macro(
     doc = "Every grid's targets, at each architecture its manifest names: `<name>.<config>` and its cells, tiers, rows and best.",
     implementation = _grids_impl,
     attrs = {"workspace": attr.string(mandatory = True, configurable = False, doc = "the repository's module name")},
+)
+
+def _manifests_impl(name, visibility):
+    for config in sorted(GRIDS):
+        if GRIDS[config]["spec"] != config:
+            continue  #: a seed confirmation's manifest holds the winners the store held when it was written, not a spec's expansion
+        mqar_manifest(name = "%s.%s" % (name, config), config = config, visibility = visibility, **_CELL)
+        committed_file(
+            name = "%s.%s.committed" % (name, config),
+            committed = Label("//fsla_bench/mqar/experiments:%s.cells.json" % config),
+            generated = ":%s.%s" % (name, config),
+            python = Label("@bench_env//:python"),
+            visibility = visibility,
+        )
+
+manifests = macro(
+    doc = "Every spec's manifest `<name>.<config>` (its expansion over the candidate's arms, a build output) and its committed " +
+          "file's check `<name>.<config>.committed`, whose `_update` writes the committed manifest.",
+    implementation = _manifests_impl,
 )

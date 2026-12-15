@@ -21,5 +21,5 @@ jobs:
     uses: fsla-org/fsla-devtools/.github/workflows/gate.yml@3dee2778f7654fa48f15576956e0fa7dc047cace
     secrets: inherit
     with:
-      # the candidate: fsla at the commit this repository's MODULE.bazel pins
+      # the candidate: fsla at the head of its master (the gate clones it), this repository pinning no fsla
       fsla_candidate: true

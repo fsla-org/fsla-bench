@@ -61,3 +61,15 @@ def test_the_entry_is_a_timed_of_its_launch_and_the_implementation_as_its_reset(
     assert len(built) == 1
     assert sorted(k.arg for k in built[0].keywords) == ["built", "launch", "reset"]
     assert {k.arg: k.value.id for k in built[0].keywords if k.arg != "built"} == {"launch": "launch", "reset": "use"}
+
+
+def test_the_entry_prices_the_op_alone_and_the_layer_with_its_projection():
+    """`level` is what the entry prices: `op` for bare attention, `layer` with the QKV projection (`hidden`), so a reading
+    pairs it with FSLA's entries of its own level."""
+    import inspect
+
+    from fsla_bench.measure import attention
+
+    source = inspect.getsource(attention.flash)
+    assert 'level = "layer" if hidden else "op"' in source
+    assert '"level": level' in source

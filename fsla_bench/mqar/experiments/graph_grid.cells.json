@@ -1444,8 +1444,7 @@
  "config": "graph_grid",
  "graph": {
   "archs": [
-   "sm_86",
-   "sm_90a"
+   "sm_100a"
   ],
   "chunk_minutes": 45,
   "epoch_seconds": null,

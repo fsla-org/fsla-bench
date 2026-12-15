@@ -5,7 +5,7 @@ the readers (`fsla_bench.mqar.analysis.graph._load_rows`, and
 `fsla_bench.mqar.winners.pick_winners`, the winners the seed confirmation's manifest takes) read every label of one
 config, the newest ok row per run id, and never a refused cell's. A chunk holds as many epochs as fill the spec's chunk
 length at its expected epoch, and its timeout is twice its expected length, never under the floor.
-`python -m unittest tests.results.test_records`"""
+`python -m unittest fsla_bench.tests.test_records`"""
 from __future__ import annotations
 
 import json

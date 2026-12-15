@@ -23,13 +23,13 @@ over -- a group that breaks its claim fails the fetch.
                                                 stages (`LAYER_STAGES`) in its own
     incremental(chunk, dv, contexts, ...)       THE INCREMENTAL CELL (ruled 2026-10-18): c = `chunk` new tokens after
                                                 each context T, FlashAttention over the T + c KV cache (with `hidden`,
-                                                its QKV projection for `heads` heads too), every context in one session;
-                                                FSLA's side joins once its carry starts from a stored state
+                                                its QKV projection for `heads` heads too), every context in one session
     implementations(tokens, dv, hidden)         FLASHATTENTION'S IMPLEMENTATIONS on the attention cell of that length and
                                                 width, one head: torch's own FA2 and the CuTe DSL FA4 (`impl`), each
                                                 alone and with its QKV projection from `hidden`, one session
 
-`GATE` names the groups the kernel's gate reads first. The capacity-fair comparison is at N = L; a group's claim says
+`GATE` names the groups whose session programs the bench's own gate builds (`//measure:sessions`).
+The capacity-fair comparison is at N = L; a group's claim says
 whether its FSLA cells' state count equals their tokens.
 """
 from __future__ import annotations

@@ -20,7 +20,7 @@ fsla_bench/
   measure/              the measurement suite's groups and attention reference (docs/specs/measure/sessions.md)
 mqar/                   the grids' targets: every cell's chain of chunk actions, its row, each grid's store (grids.bzl)
 measure/                the measurement suite's targets: sessions, memory passes and diffs over the bundles
-tests/<area>/           one directory per area above
+tests/measure/          the tests that cross packages (the comparison sessions over `measure/`); a package's own tests are its `tests/` subfolder's
 ```
 
 ## Publishing

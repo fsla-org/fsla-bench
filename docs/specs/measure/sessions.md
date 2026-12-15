@@ -13,8 +13,8 @@ measurement rules (`bazel/defs.bzl`): every session is fsla-devtools' session pr
 every input is a central cell (`fsla_devtools.cells`). This package holds the groups (`groups.py`) and the attention
 reference (`attention.py`); it defines no measurement of fsla's.
 
-    bazel build --gpu_work //measure:session_<group>_<arms> --repo_env=FSLA_CANDIDATE=<fsla checkout> # one session, stored
-    bazel build --gpu_work //measure:memory_<group> --repo_env=FSLA_CANDIDATE=<fsla checkout>         # each member alone
+    bazel build --gpu_work //measure:session.<group>.<arms> --repo_env=FSLA_CANDIDATE=<fsla checkout> # one session, stored
+    bazel build --gpu_work //measure:memory.<group> --repo_env=FSLA_CANDIDATE=<fsla checkout>         # each member alone
     bazel test --gpu_work //measure:diffs --repo_env=FSLA_CANDIDATE=<fsla checkout>                   # the verdicts across commits
     bazel query //measure:all --repo_env=FSLA_CANDIDATE=<fsla checkout>                    # every target
 
@@ -32,12 +32,13 @@ and its stamped commit. A commit older than fsla-devtools' `timing_entry` rule i
 targets must be built with the same `FSLA_BASELINE` (or the same master head): another is a rebuild.
 
 `attention.py` is fsla-bench's own entry: `flash`, causal attention through torch's forced flash backend, a timing entry
-on every QKV cell a group names (`flash_<cell>`, and each of a group's own arms, `flash.T=4096_<cell>`), in the bench's
+on every QKV cell a group names (`flash.<cell>`, and each of a group's own arms, `flash.T=4096.<cell>`), in the bench's
 bundle (`//measure:bundle`). Its parameter `impl` names the flash implementation torch dispatches the call to -- torch's
 own FA2 when absent, `FA4` the CuTe DSL FlashAttention the lock holds (`flash-attn-4`), which torch registers -- and each
-entry makes its implementation the process's before every call, outside the stopwatch's window (the `Timed`'s `reset`), so entries of two
-implementations share their bundle's processes and interleave in one session. On a rented card it is timed as every
-entry is: in a device session (below).
+entry makes its implementation the process's through the `Timed`'s `reset`, which devtools runs before every call that follows a call (never
+before an entry's first, a warm-up call whose time is discarded), so entries of two implementations share their bundle's processes and
+interleave in one session. It is timed as every entry is, by devtools' stopwatch over its `launch`, in a device session (below). Its
+`level` is `op` for attention alone and `layer` with the QKV projection (`hidden`), so a reading pairs it with FSLA's entries of its own level.
 
 ### Groups and sessions (`groups.py`, `measure/sessions.bzl`)
 
@@ -47,7 +48,7 @@ times together. `check` refuses a group whose cells break its claim; Bazel reads
 `groups` extension (`bazel/private/groups.bzl`, `described()`), so a broken group fails the fetch. `GATE` names the groups whose
 sessions' programs `//measure:sessions` builds.
 
-For each group and arm set, one SESSION (`session_<group>_<arms>`): every bundle's entry of those arms on the group's
+For each group and arm set, one SESSION (`session.<group>.<arms>`): every bundle's entry of those arms on the group's
 cells and the attention reference's, each timed call's SM clock read by the session program itself. An FSLA arm is a LABEL: a group
 that names an arm the candidate exports no entry of fails the analysis; a baseline contributes the entries it exports,
 since a commit may predate an arm. The session is fsla-devtools' interleaved session (docs/specs/measurement/timing.md there: its
@@ -59,12 +60,14 @@ of its bundle (`processes_per_bundle = PROCESSES`, 2: Blake, 2026-11-30), the re
 them, and the verdict refuses a difference between two bundles' members no larger than that spread (`within_spread`).
 EVERY SESSION IS ONE ACTION OF `ROUNDS` x `reps` (Blake, 2026-12-03: the primitive stays one action of rounds x reps, and the number of
 setups is not tied to the statistics): fsla-devtools' `device_session(rounds = 8, reps, actions = 1)` sets each entry up and warms it once,
-then times 8 rounds of `reps` reps interleaved on one box, one ratio a round; the verdict's median ratio and its spread across
+then times at least 8 rounds of `reps` reps interleaved on one box, and on until every member settles (devtools' `stdrel` stopping, at most 15 s timed a member), one ratio a round; the verdict's median ratio and its spread across
 rounds are over those, and a round's ratio between two members is a same-box ratio. `actions = k` would split the rounds over k
 independent actions (k setups, assembled by `fsla_devtools.timing.rounds`, one box by affinity); the bench states `actions = 1`
 (Blake, 2026-12-03), so a session pays one setup.
-One MEMORY pass a group (`memory_<group>`) takes each member alone. No session locks the clock: each runs at the
-card's own clocks, which it records.
+One MEMORY pass a group (`memory.<group>`) takes each member alone. No session locks the clock: each runs at the
+card's own clocks, which it records. A comparison session TRACES NOTHING (`trace = []`): its headline, the host time, carries no
+tracer cost on any launch, which a call of several launches would pay more of than one of a few; a kernel breakdown is a traced
+session of its own, where wanted.
 
 Each of them is a DEVICE SESSION (fsla-devtools' `device_session`, docs/specs/measurement/timing.md there): its needs are
 `TIMING_NEEDS` (`measure/sessions.bzl`: `card_b200` and `gpu_exclusive`, the measurements' rule -- the card it measures by
@@ -77,8 +80,8 @@ refuses it by name.
 
 For each diff surface both bundles export (`side_oracle`, `side_producer`, ...) and this bench holds a rule for
 (`RULES` in `measure/sessions.bzl`: the oracle bit-identical, the producer support-equal; the carry kernel's has none
-until a commit states its reassociation), one verdict across the two commits (`diff_<surface>`), its gate
-(`diff_<surface>_test`) and its store (`store_diff_<surface>`). They are manual -- a verdict produces both commits'
+until a commit states its reassociation), one verdict across the two commits (`diff.<surface>`), its gate
+(`diff.<surface>.test`, tagged `oracle`, `manual` and `cross-commit`) and its store (`store_diff.<surface>`). They are manual -- a verdict produces both commits'
 sides, the fp64 oracle's included -- and `//measure:diffs` runs every gate. A verdict over a side on the device declares
 its `needs` (`DEVICE_SIDE_NEEDS`: `sm_100a`, the architecture fsla builds for) and is a device action, built where a platform serves them and refused by name
 where none does; the oracle's and the producer's sides are on the host.
@@ -86,7 +89,7 @@ where none does; the oracle's and the producer's sides are on the host.
 ### Records
 
 Each target that stores keeps its samples at its own label (`records/fsla_bench/measure/<target>/<run>.json` in the data
-repository): a session at `@fsla_bench//measure:session_<group>_<arms>`, a memory pass at `memory_<group>` (each stored by the session program), a cross-commit verdict at `store_diff_<surface>`, through
+repository): a session at `@fsla_bench//measure:session.<group>.<arms>`, a memory pass at `memory.<group>` (each stored by its store step), a cross-commit verdict at `store_diff.<surface>`, through
 `fsla_devtools.results`. A
 session's samples are raw and ordered (round, rep, position); which bundle is the reference for a ratio is chosen when
 the records are read (`bazel run //:checks.results -- verdict --reference @baseline`), within a session.
@@ -95,7 +98,7 @@ the records are read (`bazel run //:checks.results -- verdict --reference @basel
 
 The groups are checked against the central cells at every fetch of `@bench_groups`; fsla-devtools' own tests check the
 session program, the bundle export and the diff (`test_session`, `test_export`, `test_diff`), and the bench's own
-`//tests/measure:test_attention` holds the attention reference's implementations and its `Timed` to devtools' form, and
+`//fsla_bench/measure/tests:test_attention` holds the attention reference's implementations and its `Timed` to devtools' form, and
 `//tests/measure:test_sessions` (`tests.measure.test_sessions`) holds every session the gate builds at two processes a bundle, and every
 session's and memory pass's stored label to the store's form (`//measure:session_labels`).
 

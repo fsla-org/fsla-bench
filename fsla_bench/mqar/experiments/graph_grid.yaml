@@ -1,8 +1,8 @@
 # THE GRAPH GRID — recall against the CO-OCCURRENCE GRAPH, not against the item count.
 # Built 2026-08-02. Data generator: `chromatic_recall.data.graph_recall` (construction -> graph table in its
-# module docstring). Runs LOCALLY, one tier per night:
+# module docstring). Runs one tier at a time:
 #
-#   bazel build //mqar:graph_grid.decoupling --repo_env=FSLA_CANDIDATE=<fsla checkout>   # one tier, on this card
+#   bazel build --gpu_work //mqar:grid.graph_grid.decoupling --repo_env=FSLA_CANDIDATE=<fsla checkout>   # one tier
 #
 # ------------------------------------------------------------------------------------------------
 # WHAT THIS GRID IS FOR
@@ -37,7 +37,7 @@
 # ARMS — the two canonical wirings plus the D1 DENSE CONTROL, and an ATTENTION REFERENCE COLUMN.
 # Theory-licensed trim: the fixed-state class baselines (rla / gla / gdn) are established on the
 # standard law grid at this exact backbone, no claim in this file is about them, and adding them
-# would triple a local overnight tier to re-measure a known row. They stay out.
+# would triple a tier to re-measure a known row. They stay out.
 #
 # THE ATTENTION COLUMN IS A REFERENCE, NOT A CONTENDER, and it is labelled that way everywhere (tier
 # `attn_reference`, run_ids `grid-mha-*`, and the analysis reports it as the INSTRUMENT FLOOR rather
@@ -109,7 +109,7 @@
 #   i.e. that the earlier cells were measuring an easy addressing coincidence and not storage.
 # =============================================================================
 #
-# CELL COUNT — 180 training runs, tiered into overnight units. Arithmetic, per tier:
+# CELL COUNT — 180 training runs, tiered into units. Arithmetic, per tier:
 #   decoupling  3 arms x 3 ncs x 2 conditions x 1 lr x 2 seeds = 36, less the 2 D=2 wirings at N=32 (8)  = 28
 #   resize      3 arms x 5 ncs x 1 condition  x 1 lr x 2 seeds = 30, less D=2 at N=32 and N=128 (8)  = 22
 #   overlap     3 arms x 2 ncs x 2 conditions x 1 lr x 2 seeds = 24
@@ -122,21 +122,14 @@
 # axes it also asked for (4 constructions + a resize + a mixed-lifetime cell, each
 # against 3 arms and an N ladder at 2 seeds) cannot be spent in 30-50 runs. The axes were kept
 # and the schedule was tiered rather than the design being trimmed to fit the number; a tier's
-# target (`//mqar:graph_grid.<tier>`) runs one night's worth.
+# target (`//mqar:grid.graph_grid.<tier>`) runs one tier.
 #
-# SCHEDULE — MEASURED, not assumed, and it contradicts the "one tier per night" plan for half the
-# tiers. A cell is 12520 optimizer steps (20k examples / batch 64 x 40 epochs) and the local card
-# (RTX 3080 Ti) runs 139 ms/step at L = 128, measured 2026-08-02 -> 29 min/cell at L = 128 and ~4x
-# that at L = 512 (each chunk now records its epochs' seconds); as it stood:
-#     decoupling 23.2 h | reuse 15.5 h | cue_map 15.5 h        <- LOCAL: one long night each
-#     overlap 30.9 h | attn_capacity 30.9 h     <- LOCAL only over two nights
-#     resize 77.3 h | contract 92.8 h | attn_reference 8.7 h   <- RENTAL class (L = 512)
-# This is the standing local/rental split ([[local-small-rented-big]]), stated per tier rather than
-# discovered at 3 am. `decoupling` is the tier that is ready to start locally tonight. The lever, if
-# a tier must be compressed to fit a night, is `data.protocol.train_examples` (halving it halves the
-# step count and the wall clock) — stated here as a decision for the operator, and NOT taken
-# unilaterally, because 20k examples is the law-tier protocol every other MQAR spec trains on and
-# changing it would make this grid's accuracies incomparable with theirs.
+# SCHEDULE. A cell is 12520 optimizer steps (20k examples / batch 64 x 40 epochs); each chunk records its epochs'
+# seconds, and the manifest's chunk plan comes from the step model (`graph.epoch_seconds`, else `epoch_estimate`). The
+# cell counts above are the units a tier's target (`//mqar:grid.graph_grid.<tier>`) runs. The lever, if a tier must be
+# compressed, is `data.protocol.train_examples` (halving it halves the step count and the wall clock): it is not taken
+# here, because 20k examples is the law-tier protocol every other MQAR spec trains on and changing it would make this
+# grid's accuracies incomparable with theirs.
 #
 # LR IS PINNED, NOT SWEPT (0.003, the middle of law_grid's bracket at this exact backbone and scale).
 # Sweeping 4 LRs would quadruple every tier for a calibration `law_grid.yaml` already owns. STATED
@@ -149,8 +142,7 @@ backbone: {d_model: 128, vocab: 8192, n_layers: 2, l_max: 512}
 data:
   # 64, not law_grid's 128, and the reason is MEASURED rather than aesthetic: the dominant memory
   # term of an MQAR-family cell is the [batch, L, vocab] logit tensor, and at batch 128 the
-  # `complete-k64` condition (L = 512) needs ~9 GiB, which the local card's 0.65 cap (7.8 GiB of
-  # 12 GiB) refuses — the smoke OOM'd on exactly that cell. Halving the batch halves that term. It
+  # `complete-k64` condition (L = 512) needs ~9 GiB. Halving the batch halves that term. It
   # is set spec-WIDE rather than per-tier because batch size is a covariate of the optimization, and
   # a grid whose conditions differ in batch cannot attribute a difference to the graph. The
   # consequence is stated: this grid's batch differs from `law_grid.yaml`'s, so absolute accuracies
@@ -177,8 +169,7 @@ train:
   slice_keys: [graph_construction, graph_demand_upper, num_kv_pairs, input_seq_len]
   eval_every: 10
 single_seed_rationale: >
-  Two seeds, not three, and the reason travels with the file. This grid runs on the LOCAL card
-  overnight ([[local-small-rented-big]]), one tier per night, and a third seed is a third night per
+  Two seeds, not three, and the reason travels with the file. A third seed is a third run of every
   tier for a variance estimate the STAGED protocol already provides: stage 1 is this file at seeds
   [0, 1], stage 2 re-runs the winning cell per (arm, N) at extra seeds via
   `SEED_CONFIRM_BASE=graph_grid` (mqar/experiments/seed_confirm.py), which is where the error bars on
@@ -308,12 +299,12 @@ tiers:
   # says otherwise the ladder is extended in a follow-up rather than pre-paid for now.
   # THE L = 512 LADDER IS SHIFTED UP, and the reason is MEASURED: the attention score tensor is
   # [batch, heads, L, L], so a head COUNT is what costs — d_qk = 2 means 64 heads, which at L = 512
-  # and batch 64 is 4 GiB for one copy and OOM'd under the 0.65 local cap in the smoke. The rungs
+  # and batch 64 is 4 GiB for one copy and is a large allocation. The rungs
   # there are [8, 16, 32] (16, 8 and 4 heads). This is not a trim of the design: those two conditions
   # carry the LARGEST demands (chi = 33 and 64), so their thresholds are predicted at the WIDE end of
-  # the ladder anyway, and the narrow rungs the cap forbids are the ones the prediction does not need.
+  # the ladder anyway, and the narrow rungs it avoids are the ones the prediction does not need.
   "attn_capacity":
     - {build: attn, head_dims: [2, 4, 8, 16], conditions: [complete-k16, clustered-k16-m8]}
     - {build: attn, head_dims: [8, 16, 32], seq_lens: [512],
        conditions: [complete-k64, complete-k64-contract50]}
-graph: {archs: [sm_86, sm_90a]}                  # small enough for this machine's card; its tiers one at a time
+graph: {archs: [sm_100a]}                          # its tiers one at a time

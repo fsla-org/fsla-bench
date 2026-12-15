@@ -8,6 +8,12 @@ exports_files(
     visibility = ["//:__subpackages__"],
 )
 
+#: the committed manifests, which `//mqar` holds to their specs' expansions
+exports_files(
+    glob(["*.cells.json"]),
+    visibility = ["//mqar:__pkg__"],
+)
+
 #: this directory's files, with the directories its modules import
 filegroup(
     name = "files",

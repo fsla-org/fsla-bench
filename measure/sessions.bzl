@@ -5,14 +5,14 @@ Each session and memory pass is a DEVICE SESSION (fsla-devtools' `device_session
 measures it on the platform its needs (`TIMING_NEEDS`) route it to, its worker holding what they name, and its store step
 stores it at its own label.
 
-For each group and each arm set it times together, ONE SESSION (`session_<group>_<arms>`) over every bundle's entry of
-those arms on the group's cells and the attention reference's, the candidate's clock reader proving the clock, each
-entry's calls spread over `PROCESSES` processes of its bundle and pooled, so every pair the session compares carries
-its members' spread across processes and the verdict refuses a difference under it; one MEMORY pass a group
-(`memory_<group>`). An FSLA arm is a label: an arm the candidate does not export
-fails this package's analysis (audit D4); a baseline contributes the entries it exports, since a commit may predate an
+For each group and each arm set it times together, ONE SESSION (`session.<group>.<arms>`) over every bundle's entry of
+those arms on the group's cells and the attention reference's, each entry's calls spread over `PROCESSES` processes of its
+bundle and pooled, so every pair the session compares carries its members' spread across processes and the verdict
+refuses a difference under it, and tracing nothing (`trace = []`: the host time alone, no tracer cost on any launch); one
+MEMORY pass a group (`memory.<group>`). An FSLA arm is a label: an arm the candidate does not export
+fails this package's analysis; a baseline contributes the entries it exports, since a commit may predate an
 arm. For each diff surface both bundles export and this bench holds a rule for (`RULES`), one verdict across the two
-commits (`diff_<surface>`), its gate and its store; they are manual, run on purpose (`bazel test --gpu_work //measure:diffs`),
+commits (`diff.<surface>`), its gate and its store; they are manual, run on purpose (`bazel test --gpu_work //measure:diffs`),
 since a verdict produces both commits' sides. A verdict over a side on the device is a DEVICE ACTION (`DEVICE_SIDE_NEEDS`),
 built on the platform those needs route it to. Which bundle is the reference for a ratio is chosen when the records are
 read (`python -m fsla_devtools.results verdict --reference @baseline`).
@@ -77,8 +77,8 @@ def _flash_arms(group):
     return dict([("flash", {})] + [(arm, params) for arm, params in group["flash_arms"]])
 
 def _entry(arm, cell):
-    """An attention reference entry's name, `flash_<cell>` or `flash.T=...<cell>` (an arm's parameters after a `.`)."""
-    return "%s_%s" % (arm.replace("@", "."), cell)
+    """An attention reference entry's name, `flash.<cell>` or `flash.T=....<cell>` (an arm's parameters after a `.`)."""
+    return "%s.%s" % (arm.replace("@", "."), cell)
 
 def _fsla_members(bundle, entries, arm, cells):
     return ["%s//:%s" % (bundle, name) for name, e in sorted(entries.items())
@@ -105,14 +105,14 @@ def _plan():
             members = _members(group, arms)
             if not members:
                 continue
-            target = "session_%s_%s" % (name, "+".join(arms))
+            target = "session.%s.%s" % (name, "+".join(arms))
             planned.append((target, members, False))
             everyone += [m for m in members if m not in everyone]
             if name in GATE:
                 #: the session's action programs, every bundle built (its measurement is the device actions', never the gate's)
                 gate += [":%s%s.program" % (target, ".action%d" % i if ACTIONS > 1 else "") for i in range(ACTIONS)]
         if everyone:
-            planned.append(("memory_" + name, everyone, True))
+            planned.append(("memory." + name, everyone, True))
     return planned, gate
 
 def _flash_impl(name, visibility):
@@ -134,8 +134,8 @@ def _flash_impl(name, visibility):
         )
 
 flash = macro(
-    doc = "The attention reference on every QKV cell a group names it on, an entry an arm and a cell: `<name>_<cell>`, an " +
-          "arm's parameters after a `.` (`<name>.T=4096_<cell>`).",
+    doc = "The attention reference on every QKV cell a group names it on, an entry an arm and a cell: `<name>.<cell>`, an " +
+          "arm's parameters after a `.` (`<name>.T=4096.<cell>`).",
     implementation = _flash_impl,
 )
 
@@ -153,11 +153,12 @@ def _sessions_impl(name, visibility, workspace):
             actions = ACTIONS,
             workspace = workspace,
             venv = VENV,
+            trace = [],
             visibility = visibility,
         )
 
 sessions = macro(
-    doc = "Each group's sessions, `<name>_<group>_<arms>`, stored at their own labels.",
+    doc = "Each group's sessions, `<name>.<group>.<arms>`, stored at their own labels.",
     implementation = _sessions_impl,
     attrs = {"workspace": attr.string(mandatory = True, configurable = False, doc = "the repository's module name")},
 )
@@ -176,7 +177,7 @@ def _memory_impl(name, visibility, workspace):
             )
 
 memory = macro(
-    doc = "Each group's memory pass, `<name>_<group>`, stored at its own label.",
+    doc = "Each group's memory pass, `<name>.<group>`, stored at its own label.",
     implementation = _memory_impl,
     attrs = {"workspace": attr.string(mandatory = True, configurable = False, doc = "the repository's module name")},
 )
@@ -217,7 +218,7 @@ def _surfaces():
 def _diff_impl(name, visibility):
     for surface, side_name, side, strategy, params in _surfaces():
         _diff_verdict(
-            name = "%s_%s" % (name, surface),
+            name = "%s.%s" % (name, surface),
             left = "@candidate//:" + side_name,
             minimum = len(side["cells"]),
             needs = DEVICE_SIDE_NEEDS if side["device"] else [],
@@ -229,24 +230,26 @@ def _diff_impl(name, visibility):
             visibility = visibility,
         )
         _diff_test(
-            name = "%s_%s_test" % (name, surface),
-            tags = ["manual"],
-            verdict = ":%s_%s" % (name, surface),
+            name = "%s.%s.test" % (name, surface),
+            size = "large",
+            #: out of wildcards because its verdict builds both commits' sides (`cross-commit`), run on purpose
+            tags = ["oracle", "manual", "cross-commit"],
+            verdict = ":%s.%s" % (name, surface),
             venv = VENV,
             visibility = visibility,
         )
 
 diff = macro(
-    doc = "Each surface both bundles export a side of, compared under `RULES`: its verdict `<name>_<surface>` and its gate " +
-          "`<name>_<surface>_test`.",
+    doc = "Each surface both bundles export a side of, compared under `RULES`: its verdict `<name>.<surface>` and its gate " +
+          "`<name>.<surface>.test`.",
     implementation = _diff_impl,
 )
 
 def _store_diff_impl(name, visibility, workspace):
     for surface, _side_name, _side, _strategy, _params in _surfaces():
         _results_store(
-            name = "%s_%s" % (name, surface),
-            src = ":diff_" + surface,
+            name = "%s.%s" % (name, surface),
+            src = ":diff." + surface,
             tags = ["manual"],
             workspace = workspace,
             venv = VENV,
@@ -255,7 +258,7 @@ def _store_diff_impl(name, visibility, workspace):
         )
 
 store_diff = macro(
-    doc = "The store of each surface's verdict, `<name>_<surface>`, at its own label.",
+    doc = "The store of each surface's verdict, `<name>.<surface>`, at its own label.",
     implementation = _store_diff_impl,
     attrs = {"workspace": attr.string(mandatory = True, configurable = False, doc = "the repository's module name")},
 )
@@ -264,7 +267,7 @@ def _diffs_impl(name, visibility):
     native.test_suite(
         name = name,
         tags = ["manual"],
-        tests = [":diff_%s_test" % surface for surface, _side_name, _side, _strategy, _params in _surfaces()],
+        tests = [":diff.%s.test" % surface for surface, _side_name, _side, _strategy, _params in _surfaces()],
         visibility = visibility,
     )
 

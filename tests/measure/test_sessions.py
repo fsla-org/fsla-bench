@@ -17,7 +17,7 @@ from fsla_devtools.results.store import label_path
 
 class Sessions(unittest.TestCase):
     def test_the_baseline_is_named_per_run_and_no_commit_is_pinned_for_it(self):
-        """T410 (Blake 2026-12-03): no reference fsla commit is pinned to move; a run names its baseline
+        """(Blake 2026-12-03) no reference fsla commit is pinned to move; a run names its baseline
         (`FSLA_BASELINE`: a checkout or a full sha), and none is the head of fsla's master."""
         module = (Path(__file__).resolve().parents[2] / "MODULE.bazel").read_text()
         bundles = dict(re.findall(r'environment\.bundle\(\s*name = "(\w+)",(.*?)\n\)', module, re.S))
@@ -27,7 +27,7 @@ class Sessions(unittest.TestCase):
         self.assertNotIn("commit =", bundles["baseline"])
 
     def test_every_comparison_session_spreads_its_entries_over_two_processes_of_each_bundle(self):
-        manifests = sorted(Path(os.environ["SESSIONS"]).glob("*/measure/session_*.session.json"))
+        manifests = sorted(Path(os.environ["SESSIONS"]).glob("*/measure/session.*.session.json"))
         self.assertTrue(manifests, "the gate builds no session program")
         for path in manifests:
             manifest = json.loads(path.read_text())
@@ -36,11 +36,17 @@ class Sessions(unittest.TestCase):
             self.assertEqual(label_path(manifest["label"]).name, named)
 
     def test_every_session_is_one_action_of_eight_rounds(self):
-        """A session is one action (`actions = 1`: one setup) timing 8 rounds x 11 reps (Blake, 2026-12-03)."""
-        for path in sorted(Path(os.environ["SESSIONS"]).glob("*/measure/session_*.session.json")):
+        """A session is one action (`actions = 1`: one setup) declaring 8 rounds x 11 reps (Blake, 2026-12-03); the
+        session program runs at least those rounds, then on until every member settles."""
+        for path in sorted(Path(os.environ["SESSIONS"]).glob("*/measure/session.*.session.json")):
             manifest = json.loads(path.read_text())
             self.assertNotRegex(path.name, r"\.action\d+\.", "a session is not split over actions")
             self.assertEqual((manifest["rounds"], manifest["reps"], manifest["first_round"]), (8, 11, 0), path.name)
+
+    def test_a_comparison_session_traces_nothing(self):
+        """The headline is the host time, so no tracer adds its cost to a launch; a kernel breakdown is a traced session."""
+        for path in sorted(Path(os.environ["SESSIONS"]).glob("*/measure/session.*.session.json")):
+            self.assertEqual(json.loads(path.read_text())["trace"], [], path.name)
 
     def test_every_session_and_memory_pass_is_stored_at_a_label_the_store_takes(self):
         labels = json.loads((Path(os.environ["LABELS"]) / "_main" / "measure" / "session_labels.json").read_text())

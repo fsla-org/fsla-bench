@@ -9,8 +9,7 @@ import os
 
 import pytest
 
-_EXP_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "fsla_bench", "mqar",
-                        "experiments")
+_EXP_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "experiments")
 _SPECS = ("law_grid", "separation", "ood_recall", "canonical", "dmodel64", "cue_consistency", "graph_grid",
           "presence_grid", "router_bias")
 _N = 64
@@ -53,8 +52,8 @@ def test_every_wiring_constructs(wiring):
                                     "fsla-d1-dense"])
 def test_canonical_wirings_train_on_the_kernel(wiring):
     """Forward and backward on the CUDA op at the grid's own geometry: the `kernel` test
-    (`//tests/mqar:test_mqar_grid_kernel`, a device test on the architecture fsla's kernels are built for, tagged `gpu`),
-    which a CPU test leaves out."""
+    (`//fsla_bench/mqar/tests:test_mqar_grid_kernel`, a device test on the architecture fsla's kernels are built for,
+    tagged `gpu`), which a CPU test leaves out."""
     import torch
 
     assert torch.cuda.is_available(), "the kernel tier runs on a device"

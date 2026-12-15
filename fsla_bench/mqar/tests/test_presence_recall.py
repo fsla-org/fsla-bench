@@ -38,8 +38,7 @@ def _spec():
     import os
 
     from fsla_bench.mqar.build_configs import load_spec
-    repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    here = os.path.join(repo, "fsla_bench", "mqar", "experiments")
+    here = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "experiments")
     return load_spec(os.path.join(here, "presence_grid.yaml"))
 
 

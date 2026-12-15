@@ -1,10 +1,10 @@
 # OOD-RECALL — the purpose-built LENGTH-EXTRAPOLATION confirmatory experiment.
-# RESURRECTED and re-specced 2026-08-02 (Phase 1.4). The pre-V3 version of this file was specced and
+# RESURRECTED and re-specced 2026-08-02. The pre-V3 version of this file was specced and
 # NEVER RUN; it also could not have answered its own question, because the `ext` preset it used ties
 # item count to sequence length (kv grows with L), so a "does the margin widen out of distribution"
 # curve confounded MORE ITEMS with LONGER SEQUENCES.
 #
-#   bazel build //mqar:ood_recall --repo_env=FSLA_CANDIDATE=<fsla checkout>
+#   bazel build --gpu_work //mqar:grid.ood_recall --repo_env=FSLA_CANDIDATE=<fsla checkout>
 #
 # THE DESIGN, in one line: hold the ITEM/LENGTH RATIO fixed and sweep ABSOLUTE test length.
 # Symbols: L = sequence length; kv = num_kv_pairs (items); N = addressable states per head (`nc`).

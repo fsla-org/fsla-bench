@@ -1,4 +1,4 @@
-"""THE BENCH'S RECORDS' TESTS: its programs' store writers and readers at their targets' labels (`fsla_bench.results`), on a temporary store root."""
+"""THE BENCH PACKAGE'S OWN TESTS: its programs' store writers and readers at their targets' labels (`fsla_bench.results`), on a temporary store root."""
 
 load("@bench_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part", "tree_test")
@@ -13,12 +13,11 @@ tree_test(
     visibility = ["//:__pkg__"],
     size = "small",
     tier = "unit",
-    cmd = ["python3", "-m", "unittest", "tests.results.test_records"],
+    cmd = ["python3", "-m", "unittest", "fsla_bench.tests.test_records"],
     data = [
         "//fsla_bench:package",
-        "//tests:__init__.py",
-        "//tests/results:__init__.py",
-        "//tests/results:test_records.py",
+        "//fsla_bench/tests:__init__.py",
+        "//fsla_bench/tests:test_records.py",
     ],
 )
 

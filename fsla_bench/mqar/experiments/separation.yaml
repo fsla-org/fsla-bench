@@ -1,6 +1,6 @@
-# THE SEPARATION CELLS — the N = L diagonal at 16K-64K. Specced 2026-08-02 (Phase 1.4b).
+# THE SEPARATION CELLS — the N = L diagonal at 16K-64K. Specced 2026-08-02.
 #
-#   bazel build //mqar:separation --repo_env=FSLA_CANDIDATE=<fsla checkout>        # RENTED A100-class only; see the cost note below
+#   bazel build --gpu_work //mqar:grid.separation --repo_env=FSLA_CANDIDATE=<fsla checkout>        # see the cost note below
 #
 # ------------------------------------------------------------------------------------------------
 # WHAT THESE CELLS ARE
@@ -54,10 +54,10 @@
 #     backbone is shared, which is the property that matters.
 #   * data generation at L = 65536 is itself substantial (`num_examples` is deliberately small).
 #
-# COST: RENTED A100-class, [[local-small-rented-big]]. Nothing in this file is a local cell and
+# COST: a rented card. Nothing in this file is a local cell and
 # nothing in it was run when it was written. The state per layer at N = 65536 is 256*65536 =
 # 16.8M content floats/head-group; the routed materialization axis is N, which is the axis
-# [[fsla-nc-materialization-wall]] says still bites in backward.
+# the materialization wall says still bites in backward.
 project_name: fsla-separation
 backbone: {d_model: 128, vocab: 131072, n_layers: 2, l_max: 65536}
 data:

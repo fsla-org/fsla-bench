@@ -136,10 +136,11 @@ def flash(cell, params):
     use()
     launch()
 
-    #: A LAYER-LEVEL ENTRY (Blake, 2026-09-15): attention as a library gives it, which is the only level a comparison
-    #: between two libraries is fair at -- FSLA's own layer holds its projections and its state, and a reading pairs
-    #: entries of one level or refuses. With `hidden` the entry holds its projection too (2026-10-18).
-    built = {"cell": cell.name, "level": "layer", "library": "torch", "torch": torch.__version__, "backend": "flash",
+    #: THE ENTRY'S LEVEL (Blake, 2026-12-14): attention alone prices the op, attention with its QKV projection (`hidden`) the
+    #: layer, so a reading pairs it with FSLA's entries of its own level (a prefill beside the bare call, a layer's
+    #: prefill beside the projected one)
+    level = "layer" if hidden else "op"
+    built = {"cell": cell.name, "level": level, "library": "torch", "torch": torch.__version__, "backend": "flash",
              "implementation": current_flash_attention_impl() or "FA2", "tokens": c, "context": context,
              "hidden": hidden, "decode": bool(decode), "projection": "cublas" if hidden else None, "d_v": dv,
              "heads": heads, "batch": b, "dtype": DTYPES[cell.dtype], "causal": cell.causal,

@@ -216,7 +216,7 @@
     },
     "//bazel:private/mqar_cells.bzl%mqar_cells": {
       "general": {
-        "bzlTransitiveDigest": "O4RfJzE/RqlftSFmvv+ZjyngIDlszoitvRQ0lNYnbVM=",
+        "bzlTransitiveDigest": "aVYVNRYsz0IBEb4jYdnl6FtEgiXkbRqpAp2D5XN47mM=",
         "usagesDigest": "cctj5J7IjHas9jhGfkW5l4LlZsjUe+bE34sS8A/tWhE=",
         "recordedInputs": [],
         "generatedRepoSpecs": {

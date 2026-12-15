@@ -6,7 +6,7 @@ accuracy and its model, and every RNG's state -- and writes the next state and t
 builds the cell as `chromatic_recall.launch.train` does (the seed, the model, its stats and forward FLOPs, the data) and,
 in a chain, writes the data it generated as an output the later chunks read, so a dataset is made once, where the cell
 trains; a one-chunk cell makes its data in its own scratch, so no dataset is ever written back. A
-chain of K chunks trains the same weights as one run of E epochs (`tests/mqar/test_chunk.py`).
+chain of K chunks trains the same weights as one run of E epochs (`fsla_bench/mqar/tests/test_chunk.py`).
 
     python -m fsla_bench.mqar.chunk train --config C --run-id R --tier T --chunk k --of K --epochs-per-chunk e \\
         --out STATE --metrics METRICS [--data-out DATA | --data DATA --state STATE_IN --metrics-in METRICS_IN] \\

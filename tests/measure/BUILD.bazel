@@ -1,7 +1,7 @@
-"""THE MEASUREMENT SUITE'S TESTS: the attention reference's flash implementations, the comparison sessions, each over two processes of each bundle, and every session's and memory pass's label one the store takes."""
+"""THE MEASUREMENT SUITE'S TESTS: the comparison sessions, each over two processes of each bundle, and every session's and memory pass's label one the store takes."""
 
 load("@bench_tree//:tree.bzl", "TRACKED")
-load("//bazel:defs.bzl", "pytest_tier", "tree_part", "tree_test")
+load("//bazel:defs.bzl", "tree_part", "tree_test")
 
 exports_files(
     glob(["*.py"]),
@@ -25,24 +25,6 @@ tree_test(
         "//measure:sessions": "SESSIONS",
         "//measure:session_labels": "LABELS",
     },
-)
-
-#: the attention reference's flash implementations on the host: FA4 resolves from the lock, and activating it and restoring FA2
-#: move the flash op's CUDA kernel between them, so entries of both share a process
-pytest_tier(
-    name = "test_attention",
-    visibility = ["//:__pkg__"],
-    size = "small",
-    tier = "unit",
-    candidate = False,
-    data = [
-        "//:pyproject.toml",
-        "//fsla_bench:package",
-        "//tests:__init__.py",
-        "//tests/measure:__init__.py",
-        "//tests/measure:test_attention.py",
-    ],
-    tests = ["tests/measure/test_attention.py"],
 )
 
 #: this package's part of the tree the checks read

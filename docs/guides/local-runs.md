@@ -13,10 +13,10 @@ packages no index serves, pinned by their public commits' archives:
 fsla is never installed: a run that imports it (the arms registry does, so the cells' chunks, the manifests' tool, the
 smoke and the model tests) reads it from the candidate bundle's tree (`@candidate//:tree`, the fsla checkout a command
 names with `--repo_env=FSLA_CANDIDATE=PATH`, built by its own pins), never a checkout on a path. The MQAR smoke builds
-every arm on this machine's GPU and runs one step:
+every arm on a device and runs one forward pass; it is a device test like any other, routed by its needs (`sm_100a`):
 
 ```bash
-bazel run //:mqar_smoke --repo_env=FSLA_CANDIDATE=<fsla checkout>
+bazel test --gpu_work //fsla_bench/mqar/tests:test_mqar_smoke --repo_env=FSLA_CANDIDATE=<fsla checkout>
 ```
 
 The measurement suite is Bazel targets (`measure/`, over fsla-devtools' measurement rules): two fsla BUNDLES -- the
@@ -33,7 +33,7 @@ on the platform its needs route it to. See [the measurement suite](../specs/meas
 the baseline's is built on its first miss (a master head the machine has none of); the gate reads the bundles the checkout's pointers name:
 
 ```bash
-bazel build --gpu_work //measure:session_layer-alt-entmax1.5-64x64-T2048_produce --repo_env=FSLA_CANDIDATE=<fsla checkout>
+bazel build --gpu_work //measure:session.layer-alt-entmax1.5-64x64-T2048-s0.produce --repo_env=FSLA_CANDIDATE=<fsla checkout>
 bazel --bundle candidate <fsla checkout>      # the candidate's bundle alone, and this checkout pointed at it
 bazel --bundle baseline [<checkout or sha>]   # the baseline's, master's head when none is named
 ```
@@ -41,4 +41,4 @@ bazel --bundle baseline [<checkout or sha>]   # the baseline's, master's head wh
 The bundles' wheels are this workspace's: their hubs (`candidate_pypi`, `baseline_pypi`) read the locks the bundles
 ship, so a bundle whose lock moved is a lock update here (`bazel mod deps --lockfile_mode=update`).
 
-Numbers from this machine's card are engineering gates. Citable numbers come from rented cards, through the router.
+Every measurement is made on a rented card through the router, and no session runs on this machine's card.

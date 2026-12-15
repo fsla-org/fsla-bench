@@ -12,7 +12,7 @@ so fsla takes no dependency on another attention library. The attention referenc
 ## Good
 
 ```
-`flash_<cell>`, an entry of the bench's own bundle, timed beside fsla's entries in one session
+`flash.<cell>`, an entry of the bench's own bundle, timed beside fsla's entries in one session
 ```
 
 ## Bad

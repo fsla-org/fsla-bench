@@ -3,10 +3,10 @@
 # module docstring). Design of record: the V3 capacity-theory notes of 2026-07-29,
 # "THE PRESENCE-RECALL TASK" (user, ratified 2026-08-03).
 #
-#   bazel build //mqar:presence_grid.presence16 --repo_env=FSLA_CANDIDATE=<fsla checkout>   # one tier, on this card
+#   bazel build --gpu_work //mqar:grid.presence_grid.presence16 --repo_env=FSLA_CANDIDATE=<fsla checkout>   # one tier
 #
 # *** NOT DISPATCHED. Training is PARKED until the CUDA engine is complete, including the native
-# *** backward ([[cuda-engine-first-kill-triton]]). This file is the instrument, ready to run; the
+# *** backward. This file is the instrument, ready to run; the
 # *** only thing that has been executed against it is `--dry-run` and the toy `--smoke`.
 #
 # ------------------------------------------------------------------------------------------------
@@ -19,7 +19,7 @@
 #    4x (64..256) instead of 2x; the bracket's width is reported with the fit. The D=1 (flat)
 #    ladders are unconstrained (any single width) and keep their rungs.
 # 2. ENGINE NOTE: all wall/schedule estimates below predate the repoint (they price the fp64
-#    oracle path the grid formerly trained on); the local smoke re-prices them on the CUDA engine.
+#    oracle path the grid formerly trained on); the smoke re-prices them on the CUDA engine.
 # ------------------------------------------------------------------------------------------------
 # WHAT THIS GRID IS FOR
 # ------------------------------------------------------------------------------------------------
@@ -206,20 +206,16 @@
 # dropping either would delete PREDICTED-3 rather than shrink it. The instrument floor costs
 # nothing extra — it is read off the WIDEST rung of the same d_qk ladder.
 #
-# SCHEDULE — re-derived from the retired local grid's dry run on the local card (RTX 3080 Ti) at the
-# 3-rate bracket (2026-08-03), per-cell footprint and wall clock from the measured 139 ms/step at
-# L = 128:
+# SCHEDULE — the 3-rate bracket's per-cell footprint and wall clock, from a measured 139 ms/step at L = 128:
 #   presence16 (L = 64)   72 cells, worst-cell peak 0.65 GiB, ~17.4 h
 #   presence64 (L = 256)  72 cells, worst-cell peak 2.53 GiB, ~69.6 h
 #   attn_capacity         60 cells, worst-cell peak 3.02 GiB, ~31.9 h
-# i.e. the sweep moves `presence16` from one local night to a weekend, and `presence64` (~3 days)
-# out of local-night territory toward a rental, the standing local/rental split
-# ([[local-small-rented-big]]). Two honest softeners, stated rather than banked: the 139 ms/step
+# Two honest softeners, stated rather than banked: the 139 ms/step
 # basis is ROUTED step time — the adjudication measured MHA cells at ~7 ms/step (95 s per full
 # cell), so `attn_capacity`'s ~31.9 h estimate is an upper bound that will realize far smaller —
 # and analysis may prune stage-1 losers early per (arm, N) once the bracket's winner is clear,
 # which the staged protocol permits (winners, not losers, get more seeds). Every cell is far under
-# the 0.65 memory cap on the local card.
+# the memory a card holds.
 #
 # LR IS SWEPT PER ARM, NOT PINNED — the house per-arm sweep, forced here by measurement rather than
 # adopted by habit: the adjudication above located a task-specific LR cliff between 1e-3 and 3e-3
@@ -268,8 +264,7 @@ train:
   eval_every: 10
 single_seed_rationale: >
   Two seeds, not three, and the reason travels with the file — the same staged protocol
-  `graph_grid.yaml` records. This grid runs on the LOCAL card overnight ([[local-small-rented-big]]),
-  and a third seed is a third night per tier for a variance estimate the staged protocol already
+  `graph_grid.yaml` records. A third seed is a third run of every tier for a variance estimate the staged protocol already
   provides: stage 1 is this file at seeds [0, 1] over the full LR bracket, stage 2 re-runs the
   winning cell per (arm, N) AT ITS WINNING LR at extra seeds via `SEED_CONFIRM_BASE=presence_grid`
   (mqar/experiments/seed_confirm.py), which is where the error bars on a published row come from. No
@@ -329,4 +324,4 @@ tiers:
     - {build: attn, head_dims: [4, 8, 16, 32], conditions: [presence-k16]}
     - {build: attn, head_dims: [8, 16, 32], conditions: [presence-k32], seq_lens: [128]}
     - {build: attn, head_dims: [8, 16, 32], conditions: [presence-k64], seq_lens: [256]}
-graph: {archs: [sm_86, sm_90a]}                  # small enough for this machine's card; its tiers one at a time
+graph: {archs: [sm_100a]}                          # its tiers one at a time

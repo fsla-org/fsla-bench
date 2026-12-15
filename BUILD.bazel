@@ -1,5 +1,6 @@
-"""fsla-bench's root package: its checks and gate (the tracked tree beside them: fsla_bench/ and tests/ hold no BUILD
-file, so their files are this package's)."""
+"""Exports: requirements.lock, research.lock (the environments' locks, which fsla-devtools' environment extension reads).
+
+fsla-bench's root package: its checks and gate, and the tracked tree beside them."""
 
 load("@bench_env//:flags.bzl", "VENV")
 load("@bench_tree//:tree.bzl", "TRACKED")
@@ -13,7 +14,7 @@ exports_files([
     ".githooks/pre-push",
     ".claude/hooks/rules.py",
     ".bazelversion",
-    #: the hermetic check's inputs, which `//tests/mqar:hermetic` reads too
+    #: the hermetic check's inputs, which `//fsla_bench/mqar/tests:hermetic` reads too
     ".bazelrc",
     "MODULE.bazel",
     "MODULE.bazel.lock",
@@ -40,8 +41,8 @@ tree_part(
 filegroup(
     name = "tree",
     srcs = ["//%s:tracked" % package for package in TRACKED],
-    #: the hermetic check's Starlark scan, which `//tests/mqar:hermetic` reads too
-    visibility = ["//tests/mqar:__pkg__", "@fsla_devtools//bazel/private/macro:__pkg__"],
+    #: the hermetic check's Starlark scan, which `//fsla_bench/mqar/tests:hermetic` reads too
+    visibility = ["//fsla_bench/mqar/tests:__pkg__", "@fsla_devtools//bazel/private/macro:__pkg__"],
 )
 
 #: what an MQAR cell's chunk and row read of the tree: the bench's package and its specs (`mqar/grids.bzl`)
@@ -70,7 +71,7 @@ filegroup(
 #: -- bazel/defs.bzl only wraps and re-exports, each of the bench's own rules and extensions a file of bazel/private/), the
 #: stray files (every tracked file is named by a target or listed as an exemption) and THE HERMETIC CHECK: the gate's checks and
 #: the runs read whole -- no machine path, no machine tool but fsla-devtools' default allowlist's -- with the lockfile,
-#: `.bazelrc` and the repository rules' Starlark (`bazel/groups.bzl` among them); the measurements by the bench's bundle and the
+#: `.bazelrc` and the repository rules' Starlark (`bazel/private/groups.bzl` among them); the measurements by the bench's bundle and the
 #: gate's sessions (their members: the attention reference's entries and the fsla bundles' exported ones), and the CPU test
 #: tiers. Not among them: the diffs (a verdict produces both commits' sides, so each is run on purpose) and the device tier (a
 #: machine that serves its needs alone builds it, and the check would skip)
@@ -118,12 +119,11 @@ repo_checks(
         ":bench_python",
         ":mqar_cells",
         ":mqar_cells_test",
-        ":mqar_smoke",
         ":research_python",
-        "//tests/measure:test_attention",
+        "//fsla_bench/measure/tests:test_attention",
+        "//fsla_bench/models/tests:test_fsla",
+        "//fsla_bench/tests:test_records",
         "//tests/measure:test_sessions",
-        "//tests/models:test_fsla",
-        "//tests/results:test_records",
         "//measure:bundle",
         "//measure:sessions",
         "//mqar:grid.chain_smoke.rows",
@@ -135,12 +135,6 @@ repo_checks(
 bench_python(name = "bench_python")
 
 research_python(name = "research_python")
-
-bench_python(
-    name = "mqar_smoke",
-    module = "fsla_bench.mqar.smoke",
-    fsla = True,
-)
 
 #: THE MQAR CELL MANIFESTS (`fsla_bench/mqar/cells.py`): their writer, which expands the specs over the candidate's fsla
 bench_python(

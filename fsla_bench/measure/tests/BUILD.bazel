@@ -1,0 +1,33 @@
+"""THE ATTENTION REFERENCE'S TESTS (docs/guides/testing.md): its flash implementations and its `Timed`, on the host."""
+
+load("@bench_tree//:tree.bzl", "TRACKED")
+load("//bazel:defs.bzl", "pytest_tier", "tree_part")
+
+exports_files(
+    glob(["*.py"]),
+    visibility = ["//:__subpackages__"],
+)
+
+#: the attention reference's flash implementations on the host: FA4 resolves from the lock, and activating it and restoring FA2
+#: move the flash op's CUDA kernel between them, so entries of both share a process
+pytest_tier(
+    name = "test_attention",
+    visibility = ["//:__pkg__"],
+    size = "small",
+    tier = "unit",
+    candidate = False,
+    data = [
+        "//:pyproject.toml",
+        "//fsla_bench:package",
+        "//fsla_bench/measure/tests:__init__.py",
+        "//fsla_bench/measure/tests:test_attention.py",
+    ],
+    tests = ["fsla_bench/measure/tests/test_attention.py"],
+)
+
+#: this package's part of the tree the checks read
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+    visibility = ["//:__pkg__"],
+)

@@ -15,12 +15,11 @@ pytest_tier(
     tier = "unit",
     data = [
         "//:pyproject.toml",
-        "//tests:__init__.py",
-        "//tests/models:__init__.py",
-        "//tests/models:test_fsla.py",
+        "//fsla_bench/models/tests:__init__.py",
+        "//fsla_bench/models/tests:test_fsla.py",
         "//fsla_bench:package",
     ],
-    tests = ["tests/models/test_fsla.py"],
+    tests = ["fsla_bench/models/tests/test_fsla.py"],
 )
 
 #: this package's part of the tree the checks read

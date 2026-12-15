@@ -1,11 +1,13 @@
-"""THE CELL MANIFESTS: each spec's cells as the graph declares them, `experiments/<config>.cells.json`, written here and
-held to the spec by the gate (`//:mqar_cells_test`). Bazel declares a target a cell before analysis, and the spec's
-expansion (`build_configs`) builds zoology's configs over fsla's arms, which no repository rule can run; so the
-expansion is written once, reviewed with the spec, and read by the `mqar_cells` extension (`bazel/private/mqar_cells.bzl`).
+"""THE CELL MANIFESTS: each spec's cells as the graph declares them, `experiments/<config>.cells.json`.
+Bazel declares a target a cell before analysis, and the spec's expansion (`build_configs`) builds zoology's configs over
+fsla's arms, which no repository rule can run; so a spec's expansion is a build output (`emit`, the action
+`//mqar:manifest.<config>`), its committed file held to it and written from it by `//mqar:manifest.<config>.committed`
+and its `_update`, and the `mqar_cells` extension reads the committed file (`bazel/private/mqar_cells.bzl`).
 
-    bazel run //:mqar_cells -- write canonical [law_grid ...]   # (re)write the manifests of these specs
+    bazel run //mqar:manifest.canonical.committed_update --repo_env=FSLA_CANDIDATE=PATH   # (re)write a spec's manifest
+    bazel run //:mqar_cells -- write <config>                  # a new spec's first manifest (it declares the spec's targets)
     bazel run //:mqar_cells -- write seed_confirm --base canonical --seeds 2024,777   # the stored winners, at more seeds
-    bazel run //:mqar_cells -- check                           # every manifest is its spec's (the gate's `//:mqar_cells_test`)
+    bazel run //:mqar_cells -- check                           # no manifest missing or stray, the confirmation its winners'
 
 A manifest names the spec, its graph settings (the `graph:` block: `archs`, the first the unsuffixed targets', the
 others' `<config>.<arch>`; `exclusive`, the chunks' `gpu_exclusive`; `chunk_minutes`, a chunk's intended length, 45 by
@@ -29,7 +31,7 @@ from pathlib import Path
 from fsla_bench.mqar.build_configs import EXPERIMENTS, build_configs, confirm, load_spec, spec_cells, spec_path
 
 #: a spec's graph settings, when its `graph:` block leaves them out
-DEFAULTS = {"archs": ["sm_90a"], "exclusive": False, "chunk_minutes": 45, "epoch_seconds": None}
+DEFAULTS = {"archs": ["sm_100a"], "exclusive": False, "chunk_minutes": 45, "epoch_seconds": None}
 #: a chunk's timeout: this many times its expected length, and never under the floor (a cell's set-up and data)
 TIMEOUT_FACTOR = 2.0
 TIMEOUT_FLOOR_S = 600
@@ -109,23 +111,25 @@ def expand_confirmation(base: str, seeds: list[int], winners: set[str]) -> dict:
             "cells": found}
 
 
+def dump(manifest: dict) -> str:
+    return json.dumps(manifest, indent=1, sort_keys=True) + "\n"
+
+
 def write(manifest: dict) -> Path:
     path = manifest_path(manifest["config"])
-    path.write_text(json.dumps(manifest, indent=1, sort_keys=True) + "\n")
+    path.write_text(dump(manifest))
     return path
 
 
 def check() -> list[str]:
-    """Every spec has a manifest equal to its expansion, and every seed confirmation's cell is its base's winner at its
-    seed; the problems found."""
+    """Every spec has a manifest (its equality with the expansion is the graph's `committed_file` check), and every seed
+    confirmation's cell is its base's winner at its seed; the problems found."""
     problems = []
     specs = sorted(p.stem for p in Path(EXPERIMENTS).glob("*.yaml"))
     for config in specs:
-        path = manifest_path(config)
-        if not path.exists():
-            problems.append(f"{config}: no manifest; `bazel run //:mqar_cells -- write {config}`")
-        elif json.loads(path.read_text()) != expand(config):
-            problems.append(f"{config}: its manifest is not its spec's expansion; `bazel run //:mqar_cells -- write {config}`")
+        if not manifest_path(config).exists():
+            problems.append(f"{config}: no manifest; `bazel run //:mqar_cells -- write {config}` (a spec's first, which "
+                            f"declares its targets; the graph holds it to the expansion after)")
     confirmation = manifest_path(SEED_CONFIRM)
     if confirmation.exists():
         held = json.loads(confirmation.read_text())
@@ -144,7 +148,10 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m fsla_bench.mqar.cells", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="what", required=True)
-    w = sub.add_parser("write")
+    e = sub.add_parser("emit", help="a spec's manifest, written to --out (the graph's action)")
+    e.add_argument("config")
+    e.add_argument("--out", required=True)
+    w = sub.add_parser("write", help="a manifest in the checkout: a new spec's first, or the seed confirmation's")
     w.add_argument("configs", nargs="+")
     w.add_argument("--base", help="seed_confirm: the spec whose stored winners it confirms")
     w.add_argument("--seeds", default="2024,777", help="seed_confirm: the seeds, a comma list")
@@ -156,6 +163,9 @@ def main(argv: list[str] | None = None) -> int:
             print(p, file=sys.stderr)
         print("cells: " + ("FAIL" if problems else "every manifest is its spec's"))
         return 1 if problems else 0
+    if a.what == "emit":
+        Path(a.out).write_text(dump(expand(a.config)))
+        return 0
     for config in a.configs:
         if config == SEED_CONFIRM:
             if not a.base:

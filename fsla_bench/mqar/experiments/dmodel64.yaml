@@ -1,10 +1,10 @@
 # TINY-BACKBONE ablation: do many routed states rescue a small backbone on MQAR?
 # d_model = 64 (half the grid's), N = 256 (recurrent state >> backbone), full LR sweep.
-# RE-PINNED 2026-08-02 (Phase 1.5): the pre-V3 arm was `fsla-rla-kappa-asym` at d_qk=12, a preset
+# RE-PINNED 2026-08-02: the pre-V3 arm was `fsla-rla-kappa-asym` at d_qk=12, a preset
 # defined by the retired `state_norm='kappa'`. The question the
 # spec asks is architecture-independent, so it survives with the V3 slate; the old rows do not.
 #
-#   bazel build //mqar:dmodel64 --repo_env=FSLA_CANDIDATE=<fsla checkout>
+#   bazel build --gpu_work //mqar:grid.dmodel64 --repo_env=FSLA_CANDIDATE=<fsla checkout>
 #
 # WHY IT IS WORTH KEEPING ALONGSIDE law_grid.yaml: the law grid holds the backbone fixed and moves
 # N and L. This spec moves the BACKBONE against a fixed large N — the "is routed state a substitute

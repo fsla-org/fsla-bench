@@ -1,6 +1,6 @@
 """fsla-bench's MQAR rules: a cell's CHUNK, a device action of its chain (`mqar_chunk`; `mqar_host_chunk`, the same on
 Bazel's host platform for a grid with no device), and its ROW (`mqar_row`), from the last chunk's metrics, on the
-host platform. The program is `fsla_bench.mqar.chunk`, on the bench environment with the bench's package and the fsla
+host platform; and a spec's cell MANIFEST (`mqar_manifest`), its expansion over the candidate's arms, on the host platform. The program is `fsla_bench.mqar.chunk`, on the bench environment with the bench's package and the fsla
 bundle's tree (`@candidate//:tree`) on its path: fsla reaches a cell as an input, never a checkout. The grids' macro is
 `mqar/grids.bzl`."""
 
@@ -127,4 +127,31 @@ mqar_row = rule(
     implementation = _row_impl,
     attrs = _CELL_ATTRS | {"last": attr.label(mandatory = True, providers = [MqarChunkInfo], doc = "the cell's last chunk")},
     doc = "An MQAR cell's row, from its last chunk's metrics, on Bazel's host platform.",
+)
+
+def _manifest_impl(ctx):
+    env = environment(ctx)
+    manifest = ctx.actions.declare_file(ctx.attr.config + ".cells.json")
+    args = ctx.actions.args()
+    args.add_all(["-m", "fsla_bench.mqar.cells", "emit", ctx.attr.config, "--out", manifest])
+    ctx.actions.run(
+        executable = env.tool,
+        arguments = [args],
+        inputs = ctx.files.sources + ctx.files.fsla + [env.key],
+        outputs = [manifest],
+        env = {"PYTHONPATH": _path(ctx), "PYTHONDONTWRITEBYTECODE": "1", "CUDA_VISIBLE_DEVICES": ""},
+        mnemonic = "MqarManifest",
+        progress_message = "Expanding %{label}",
+    )
+    return [DefaultInfo(files = depset([manifest]))]
+
+mqar_manifest = rule(
+    implementation = _manifest_impl,
+    attrs = {
+        "config": attr.string(mandatory = True, doc = "the spec to expand"),
+        "sources": attr.label_list(allow_files = True, doc = "the bench's package and specs"),
+        "fsla": attr.label(mandatory = True, doc = "the fsla bundle's tree (`@candidate//:tree`)"),
+        "venv": VENV_ATTR,
+    },
+    doc = "A spec's cell manifest, its expansion over the candidate's arms, on Bazel's host platform.",
 )
