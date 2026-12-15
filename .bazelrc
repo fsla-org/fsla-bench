@@ -13,6 +13,10 @@ build --symlink_prefix=.bazel/
 run  --run_env=PYTHONDONTWRITEBYTECODE=1 --run_env=RUFF_NO_CACHE=true
 test --test_env=PYTHONDONTWRITEBYTECODE=1 --test_env=RUFF_NO_CACHE=true
 
+# THE MACHINE'S C++ COMPILER IS NEVER DETECTED: the one C++ toolchain is the pinned toolset (MODULE.bazel's `host_toolchain`);
+# rules_cc's auto-configured toolchain, which would find the machine's gcc, is off, so nothing can fall back to it
+common --repo_env=BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1
+
 # A py_binary starts on its own hermetic runtime, never the machine's `python3` (rules_python's default bootstrap runs
 # `python3` from PATH, whose standard library no action declares: a wheel's RECORD rewrite fails in a worker's sandbox)
 common --@rules_python//python/config_settings:bootstrap_impl=script

@@ -75,7 +75,9 @@ card's own clocks, which it records. A comparison session TRACES NOTHING (`trace
 states `trace` (`cuda`): its headline, the host time, then carries no tracer cost on any launch, which a call of several
 launches would pay more of than one of a few, but it holds no GPU time. A group whose claim is a kernel's own time on the card
 (the attention reference where the card is full, and the dense linear-attention reference) is traced, and its headline is the
-GPU time.
+GPU time. A group whose entries JIT-compile (`jit`: the dense linear-attention reference, whose Triton kernels build
+their driver's C when first run) names the pinned interpreter's headers (`python_headers`) on its sessions, which hands
+their actions the graph's compiler and them, never the box's.
 
 Each of them is a DEVICE SESSION (fsla-devtools' `device_session`, docs/specs/measurement/timing.md there): its needs are
 `TIMING_NEEDS` (`measure/sessions.bzl`: `card_b200` and `gpu_exclusive`, the measurements' rule -- the card it measures by

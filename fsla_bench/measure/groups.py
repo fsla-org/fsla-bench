@@ -60,6 +60,8 @@ class Group:
     linear_arms: tuple[tuple[str, dict], ...] = ()
     #: what its sessions' timed calls trace: nothing (the host time alone) or `cuda` (the kernels' own GPU time)
     trace: tuple[str, ...] = ()
+    #: whether its entries JIT-compile (Triton): its sessions are handed the graph's compiler and the interpreter's headers
+    jit: bool = False
 
 
 #: FSLA's arms an attention group times, EACH IN ITS OWN SESSION beside `flash`: a session holds every member set up at
@@ -138,7 +140,7 @@ def dense_linear(tokens: int, dv: int, dks: tuple[int, ...]) -> Group:
                  f"{tokens} tokens and value width {dv}, bf16, one head: flash-linear-attention's chunked linear attention "
                  f"with queries and keys of feature dimension {', '.join(map(str, dks))} (a state of dk x {dv})",
                  ("tokens", "dv"), (f"qkv-L{tokens}-dv{dv}",), (tuple(arm for arm, _ in arms),), None, (), linear_arms=arms,
-                 trace=("cuda",))
+                 trace=("cuda",), jit=True)
 
 
 def decode(cell: str, tokens: int, dv: int, hidden: int, heads: int) -> Group:

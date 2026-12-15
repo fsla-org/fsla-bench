@@ -39,6 +39,10 @@ load("//bazel:defs.bzl", "session_labels_file")
 #: it records), and none reads the counters
 TIMING_NEEDS = ["card_b200", "gpu_exclusive"]
 
+#: THE INTERPRETER'S HEADERS a group whose entries JIT (Triton compiles its driver's C when a kernel first runs) names: the
+#: session's actions are handed the graph's compiler and them (fsla-devtools' `device_session(python_headers)`)
+PYTHON_HEADERS = "@python_3_11_x86_64-unknown-linux-gnu//:python_headers"
+
 #: THE PROCESSES A COMPARISON SPREADS EACH ENTRY'S CALLS OVER (Blake, 2026-11-30: the bench's 2 and more): each bundle's
 #: entries run in this many processes of it, their calls pooled, and a cross-bundle difference no larger than the
 #: members' spread across those processes is refused by the verdict (fsla-devtools' `processes_per_bundle`)
@@ -101,7 +105,7 @@ def _members(group, arms):
     return members
 
 def _plan():
-    """Every session and memory pass, in order, each `(name, members, is_memory, trace)`, and the gate groups' session programs."""
+    """Every session and memory pass, in order, each `(name, members, is_memory, trace, jit)`, and the gate groups' session programs."""
     planned, gate = [], []
     for name, group in sorted(GROUPS.items()):
         everyone = []
@@ -110,13 +114,13 @@ def _plan():
             if not members:
                 continue
             target = "session.%s.%s" % (name, "+".join(arms))
-            planned.append((target, members, False, group["trace"]))
+            planned.append((target, members, False, group["trace"], group["jit"]))
             everyone += [m for m in members if m not in everyone]
             if name in GATE:
                 #: the session's action programs, every bundle built (its measurement is the device actions', never the gate's)
                 gate += [":%s%s.program" % (target, ".action%d" % i if ACTIONS > 1 else "") for i in range(ACTIONS)]
         if everyone:
-            planned.append(("memory." + name, everyone, True, []))
+            planned.append(("memory." + name, everyone, True, [], group["jit"]))
     return planned, gate
 
 def _flash_impl(name, visibility):
@@ -168,7 +172,7 @@ linear = macro(
 )
 
 def _sessions_impl(name, visibility, workspace):
-    for target, members, memory, trace in _plan()[0]:
+    for target, members, memory, trace, jit in _plan()[0]:
         if memory:
             continue
         _device_session(
@@ -182,6 +186,7 @@ def _sessions_impl(name, visibility, workspace):
             workspace = workspace,
             venv = VENV,
             trace = list(trace),
+            python_headers = PYTHON_HEADERS if jit else None,
             visibility = visibility,
         )
 
@@ -192,12 +197,13 @@ sessions = macro(
 )
 
 def _memory_impl(name, visibility, workspace):
-    for target, members, memory, _trace in _plan()[0]:
+    for target, members, memory, _trace, jit in _plan()[0]:
         if memory:
             _device_session(
                 name = target,
                 entries = members,
                 memory = True,
+                python_headers = PYTHON_HEADERS if jit else None,
                 needs = TIMING_NEEDS,
                 workspace = workspace,
                 venv = VENV,
@@ -221,7 +227,7 @@ gate_sessions = macro(
 def _labels_impl(name, visibility, prefix):
     session_labels_file(
         name = name,
-        labels = ["%s:%s" % (prefix, target) for target, _members, _memory, _trace in _plan()[0]],
+        labels = ["%s:%s" % (prefix, target) for target, _members, _memory, _trace, _jit in _plan()[0]],
         visibility = visibility,
     )
 

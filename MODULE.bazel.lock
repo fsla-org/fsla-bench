@@ -230,7 +230,7 @@
     "@@fsla_devtools+//bazel:extensions.bzl%environment": {
       "general": {
         "bzlTransitiveDigest": "B6aItl070JCBDgRN7AV+9uTS8QCEaJ+VnB2pqOly+cg=",
-        "usagesDigest": "WdmRU4Gsw/UM2OA8U/JFlIgN5/NwHbY4S0kboduSB/4=",
+        "usagesDigest": "Fgn/RRvLWCwLgY0hPCy+zxTVq4ni3cYrzePGtMdPiPo=",
         "recordedInputs": [
           "REPO_MAPPING:,baseline fsla_devtools++environment+baseline",
           "REPO_MAPPING:,baseline_pypi rules_python++pip+baseline_pypi",
@@ -238,6 +238,7 @@
           "REPO_MAPPING:,candidate_pypi rules_python++pip+candidate_pypi",
           "REPO_MAPPING:,chromatic_recall +http_archive+chromatic_recall",
           "REPO_MAPPING:,fla +http_archive+fla",
+          "REPO_MAPPING:,fsla_devtools fsla_devtools+",
           "REPO_MAPPING:,fsla_pypi rules_python++pip+fsla_pypi",
           "REPO_MAPPING:,python_3_11_host rules_python++python+python_3_11_host",
           "REPO_MAPPING:,python_3_11_x86_64-unknown-linux-gnu rules_python++python+python_3_11_x86_64-unknown-linux-gnu",
@@ -317,6 +318,13 @@
           "docrefs": {
             "repoRuleId": "@@fsla_devtools+//bazel/private/repo:docrefs.bzl%docrefs_repo",
             "attributes": {}
+          },
+          "host_toolchain": {
+            "repoRuleId": "@@fsla_devtools+//bazel/private/repo:host_toolchain.bzl%host_toolchain_repo",
+            "attributes": {
+              "pin": "@@fsla_devtools+//pins:host_toolchain_pin.json",
+              "python": "@@rules_python++python+python_3_11_host//:python"
+            }
           },
           "candidate": {
             "repoRuleId": "@@fsla_devtools+//bazel/private/repo:bundle.bzl%_bundle_repo",

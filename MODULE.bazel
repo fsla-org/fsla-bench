@@ -17,6 +17,7 @@ git_override(
 #: the environments' and the graph's actions' interpreter: rules_python's hermetic CPython at fsla-devtools' version
 #: (3.11), a download by digest; its host form, standard library only, runs the repository rules' scripts
 bazel_dep(name = "rules_python", version = "2.4.6")
+bazel_dep(name = "rules_cc", version = "0.2.28")
 
 python = use_extension("@rules_python//python/extensions:python.bzl", "python")
 python.toolchain(python_version = "3.11")
@@ -97,7 +98,15 @@ environment.bundle(
     remote = "https://github.com/fsla-org/fsla.git",
     worktree_env = "FSLA_BASELINE",
 )
-use_repo(environment, "baseline", "baseline_env", "bench_env", "bench_tree", "candidate", "candidate_env", "docrefs", "fsla_cells", "research_env")
+#: THE HOST C++ TOOLCHAIN, the pinned toolset of fsla-devtools (`pins/host_toolchain_pin.json`), registered as the C toolchain a
+#: session whose entries JIT is handed (Triton compiles its driver's C: `device_session(python_headers)`); the machine's
+#: compiler is never detected (.bazelrc)
+environment.host_toolchain(
+    name = "host_toolchain",
+    pin = "@fsla_devtools//pins:host_toolchain_pin.json",
+    python = "@python_3_11_host//:python",
+)
+use_repo(environment, "baseline", "baseline_env", "bench_env", "bench_tree", "candidate", "candidate_env", "docrefs", "fsla_cells", "host_toolchain", "research_env")
 
 #: THE LOCKS' WHEELS, one repository each, fetched by Bazel's downloader against the lock's hashes and held once in the
 #: shared repository cache (so a bundle's torch, fsla's, is stored once with the bench's); torch from the index each lock
@@ -171,6 +180,8 @@ http_archive(
     strip_prefix = "chromatic-recall-ffdd03b3582b6c82af27fa00f19950c1378e652e",
     urls = ["https://github.com/Blakexx/chromatic-recall/archive/ffdd03b3582b6c82af27fa00f19950c1378e652e.tar.gz"],
 )
+
+register_toolchains("@host_toolchain//:toolchain")
 
 #: THE GROUPS (`fsla_bench/measure/groups.py`) as Starlark, checked against the central registry, for the sessions'
 #: macro (`measure/sessions.bzl`)

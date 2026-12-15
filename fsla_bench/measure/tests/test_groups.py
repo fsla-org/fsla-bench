@@ -19,6 +19,7 @@ def test_the_fill_group_times_each_implementation_and_level_with_and_without_sha
 def test_the_dense_linear_group_halves_the_feature_dimension_from_the_state_count_to_the_value_width():
     group = groups.GROUPS["fla-L65536-dv64"]
     dks = [params["dk"] for _, params in group.linear_arms]
-    assert dks[0] == 65536 and dks[-1] == 64 and all(a == 2 * b for a, b in zip(dks, dks[1:]))
+    assert dks[0] == 65536 and dks[-1] == 64 and all(a == 2 * b for a, b in zip(dks, dks[1:], strict=False))
     assert group.together == (tuple(arm for arm, _ in group.linear_arms),)
     assert group.trace == ("cuda",)
+    assert group.jit and not groups.GROUPS["fa-fill-L65536-dv64-kv4"].jit
