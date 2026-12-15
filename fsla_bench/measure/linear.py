@@ -80,7 +80,8 @@ def fla_linear(cell, params):
             return torch.matmul(chunk_linear_attn(q_, k_, v_, normalize=True)[0].reshape(b, t, h * dv), w_o)
 
     launch()
-    built = {"cell": cell.name, "level": "layer" if hidden else "op", "library": "fla", "torch": torch.__version__, "backend": "chunk_linear_attn",
+    built = {"cell": cell.name, "level": "layer" if hidden else "op", "library": "fla",
+             "torch": torch.__version__, "backend": "chunk_linear_attn",
              "tokens": t, "d_k": dk, "hidden": hidden, "d_v": dv, "heads": h, "batch": b, "dtype": DTYPES[cell.dtype],
              "normalize": bool(hidden), "feature_map": "elu+1" if hidden else None,
              "projection": "cublas" if hidden else None, "state_per_head": dk * dv, "device": torch.cuda.get_device_name(0)}

@@ -137,17 +137,17 @@ def dense_linear(tokens: int, dv: int, dks: tuple[int, ...], hidden: int) -> Gro
     """STANDARD LINEAR ATTENTION AT FSLA'S STATE SIZE on the attention cell of `tokens` and `dv`, one head: FLA's
     `chunk_linear_attn` with queries and keys of each feature dimension of `dks` (a state of `dk` x `dv`), bf16, at the
     op level (unnormalized, on queries and keys drawn at build) and at the layer level (from a hidden state of width
-    `hidden`: the q, k and v projections, `elu + 1`, the normalized op, the output projection), a session for each level; a width FLA
-    or the card refuses is that member's outcome."""
+    `hidden`: the q, k and v projections, `elu + 1`, the normalized op, the output projection), a session for each level; a
+    width FLA or the card refuses is that member's outcome."""
     #: the layer arms leave `dk=` out of their names: a session's target is named by its arms, and a file name holds 255 bytes
     ops = tuple((f"linear@dk={dk}", {"dk": dk}) for dk in dks)
     layers = tuple((f"linear@{dk},h={hidden}", {"dk": dk, "hidden": hidden}) for dk in dks)
-    arms = ops + layers
+    arms, together = ops + layers, (tuple(arm for arm, _ in ops), tuple(arm for arm, _ in layers))
     return Group(f"fla-L{tokens}-dv{dv}",
                  f"{tokens} tokens and value width {dv}, bf16, one head: flash-linear-attention's chunked linear attention "
                  f"with queries and keys of feature dimension {', '.join(map(str, dks))} (a state of dk x {dv}), at the op "
                  f"level and at the layer level from hidden {hidden}",
-                 ("tokens", "dv"), (f"qkv-L{tokens}-dv{dv}",), (tuple(arm for arm, _ in ops), tuple(arm for arm, _ in layers)), None, (), linear_arms=arms,
+                 ("tokens", "dv"), (f"qkv-L{tokens}-dv{dv}",), together, None, (), linear_arms=arms,
                  trace=("cuda",), jit=True)
 
 
