@@ -1,0 +1,24 @@
+"""The comparison groups that fill the card and time the dense linear state (`fsla_bench.measure.groups`), on the host."""
+from __future__ import annotations
+
+from fsla_bench.measure import groups
+
+
+def test_the_fill_group_times_each_implementation_and_level_with_and_without_shared_keys_and_values():
+    group = groups.GROUPS["fa-fill-L65536-dv64-kv4"]
+    arms = dict(group.flash_arms)
+    assert group.cells == ("qkv-L65536-dv64-h4", "qkv-L65536-dv64-h16", "qkv-L65536-dv64-h64")
+    assert group.together == (("flash", *arms),)
+    assert sorted(arms) == sorted([
+        "flash@kv=4", "flash@h=256", "flash@h=256,kv=4", "flash@FA4", "flash@FA4,kv=4", "flash@FA4,h=256",
+        "flash@FA4,h=256,kv=4"])
+    assert arms["flash@FA4,h=256,kv=4"] == {"impl": "FA4", "hidden": 256, "kv_heads": 4}
+    assert group.trace == ("cuda",)
+
+
+def test_the_dense_linear_group_halves_the_feature_dimension_from_the_state_count_to_the_value_width():
+    group = groups.GROUPS["fla-L65536-dv64"]
+    dks = [params["dk"] for _, params in group.linear_arms]
+    assert dks[0] == 65536 and dks[-1] == 64 and all(a == 2 * b for a, b in zip(dks, dks[1:]))
+    assert group.together == (tuple(arm for arm, _ in group.linear_arms),)
+    assert group.trace == ("cuda",)

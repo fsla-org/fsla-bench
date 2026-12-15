@@ -31,6 +31,12 @@ Python, its library, its build record) the commit's own. A record names each mem
 and its stamped commit. A commit older than fsla-devtools' `timing_entry` rule is no bundle. A session's baseline is one commit, so a run's
 targets must be built with the same `FSLA_BASELINE` (or the same master head): another is a rebuild.
 
+`linear.py` holds the dense linear-attention reference: `fla_linear`, flash-linear-attention's chunked linear attention (`chunk_linear_attn`, unnormalized, bf16) with
+queries and keys of feature dimension `dk` and the cell's values, a timing entry on every QKV cell a group names it on
+(`linear.dk=<dk>.<cell>`): the dense state a sparse FSLA state stands against, whose refusal or out-of-memory is that member's
+recorded outcome. `attention.py`'s entry takes grouped-query attention as the parameter `kv_heads` (the cell's heads are the query
+heads, shared by groups over `kv_heads` key and value heads, never repeated).
+
 `attention.py` is fsla-bench's own entry: `flash`, causal attention through torch's forced flash backend, a timing entry
 on every QKV cell a group names (`flash.<cell>`, and each of a group's own arms, `flash.T=4096.<cell>`), in the bench's
 bundle (`//measure:bundle`). Its parameter `impl` names the flash implementation torch dispatches the call to -- torch's
@@ -65,9 +71,11 @@ rounds are over those, and a round's ratio between two members is a same-box rat
 independent actions (k setups, assembled by `fsla_devtools.timing.rounds`, one box by affinity); the bench states `actions = 1`
 (Blake, 2026-12-03), so a session pays one setup.
 One MEMORY pass a group (`memory.<group>`) takes each member alone. No session locks the clock: each runs at the
-card's own clocks, which it records. A comparison session TRACES NOTHING (`trace = []`): its headline, the host time, carries no
-tracer cost on any launch, which a call of several launches would pay more of than one of a few; a kernel breakdown is a traced
-session of its own, where wanted.
+card's own clocks, which it records. A comparison session TRACES NOTHING (`trace = []`) unless its group
+states `trace` (`cuda`): its headline, the host time, then carries no tracer cost on any launch, which a call of several
+launches would pay more of than one of a few, but it holds no GPU time. A group whose claim is a kernel's own time on the card
+(the attention reference where the card is full, and the dense linear-attention reference) is traced, and its headline is the
+GPU time.
 
 Each of them is a DEVICE SESSION (fsla-devtools' `device_session`, docs/specs/measurement/timing.md there): its needs are
 `TIMING_NEEDS` (`measure/sessions.bzl`: `card_b200` and `gpu_exclusive`, the measurements' rule -- the card it measures by

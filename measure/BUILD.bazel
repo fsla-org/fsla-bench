@@ -8,7 +8,7 @@ fsla bundles and the attention reference, and the diffs across the two commits (
 
 load("@bench_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "timing_bundle", "tree_part")
-load(":sessions.bzl", "diff", "diffs", "flash", "gate_sessions", "labels", "memory", "sessions", "store_diff")
+load(":sessions.bzl", "diff", "diffs", "flash", "gate_sessions", "labels", "linear", "memory", "sessions", "store_diff")
 
 #: the root's hermetic check reads the bundle and the gate groups' sessions
 package(default_visibility = ["//:__pkg__", "//tests/measure:__pkg__"])
@@ -16,11 +16,13 @@ package(default_visibility = ["//:__pkg__", "//tests/measure:__pkg__"])
 #: THE BENCH'S BUNDLE: the attention reference (`fsla_bench/measure/attention.py`), which must load from inside it
 timing_bundle(
     name = "bundle",
-    binds = ["fsla_bench.measure.attention"],
+    binds = ["fsla_bench.measure.attention", "fsla_bench.measure.linear"],
     data = ["//:measure_bundle"],
 )
 
 flash(name = "flash")
+
+linear(name = "linear")
 
 sessions(
     name = "session",

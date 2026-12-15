@@ -25,6 +25,22 @@ pytest_tier(
     tests = ["fsla_bench/measure/tests/test_attention.py"],
 )
 
+#: the groups that fill the card and time the dense linear state: their arms and their cells, on the host
+pytest_tier(
+    name = "test_groups",
+    visibility = ["//:__pkg__"],
+    size = "small",
+    tier = "unit",
+    candidate = False,
+    data = [
+        "//:pyproject.toml",
+        "//fsla_bench:package",
+        "//fsla_bench/measure/tests:__init__.py",
+        "//fsla_bench/measure/tests:test_groups.py",
+    ],
+    tests = ["fsla_bench/measure/tests/test_groups.py"],
+)
+
 #: this package's part of the tree the checks read
 tree_part(
     name = "tracked",

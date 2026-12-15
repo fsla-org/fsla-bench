@@ -32,14 +32,21 @@ the QKV GEMM for every head, its key and value written at the cache's last place
 of `T - 1` keys drawn as a context's are -- the layer level, beside an FSLA layer's decoded token (fsla's
 `layer_decode`). `context` is then the cell's (`T - 1`) and is not given.
 
+GROUPED-QUERY ATTENTION (parameter `kv_heads` = H_kv): the cell's `H` heads are the QUERY heads and keys and values have
+H_kv of them, each shared by G = H / H_kv query heads (G = 1 is multi-head attention). The cell's own draw supplies the
+queries and the first H_kv heads of its keys and values; the call is torch's flash op on the unequal head counts, which both
+FA2 and FA4 take natively -- keys and values are never repeated to H heads. With `hidden` the projection is one GEMM of
+`[hidden, (H + 2 x H_kv) x dv]`: the queries' heads and the two H_kv-head blocks.
+
 Which attention cell stands beside which FSLA cells is a group's (`groups.py`).
 """
 from __future__ import annotations
 
 #: the parameters the entry reads: the context T, the hidden width h (0: attention alone), the heads (the cell's when
 #: 0), the flash implementation torch is to dispatch to (`FA3` on Hopper, `FA4` on Blackwell; torch's own FA2 when
-#: absent), and whether the call decodes the cell's last token alone (`decode`, 1)
-PARAMS = ("context", "hidden", "heads", "impl", "decode")
+#: absent), whether the call decodes the cell's last token alone (`decode`, 1), and the key and value heads (`kv_heads`,
+#: grouped-query attention: the heads' divisor; the heads when 0)
+PARAMS = ("context", "hidden", "heads", "impl", "decode", "kv_heads")
 
 
 def flash(cell, params):
@@ -72,6 +79,10 @@ def flash(cell, params):
         raise ValueError(f"context and hidden are counts, heads at least 1: got {context}, {hidden}, {heads}")
     if heads != cell.H and not hidden:
         raise ValueError("`heads` sizes a projection: give `hidden` with it")
+    kv_heads = int(params.get("kv_heads", 0)) or heads
+    if kv_heads < 1 or heads % kv_heads:
+        raise ValueError(f"`kv_heads` divides the query heads: got {kv_heads} for {heads}")
+    grouped = kv_heads != heads
     #: THE IMPLEMENTATION is the entry's: torch dispatches every flash call of the process to the one active, and the
     #: bundle's entries share the process, so `use` makes this entry's the active one before each call (FA2: none
     #: activated) and refuses a call torch would not dispatch to it, never timing it on another
@@ -94,6 +105,8 @@ def flash(cell, params):
         c, context = 1, cell.tokens - 1
     dtype = cell.torch_dtype
     q, k, v = realize(cell) if heads == cell.H else (None, None, None)
+    if grouped and q is not None:
+        k, v = k[:, :kv_heads].contiguous(), v[:, :kv_heads].contiguous()
     generator = torch.Generator(device="cuda").manual_seed(cell.seed + 1)
 
     def draw(*shape, scale=1.0):
@@ -103,23 +116,24 @@ def flash(cell, params):
         #: the cell's own last query over its own keys and values
         cache_k, cache_v, q = k, v, q[:, :, -1:].contiguous()
     elif context or hidden:
-        cache_k = draw(b, heads, context + c, dv)
-        cache_v = draw(b, heads, context + c, dv)
+        cache_k = draw(b, kv_heads, context + c, dv)
+        cache_v = draw(b, kv_heads, context + c, dv)
         if q is not None and not decode:
             cache_k[:, :, context:] = k
             cache_v[:, :, context:] = v
     if hidden:
         x = draw(b, c, hidden)
-        w = draw(hidden, 3 * heads * dv, scale=hidden ** -0.5)
+        w = draw(hidden, (heads + 2 * kv_heads) * dv, scale=hidden ** -0.5)
 
     #: the chunk over the cache: torch's own flash op, whose `is_causal` is bottom-right -- the op torch's
     #: `causal_lower_right` dispatches to, called directly because that bias is a tensor subclass whose construction
     #: allocates an uninitialized c x (T + c) host tensor (36 GB at T = 1M, c = 16K)
     def attend(query):
         with torch.no_grad(), sdpa_kernel(SDPBackend.FLASH_ATTENTION):
-            if not (context or hidden or decode):
+            if not (context or hidden or decode or grouped):
                 return F.scaled_dot_product_attention(q, k, v, is_causal=cell.causal)
-            return torch.ops.aten._scaled_dot_product_flash_attention(query, cache_k, cache_v, 0.0,
+            keys, values = (k, v) if not (context or hidden or decode) else (cache_k, cache_v)
+            return torch.ops.aten._scaled_dot_product_flash_attention(query, keys, values, 0.0,
                                                                       is_causal=cell.causal, return_debug_mask=False,
                                                                       scale=dv ** -0.5)[0]
 
@@ -127,8 +141,10 @@ def flash(cell, params):
         if not hidden:
             return attend(q)
         with torch.no_grad():
-            qkv = torch.matmul(x, w).view(b, c, 3, heads, dv)
-            new_q, new_k, new_v = (qkv[:, :, i].transpose(1, 2) for i in range(3))
+            qkv = torch.matmul(x, w)
+            new_q, new_k, new_v = (part.view(b, c, n, dv).transpose(1, 2) for part, n in
+                                   zip(qkv.split((heads * dv, kv_heads * dv, kv_heads * dv), dim=-1),
+                                       (heads, kv_heads, kv_heads), strict=True))
             cache_k[:, :, context:] = new_k
             cache_v[:, :, context:] = new_v
             return attend(new_q.contiguous())
@@ -142,9 +158,10 @@ def flash(cell, params):
     level = "layer" if hidden else "op"
     built = {"cell": cell.name, "level": level, "library": "torch", "torch": torch.__version__, "backend": "flash",
              "implementation": current_flash_attention_impl() or "FA2", "tokens": c, "context": context,
-             "hidden": hidden, "decode": bool(decode), "projection": "cublas" if hidden else None, "d_v": dv,
+             "hidden": hidden, "decode": bool(decode), "kv_heads": kv_heads, "group": heads // kv_heads,
+             "projection": "cublas" if hidden else None, "d_v": dv,
              "heads": heads, "batch": b, "dtype": DTYPES[cell.dtype], "causal": cell.causal,
-             "mask": "bottom-right" if (context or hidden or decode) else "full",
+             "mask": "bottom-right" if (context or hidden or decode or grouped) else "full",
              "device": torch.cuda.get_device_name(0)}
     return Timed(launch=launch, built=built, reset=use)
 

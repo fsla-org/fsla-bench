@@ -52,13 +52,14 @@ alias(
     visibility = ["//mqar:__pkg__"],
 )
 
-#: the attention reference and its package, which the bench's bundle carries (`//measure:bundle`)
+#: the attention and linear-attention references and their package, which the bench's bundle carries (`//measure:bundle`)
 filegroup(
     name = "measure_bundle",
     srcs = [
         "//fsla_bench:__init__.py",
         "//fsla_bench/measure:__init__.py",
         "//fsla_bench/measure:attention.py",
+        "//fsla_bench/measure:linear.py",
     ],
     visibility = ["//measure:__pkg__"],
 )

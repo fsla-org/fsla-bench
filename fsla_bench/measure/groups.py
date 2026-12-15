@@ -27,6 +27,13 @@ over -- a group that breaks its claim fails the fetch.
     implementations(tokens, dv, hidden)         FLASHATTENTION'S IMPLEMENTATIONS on the attention cell of that length and
                                                 width, one head: torch's own FA2 and the CuTe DSL FA4 (`impl`), each
                                                 alone and with its QKV projection from `hidden`, one session
+    filled(tokens, dv, hidden, kv_heads, heads) FLASHATTENTION WHERE THE CARD IS FULL AND UNDER GROUPED QUERIES: FA2 and FA4,
+                                                op and layer level, on the attention cells of `heads` query heads
+                                                (multi-head, and `kv_heads` shared by each query head's group), one
+                                                session, traced for GPU time
+    dense_linear(tokens, dv, dks)               STANDARD LINEAR ATTENTION AT FSLA'S STATE SIZE: FLA's `chunk_linear_attn`
+                                                at each feature dimension `dk` of `dks` on the attention cell of that
+                                                length and width, one session, traced for GPU time
 
 `GATE` names the groups whose session programs the bench's own gate builds (`//measure:sessions`).
 The capacity-fair comparison is at N = L; a group's claim says
@@ -49,6 +56,10 @@ class Group:
     flash_arms: tuple[tuple[str, dict], ...] = ()
     #: the heads a call draws, every cell of the group alike (FSLA's write heads, attention's heads)
     heads: int = 1
+    #: the dense linear-attention reference's arms this group registers: (arm, its parameters)
+    linear_arms: tuple[tuple[str, dict], ...] = ()
+    #: what its sessions' timed calls trace: nothing (the host time alone) or `cuda` (the kernels' own GPU time)
+    trace: tuple[str, ...] = ()
 
 
 #: FSLA's arms an attention group times, EACH IN ITS OWN SESSION beside `flash`: a session holds every member set up at
@@ -89,6 +100,45 @@ def implementations(tokens: int, dv: int, hidden: int) -> Group:
                  f"{tokens} tokens and value width {dv}, bf16, attention one head, causal: torch's FA2 and FA4, each "
                  f"alone and with its QKV projection from hidden {hidden}, the output projection outside both",
                  ("tokens", "dv"), (f"qkv-L{tokens}-dv{dv}",), (("flash", *(arm for arm, _ in arms)),), None, arms)
+
+
+def filled(tokens: int, dv: int, hidden: int, kv_heads: int, heads: tuple[int, ...]) -> Group:
+    """FLASHATTENTION WHERE THE CARD IS FULL, multi-head and grouped-query, on the attention cells of `tokens`, value
+    width `dv` and each of `heads` query heads, causal: torch's FA2 (`flash`) and FA4 (`impl` FA4), each at the op level
+    and the layer level (its QKV projection from hidden `hidden`), each with the cell's own heads' keys and values
+    (G = 1) and with `kv_heads` of them shared by each group of the cell's G = heads / kv_heads query heads. Every arm runs
+    on every cell, so the arm `kv_heads` on the cell of `kv_heads` heads is the multi-head arm again (a repeat of it)."""
+    arms = []
+    for impl in (None, "FA4"):
+        for projected in (False, True):
+            for shared in (False, True):
+                words = [impl] if impl else []
+                words += [f"h={hidden}"] if projected else []
+                words += [f"kv={kv_heads}"] if shared else []
+                if words:
+                    arms.append(("flash@" + ",".join(words),
+                                 {**({"impl": impl} if impl else {}), **({"hidden": hidden} if projected else {}),
+                                  **({"kv_heads": kv_heads} if shared else {})}))
+    arms = tuple(arms)
+    return Group(f"fa-fill-L{tokens}-dv{dv}-kv{kv_heads}",
+                 f"{tokens} tokens and value width {dv}, bf16, causal, attention on cells of {', '.join(map(str, heads))} "
+                 f"query heads: torch's FA2 and FA4, each alone and with its QKV projection from hidden {hidden}, each "
+                 f"with the cell's heads' keys and values and with {kv_heads} shared by each group of query heads "
+                 f"(G = {', '.join(str(n // kv_heads) for n in heads)}), the output projection outside",
+                 ("tokens", "dv"), tuple(f"qkv-L{tokens}-dv{dv}" + (f"-h{n}" if n != 1 else "") for n in heads),
+                 ((("flash", *(arm for arm, _ in arms))),), None, arms, trace=("cuda",))
+
+
+def dense_linear(tokens: int, dv: int, dks: tuple[int, ...]) -> Group:
+    """STANDARD LINEAR ATTENTION AT FSLA'S STATE SIZE on the attention cell of `tokens` and `dv`, one head: FLA's
+    `chunk_linear_attn` with queries and keys of each feature dimension of `dks` (a state of `dk` x `dv`), bf16,
+    unnormalized, one session; a width FLA or the card refuses is that member's outcome."""
+    arms = tuple((f"linear@dk={dk}", {"dk": dk}) for dk in dks)
+    return Group(f"fla-L{tokens}-dv{dv}",
+                 f"{tokens} tokens and value width {dv}, bf16, one head: flash-linear-attention's chunked linear attention "
+                 f"with queries and keys of feature dimension {', '.join(map(str, dks))} (a state of dk x {dv})",
+                 ("tokens", "dv"), (f"qkv-L{tokens}-dv{dv}",), (tuple(arm for arm, _ in arms),), None, (), linear_arms=arms,
+                 trace=("cuda",))
 
 
 def decode(cell: str, tokens: int, dv: int, hidden: int, heads: int) -> Group:
@@ -182,6 +232,8 @@ GROUPS = {g.name: g for g in (
     *(incremental(c, 64, (0, 4096, 16384, 65536, 262144, 1048576)) for c in (1024, 4096, 16384)),
     *(incremental(c, 64, (0, 4096, 16384, 65536, 262144), hidden=2048, heads=16) for c in (1024, 4096)),
     implementations(65536, 64, 256),
+    filled(65536, 64, 256, 4, (4, 16, 64)),
+    dense_linear(65536, 64, tuple(2 ** n for n in range(16, 5, -1))),
 )}
 GATE = ("L65536-N65536-dv64", "L1024-N65536-dv64")
 
