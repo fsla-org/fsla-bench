@@ -12,11 +12,22 @@ The entry is evidence of what a dense state of that width costs, not a competito
 device cannot hold it, building the entry makes one call and that refusal is recorded as the entry's failure, as torch's
 refusal of a flash call is, before anything is timed. Each sample is one call under devtools' stopwatch, which wraps the
 entry's `launch`; a call carries no state.
+
+THE ENTRY'S LEVEL: without parameter `hidden` the call is the OP, `chunk_linear_attn` alone on the queries and keys
+drawn at build, unnormalized, and the cell's values. With `hidden` = h (the model width of the layer, the cell family's
+256) the call is the LAYER, timed in the one call: a hidden state `x` of `[batch, tokens, h]` (drawn once at build from
+the cell's seed plus one) is projected by bf16 GEMMs to the queries and keys of width `dk` and the values of width `dv`
+for each of the cell's heads, the feature map `elu + 1` (standard linear attention's) is applied to the queries and keys,
+FLA's `chunk_linear_attn` runs NORMALIZED (`normalize=True`: the output divided by the queries' product with the running
+sum of the keys), and the output projection takes the heads' values back to `h`. The weights are drawn once at build,
+scaled by one over the root of their input width. A dense map's projections cost `h x dk` a token where a factored map's
+cost `h x` the sum of its factors, so the layer level prices what the op level leaves out.
 """
 from __future__ import annotations
 
-#: the parameters the entry reads: the queries' and keys' feature dimension `dk`
-PARAMS = ("dk",)
+#: the parameters the entry reads: the queries' and keys' feature dimension `dk`, and the layer's model width `hidden`
+#: (0: the op alone)
+PARAMS = ("dk", "hidden")
 
 
 def fla_linear(cell, params):
@@ -31,26 +42,46 @@ def fla_linear(cell, params):
     unknown = sorted(set(params) - set(PARAMS))
     if unknown or "dk" not in params:
         raise ValueError(f"the linear-attention reference reads {PARAMS} and needs `dk`, got {sorted(params)}")
-    dk = int(params["dk"])
-    if dk < 1:
-        raise ValueError(f"`dk` is a feature dimension of at least 1: got {dk}")
+    dk, hidden = int(params["dk"]), int(params.get("hidden", 0))
+    if dk < 1 or hidden < 0:
+        raise ValueError(f"`dk` is a feature dimension of at least 1 and `hidden` a width: got {dk}, {hidden}")
     b, h, t, dv = cell.B, cell.H, cell.tokens, cell.dv
-    _, _, v = realize(cell)
-    v = v.transpose(1, 2).contiguous()
+    dtype = cell.torch_dtype
     generator = torch.Generator(device="cuda").manual_seed(cell.seed + 1)
-    #: drawn a block of tokens at a time, so the float32 draw never holds a width-`dk` tensor whole
-    q, k = (torch.empty(b, t, h, dk, device="cuda", dtype=cell.torch_dtype) for _ in range(2))
-    for x in (q, k):
-        for start in range(0, t, 1024):
-            x[:, start:start + 1024] = torch.randn(b, min(1024, t - start), h, dk, device="cuda", dtype=torch.float32,
-                                                   generator=generator).to(cell.torch_dtype)
+
+    def draw(*shape, scale=1.0):
+        return (torch.randn(*shape, device="cuda", dtype=torch.float32, generator=generator) * scale).to(dtype)
+
+    if hidden:
+        #: the layer's hidden state and weights: the queries and keys come out of the GEMMs, never drawn
+        x = draw(b, t, hidden)
+        w_q, w_k = (draw(hidden, h * dk, scale=hidden ** -0.5) for _ in range(2))
+        w_v = draw(hidden, h * dv, scale=hidden ** -0.5)
+        w_o = draw(h * dv, hidden, scale=(h * dv) ** -0.5)
+    else:
+        _, _, v = realize(cell)
+        v = v.transpose(1, 2).contiguous()
+        #: drawn a block of tokens at a time, so the float32 draw never holds a width-`dk` tensor whole
+        q, k = (torch.empty(b, t, h, dk, device="cuda", dtype=dtype) for _ in range(2))
+        for tensor in (q, k):
+            for start in range(0, t, 1024):
+                tensor[:, start:start + 1024] = draw(b, min(1024, t - start), h, dk)
+
+    def feature_map(tensor):
+        #: `elu + 1` in place: the projection's output is the only tensor of its width
+        return torch.nn.functional.elu(tensor, inplace=True).add_(1)
 
     def launch():
         with torch.no_grad():
-            return chunk_linear_attn(q, k, v, normalize=False)[0]
+            if not hidden:
+                return chunk_linear_attn(q, k, v, normalize=False)[0]
+            q_, k_ = (feature_map(torch.matmul(x, w).view(b, t, h, dk)) for w in (w_q, w_k))
+            v_ = torch.matmul(x, w_v).view(b, t, h, dv)
+            return torch.matmul(chunk_linear_attn(q_, k_, v_, normalize=True)[0].reshape(b, t, h * dv), w_o)
 
     launch()
-    built = {"cell": cell.name, "level": "op", "library": "fla", "torch": torch.__version__, "backend": "chunk_linear_attn",
-             "tokens": t, "d_k": dk, "d_v": dv, "heads": h, "batch": b, "dtype": DTYPES[cell.dtype], "normalize": False,
-             "state_per_head": dk * dv, "device": torch.cuda.get_device_name(0)}
+    built = {"cell": cell.name, "level": "layer" if hidden else "op", "library": "fla", "torch": torch.__version__, "backend": "chunk_linear_attn",
+             "tokens": t, "d_k": dk, "hidden": hidden, "d_v": dv, "heads": h, "batch": b, "dtype": DTYPES[cell.dtype],
+             "normalize": bool(hidden), "feature_map": "elu+1" if hidden else None,
+             "projection": "cublas" if hidden else None, "state_per_head": dk * dv, "device": torch.cuda.get_device_name(0)}
     return Timed(launch=launch, built=built)

@@ -31,10 +31,13 @@ Python, its library, its build record) the commit's own. A record names each mem
 and its stamped commit. A commit older than fsla-devtools' `timing_entry` rule is no bundle. A session's baseline is one commit, so a run's
 targets must be built with the same `FSLA_BASELINE` (or the same master head): another is a rebuild.
 
-`linear.py` holds the dense linear-attention reference: `fla_linear`, flash-linear-attention's chunked linear attention (`chunk_linear_attn`, unnormalized, bf16) with
-queries and keys of feature dimension `dk` and the cell's values, a timing entry on every QKV cell a group names it on
-(`linear.dk=<dk>.<cell>`): the dense state a sparse FSLA state stands against, whose refusal or out-of-memory is that member's
-recorded outcome. `attention.py`'s entry takes grouped-query attention as the parameter `kv_heads` (the cell's heads are the query
+`linear.py` holds the dense linear-attention reference: `fla_linear`, flash-linear-attention's chunked linear attention (`chunk_linear_attn`, bf16) with
+queries and keys of feature dimension `dk`, a timing entry on every QKV cell a group names it on
+(`linear.dk=<dk>.<cell>`, and with the layer's width `linear.dk=<dk>,h=<hidden>.<cell>`): the dense state a sparse FSLA state stands against, whose refusal or out-of-memory is that member's
+recorded outcome. Its `level` is `op` without `hidden`: the chunked op alone, unnormalized, on queries and keys drawn at build and the cell's values.
+With `hidden` it is `layer`, timed in the one call: a hidden state of `[batch, tokens, hidden]` projected by bf16 GEMMs to the queries and keys
+(width `dk`) and the values (the cell's value width) of each head, `elu + 1` on the queries and keys, the op normalized (`normalize=True`), and the
+output projection back to `hidden`, the weights drawn once at build, so a reading pairs it with FSLA's entries of its own level. `attention.py`'s entry takes grouped-query attention as the parameter `kv_heads` (the cell's heads are the query
 heads, shared by groups over `kv_heads` key and value heads, never repeated).
 
 `attention.py` is fsla-bench's own entry: `flash`, causal attention through torch's forced flash backend, a timing entry

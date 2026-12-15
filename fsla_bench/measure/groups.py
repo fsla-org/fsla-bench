@@ -31,9 +31,11 @@ over -- a group that breaks its claim fails the fetch.
                                                 op and layer level, on the attention cells of `heads` query heads
                                                 (multi-head, and `kv_heads` shared by each query head's group), one
                                                 session, traced for GPU time
-    dense_linear(tokens, dv, dks)               STANDARD LINEAR ATTENTION AT FSLA'S STATE SIZE: FLA's `chunk_linear_attn`
+    dense_linear(tokens, dv, dks, hidden)       STANDARD LINEAR ATTENTION AT FSLA'S STATE SIZE: FLA's `chunk_linear_attn`
                                                 at each feature dimension `dk` of `dks` on the attention cell of that
-                                                length and width, one session, traced for GPU time
+                                                length and width, at the op level and at the layer level (the hidden
+                                                state's projections, the feature map, the normalized op and the output
+                                                projection, from `hidden`), one session, traced for GPU time
 
 `GATE` names the groups whose session programs the bench's own gate builds (`//measure:sessions`).
 The capacity-fair comparison is at N = L; a group's claim says
@@ -131,14 +133,18 @@ def filled(tokens: int, dv: int, hidden: int, kv_heads: int, heads: tuple[int, .
                  ((("flash", *(arm for arm, _ in arms))),), None, arms, trace=("cuda",))
 
 
-def dense_linear(tokens: int, dv: int, dks: tuple[int, ...]) -> Group:
+def dense_linear(tokens: int, dv: int, dks: tuple[int, ...], hidden: int) -> Group:
     """STANDARD LINEAR ATTENTION AT FSLA'S STATE SIZE on the attention cell of `tokens` and `dv`, one head: FLA's
-    `chunk_linear_attn` with queries and keys of each feature dimension of `dks` (a state of `dk` x `dv`), bf16,
-    unnormalized, one session; a width FLA or the card refuses is that member's outcome."""
-    arms = tuple((f"linear@dk={dk}", {"dk": dk}) for dk in dks)
+    `chunk_linear_attn` with queries and keys of each feature dimension of `dks` (a state of `dk` x `dv`), bf16, at the
+    op level (unnormalized, on queries and keys drawn at build) and at the layer level (from a hidden state of width
+    `hidden`: the q, k and v projections, `elu + 1`, the normalized op, the output projection), one session; a width FLA
+    or the card refuses is that member's outcome."""
+    arms = tuple((f"linear@dk={dk}", {"dk": dk}) for dk in dks) + tuple(
+        (f"linear@dk={dk},h={hidden}", {"dk": dk, "hidden": hidden}) for dk in dks)
     return Group(f"fla-L{tokens}-dv{dv}",
                  f"{tokens} tokens and value width {dv}, bf16, one head: flash-linear-attention's chunked linear attention "
-                 f"with queries and keys of feature dimension {', '.join(map(str, dks))} (a state of dk x {dv})",
+                 f"with queries and keys of feature dimension {', '.join(map(str, dks))} (a state of dk x {dv}), at the op "
+                 f"level and at the layer level from hidden {hidden}",
                  ("tokens", "dv"), (f"qkv-L{tokens}-dv{dv}",), (tuple(arm for arm, _ in arms),), None, (), linear_arms=arms,
                  trace=("cuda",), jit=True)
 
@@ -235,7 +241,7 @@ GROUPS = {g.name: g for g in (
     *(incremental(c, 64, (0, 4096, 16384, 65536, 262144), hidden=2048, heads=16) for c in (1024, 4096)),
     implementations(65536, 64, 256),
     filled(65536, 64, 256, 4, (4, 16, 64)),
-    dense_linear(65536, 64, tuple(2 ** n for n in range(16, 5, -1))),
+    dense_linear(65536, 64, tuple(2 ** n for n in range(16, 5, -1)), 256),
 )}
 GATE = ("L65536-N65536-dv64", "L1024-N65536-dv64")
 
