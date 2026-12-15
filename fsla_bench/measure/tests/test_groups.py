@@ -21,7 +21,9 @@ def test_the_dense_linear_group_halves_the_feature_dimension_from_the_state_coun
     op = [params for _, params in group.linear_arms if "hidden" not in params]
     dks = [params["dk"] for params in op]
     assert dks[0] == 65536 and dks[-1] == 64 and all(a == 2 * b for a, b in zip(dks, dks[1:], strict=False))
-    assert group.together == (tuple(arm for arm, _ in group.linear_arms),)
+    assert group.together == (tuple(arm for arm, params in group.linear_arms if "hidden" not in params),
+                              tuple(arm for arm, params in group.linear_arms if "hidden" in params))
+    assert all(len("session." + group.name + "." + "+".join(arms) + ".program.sh.repo_mapping") <= 255 for arms in group.together)
     assert group.trace == ("cuda",)
     assert group.jit and not groups.GROUPS["fa-fill-L65536-dv64-kv4"].jit
 
@@ -33,4 +35,4 @@ def test_the_dense_linear_group_times_each_feature_dimension_at_the_op_and_at_th
     assert len(arms) == 2 * len(dks)
     for dk in dks:
         assert arms[f"linear@dk={dk}"] == {"dk": dk}
-        assert arms[f"linear@dk={dk},h=256"] == {"dk": dk, "hidden": 256}
+        assert arms[f"linear@{dk},h=256"] == {"dk": dk, "hidden": 256}

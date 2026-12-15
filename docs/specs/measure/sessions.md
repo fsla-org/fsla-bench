@@ -33,7 +33,7 @@ targets must be built with the same `FSLA_BASELINE` (or the same master head): a
 
 `linear.py` holds the dense linear-attention reference: `fla_linear`, flash-linear-attention's chunked linear attention (`chunk_linear_attn`, bf16) with
 queries and keys of feature dimension `dk`, a timing entry on every QKV cell a group names it on
-(`linear.dk=<dk>.<cell>`, and with the layer's width `linear.dk=<dk>,h=<hidden>.<cell>`): the dense state a sparse FSLA state stands against, whose refusal or out-of-memory is that member's
+(`linear.dk=<dk>.<cell>`, and with the layer's width `linear.<dk>,h=<hidden>.<cell>`, each level in its own session): the dense state a sparse FSLA state stands against, whose refusal or out-of-memory is that member's
 recorded outcome. Its `level` is `op` without `hidden`: the chunked op alone, unnormalized, on queries and keys drawn at build and the cell's values.
 With `hidden` it is `layer`, timed in the one call: a hidden state of `[batch, tokens, hidden]` projected by bf16 GEMMs to the queries and keys
 (width `dk`) and the values (the cell's value width) of each head, `elu + 1` on the queries and keys, the op normalized (`normalize=True`), and the
