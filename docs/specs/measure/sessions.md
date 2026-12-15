@@ -25,7 +25,7 @@ A timing compares only inside the session that interleaved it, so the two commit
 (`--repo_env=FSLA_CANDIDATE=PATH`: a module names no machine path), built in place with the machine's fsla-devtools, and
 `baseline`, a commit of fsla, checked out under the machine's store and built by its own pins, which a run names when it
 runs it: `--repo_env=FSLA_BASELINE=<fsla checkout or full commit sha>`, and, naming none, the head of `master` of fsla's
-remote as it is when the command runs. No commit is pinned in `MODULE.bazel`, so there is none to move at a release. Each fetch builds what the commit's `//measure:all` holds of timing entries, its clock reader and its diff sides,
+remote as it is when the command runs. No commit is pinned in `MODULE.bazel`, so there is none to move at a release. Each fetch builds what the commit's `//measure:all` holds of timing entries and its diff sides,
 and copies it into the repository: `@baseline//:produce_<cell>` is fsla's entry of that commit, its bundle (its
 Python, its library, its build record) the commit's own. A record names each member by that label, its bundle's digest
 and its stamped commit. A commit older than fsla-devtools' `timing_entry` rule is no bundle. A session's baseline is one commit, so a run's
@@ -48,7 +48,7 @@ times together. `check` refuses a group whose cells break its claim; Bazel reads
 sessions' programs `//measure:sessions` builds.
 
 For each group and arm set, one SESSION (`session_<group>_<arms>`): every bundle's entry of those arms on the group's
-cells and the attention reference's, the candidate's clock reader proving the clock. An FSLA arm is a LABEL: a group
+cells and the attention reference's, each timed call's SM clock read by the session program itself. An FSLA arm is a LABEL: a group
 that names an arm the candidate exports no entry of fails the analysis; a baseline contributes the entries it exports,
 since a commit may predate an arm. The session is fsla-devtools' interleaved session (docs/specs/measurement/timing.md there: its
 barrier, warm-up, random order and resets), its worker holding the card to itself; an entry that cannot run on a cell

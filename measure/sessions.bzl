@@ -145,7 +145,6 @@ def _sessions_impl(name, visibility, workspace):
             continue
         _device_session(
             name = target,
-            clock = "@candidate//:clock",
             entries = members,
             needs = TIMING_NEEDS,
             processes_per_bundle = PROCESSES,
