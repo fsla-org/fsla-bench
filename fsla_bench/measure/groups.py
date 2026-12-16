@@ -30,12 +30,12 @@ over -- a group that breaks its claim fails the fetch.
     filled(tokens, dv, hidden, kv_heads, heads) FLASHATTENTION WHERE THE CARD IS FULL AND UNDER GROUPED QUERIES: FA2 and FA4,
                                                 op and layer level, on the attention cells of `heads` query heads
                                                 (multi-head, and `kv_heads` shared by each query head's group), one
-                                                session, traced for GPU time
+                                                session, with the kernels' breakdown
     dense_linear(tokens, dv, dks, hidden)       STANDARD LINEAR ATTENTION AT FSLA'S STATE SIZE: FLA's `chunk_linear_attn`
                                                 at each feature dimension `dk` of `dks` on the attention cell of that
                                                 length and width, at the op level and at the layer level (the hidden
                                                 state's projections, the feature map, the normalized op and the output
-                                                projection, from `hidden`), a session each level, traced for GPU time
+                                                projection, from `hidden`), a session each level, with the kernels' breakdown
 
 `GATE` names the groups whose session programs the bench's own gate builds (`//measure:sessions`).
 The capacity-fair comparison is at N = L; a group's claim says
@@ -60,7 +60,7 @@ class Group:
     heads: int = 1
     #: the dense linear-attention reference's arms this group registers: (arm, its parameters)
     linear_arms: tuple[tuple[str, dict], ...] = ()
-    #: what its sessions' timed calls trace: nothing (the host time alone) or `cuda` (the kernels' own GPU time)
+    #: what its sessions' timed calls trace: nothing (the replay's GPU time alone) or `cuda` (its per-kernel breakdown too)
     trace: tuple[str, ...] = ()
     #: whether its entries JIT-compile (Triton): its sessions are handed the graph's compiler and the interpreter's headers
     jit: bool = False

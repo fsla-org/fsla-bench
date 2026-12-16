@@ -12,8 +12,9 @@ share its processes, so each entry makes its own implementation the process's be
 stopwatch's window (its `reset`): entries of two implementations interleave in one session, and each call runs on its
 entry's. The backend is forced, so torch refuses a call flash cannot take rather than timing its math or memory-
 efficient backend; building the entry makes one call, so that refusal is recorded as the entry's failure before anything
-is timed. Each sample is one call under devtools' stopwatch, which wraps the entry's `launch` itself (host time, GPU
-time and the kernels' breakdown); a call carries no state. What the entry reports records torch's version and the active
+is timed. Each sample is one call under devtools' stopwatch, which captures the entry's `launch` itself into a CUDA graph and
+replays it (its GPU time, and the kernels' breakdown where the session traces); a call carries no
+state. What the entry reports records torch's version and the active
 implementation, so a number cites its reference.
 
 THE INCREMENTAL CELL: with parameter `context` = T the cell's tokens are c

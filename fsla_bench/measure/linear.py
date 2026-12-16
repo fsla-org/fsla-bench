@@ -10,8 +10,8 @@ its value width and its heads, its values the central draw's; the queries and ke
 `dv` wide: parameter `dk` is their feature dimension (65,536 is FSLA's N), drawn from the cell's seed plus one at build.
 The entry is evidence of what a dense state of that width costs, not a competitor: where FLA refuses the width or the
 device cannot hold it, building the entry makes one call and that refusal is recorded as the entry's failure, as torch's
-refusal of a flash call is, before anything is timed. Each sample is one call under devtools' stopwatch, which wraps the
-entry's `launch`; a call carries no state.
+refusal of a flash call is, before anything is timed. Each sample is one call under devtools' stopwatch, which captures the
+entry's `launch` into a CUDA graph and replays it; a call carries no state.
 
 THE ENTRY'S LEVEL: without parameter `hidden` the call is the OP, `chunk_linear_attn` alone on the queries and keys
 drawn at build, unnormalized, and the cell's values. With `hidden` = h (the model width of the layer, the cell family's

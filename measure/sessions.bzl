@@ -8,7 +8,7 @@ stores it at its own label.
 For each group and each arm set it times together, ONE SESSION (`session.<group>.<arms>`) over every bundle's entry of
 those arms on the group's cells and the attention reference's, each entry's calls spread over `PROCESSES` processes of its
 bundle and pooled, so every pair the session compares carries its members' spread across processes and the verdict
-refuses a difference under it, and tracing nothing unless its group states `trace` (`trace = []`: the host time alone, no tracer cost on any launch); one
+refuses a difference under it, and tracing nothing unless its group states `trace` (`trace = []`: the GPU time of each graph replay alone; `cuda` adds the per-kernel breakdown); one
 MEMORY pass a group (`memory.<group>`). An FSLA arm is a label: an arm the candidate does not export
 fails this package's analysis; a baseline contributes the entries it exports, since a commit may predate an
 arm. For each diff surface both bundles export and this bench holds a rule for (`RULES`), one verdict across the two

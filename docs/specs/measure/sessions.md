@@ -46,7 +46,7 @@ bundle (`//measure:bundle`). Its parameter `impl` names the flash implementation
 own FA2 when absent, `FA4` the CuTe DSL FlashAttention the lock holds (`flash-attn-4`), which torch registers -- and each
 entry makes its implementation the process's through the `Timed`'s `reset`, which devtools runs before every call that follows a call (never
 before an entry's first, a warm-up call whose time is discarded), so entries of two implementations share their bundle's processes and
-interleave in one session. It is timed as every entry is, by devtools' stopwatch over its `launch`, in a device session (below). Its
+interleave in one session. It is timed as every entry is, by devtools' stopwatch, a CUDA graph replay of its `launch`, in a device session (below). Its
 `level` is `op` for attention alone and `layer` with the QKV projection (`hidden`), so a reading pairs it with FSLA's entries of its own level.
 
 ### Groups and sessions (`groups.py`, `measure/sessions.bzl`)
@@ -74,11 +74,11 @@ rounds are over those, and a round's ratio between two members is a same-box rat
 independent actions (k setups, assembled by `fsla_devtools.timing.rounds`, one box by affinity); the bench states `actions = 1`
 (Blake, 2026-12-03), so a session pays one setup.
 One MEMORY pass a group (`memory.<group>`) takes each member alone. No session locks the clock: each runs at the
-card's own clocks, which it records. A comparison session TRACES NOTHING (`trace = []`) unless its group
-states `trace` (`cuda`): its headline, the host time, then carries no tracer cost on any launch, which a call of several
-launches would pay more of than one of a few, but it holds no GPU time. A group whose claim is a kernel's own time on the card
-(the attention reference where the card is full, and the dense linear-attention reference) is traced, and its headline is the
-GPU time. A group whose entries JIT-compile (`jit`: the dense linear-attention reference, whose Triton kernels build
+card's own clocks, which it records. Every timed call is one replay of the entry's call captured into a CUDA graph, and the headline is its
+GPU time (devtools' `gpu_ms`: the replay's span between two CUDA events). A comparison session TRACES NOTHING (`trace = []`) unless its
+group states `trace` (`cuda`), which adds each member's per-kernel breakdown from separately traced replays outside the timed
+ones, so no tracer adds to the time. A group whose claim is a kernel's own time on the card (the attention reference where the
+card is full, and the dense linear-attention reference) states `trace` and carries the breakdown. A group whose entries JIT-compile (`jit`: the dense linear-attention reference, whose Triton kernels build
 their driver's C when first run) names the pinned interpreter's headers (`python_headers`) on its sessions, which hands
 their actions the graph's compiler and them, never the box's.
 

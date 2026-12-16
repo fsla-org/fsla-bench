@@ -44,7 +44,7 @@ class Sessions(unittest.TestCase):
             self.assertEqual((manifest["rounds"], manifest["reps"], manifest["first_round"]), (8, 11, 0), path.name)
 
     def test_a_comparison_session_traces_nothing(self):
-        """The headline is the host time, so no tracer adds its cost to a launch; a kernel breakdown is a traced session."""
+        """The headline is the replay's GPU time, which no tracer touches; a kernel breakdown is a traced session."""
         for path in sorted(Path(os.environ["SESSIONS"]).glob("*/measure/session.*.session.json")):
             self.assertEqual(json.loads(path.read_text())["trace"], [], path.name)
 
