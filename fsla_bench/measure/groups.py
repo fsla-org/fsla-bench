@@ -37,6 +37,12 @@ over -- a group that breaks its claim fails the fetch.
                                                 state's projections, the feature map, the normalized op and the output
                                                 projection, from `hidden`), a session each level, with the kernels' breakdown
 
+    sweep(tokens, dv, hiddens, kv_heads, groups, dks, cells, centre)
+                                                THE MATCHED SWEEP: FSLA's layer cells (write heads, read terms, depth,
+                                                hidden and routing) beside FA4 under grouped queries (`kv_heads` shared
+                                                by each of `groups` sizes) and FLA's dense linear attention, each at the
+                                                layer level at every hidden size of `hiddens`
+
 `GATE` names the groups whose session programs the bench's own gate builds (`//measure:sessions`).
 The capacity-fair comparison is at N = L; a group's claim says
 whether its FSLA cells' state count equals their tokens.
@@ -151,6 +157,30 @@ def dense_linear(tokens: int, dv: int, dks: tuple[int, ...], hidden: int) -> Gro
                  trace=("cuda",), jit=True)
 
 
+def sweep(tokens: int, dv: int, hiddens: tuple[int, ...], kv_heads: int, groups: tuple[int, ...], dks: tuple[int, ...],
+          cells: tuple[str, ...], centre: int) -> Group:
+    """THE MATCHED SWEEP, the layer level only (attention alone is `filled`'s): FA4 with its QKV projection from each hidden
+    size of `hiddens`, `kv_heads` key and value heads shared by each of `groups` query heads a group (the cells of
+    `kv_heads * g` query heads), beside FLA's dense linear attention at each feature dimension of `dks` and each hidden
+    size, and FSLA's layer prefill on each of `cells` (their routing, depth, read terms and hidden their own). An arm runs on
+    every attention cell, so a hidden other than the `centre` runs on the cells of every group too, and FLA draws the
+    cell's heads; one session holds FSLA and FA4, and one session an FLA hidden size, since a session's name holds
+    its arms."""
+    flash = tuple((f"flash@FA4,h={h},kv={kv_heads}", {"impl": "FA4", "hidden": h, "kv_heads": kv_heads}) for h in hiddens)
+    linear = tuple(tuple((f"linear@{dk},h={h}", {"dk": dk, "hidden": h}) for dk in dks) for h in hiddens)
+    heads = tuple(kv_heads * g for g in groups)
+    return Group(f"sweep-L{tokens}-dv{dv}",
+                 f"{tokens} tokens and value width {dv}, bf16, causal, the layer level at hidden "
+                 f"{', '.join(map(str, hiddens))}: "
+                 f"FSLA's layer prefill on {len(cells)} layer cells, FA4 with {kv_heads} shared key and value heads on the "
+                 f"cells of {', '.join(map(str, heads))} query heads (G = {', '.join(map(str, groups))}; the centre hidden "
+                 f"{centre} is the sweep over G), and FLA's dense linear attention at feature dimension "
+                 f"{', '.join(map(str, dks))}, the output projection outside FA4",
+                 ("tokens", "dv"), (*cells, *(f"qkv-L{tokens}-dv{dv}-h{n}" for n in heads)),
+                 (("layer_prefill", *(arm for arm, _ in flash)), *(tuple(arm for arm, _ in arms) for arms in linear)),
+                 None, flash, linear_arms=tuple(a for arms in linear for a in arms), trace=("cuda",), jit=True)
+
+
 def decode(cell: str, tokens: int, dv: int, hidden: int, heads: int) -> Group:
     """THE DECODED TOKEN AT THE LAYER LEVEL: the layer cell's one step after its context (fsla's `layer_decode`, the
     producer and the decode step) beside FlashAttention's decode of one token with its QKV projection over the
@@ -196,6 +226,17 @@ def layer_prefill(cell: str, tokens: int, dv: int, hidden: int, heads: int) -> G
                  (("layer_prefill", flash), *((stage,) for stage in LAYER_STAGES)), None,
                  ((flash, {"hidden": hidden, "heads": heads}),))
 
+
+#: THE MATCHED SWEEP'S FSLA CELLS (fsla-devtools' `layer.json`): four write heads of four read terms at depth four and hidden
+#: 2,048 (s7401), the hidden 1,024, 4,096 and 8,192 (s7402-s7404), the depths 256 x 256 and 32 x 64 x 32 (s7405, s7406),
+#: 1 and 16 read terms (s7407, s7408) and a dense routing (s7409), each of 65,536 tokens a head
+SWEEP_CELLS = (
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7401", "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7402",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7403", "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7404",
+    "layer-alt-entmax1.5-256x256-T65536-q4-h4-g4-s7405", "layer-alt-entmax1.5-32x64x32-T65536-q4-h4-g4-s7406",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-h4-g4-s7407", "layer-alt-entmax1.5-16x16x16x16-T65536-q16-h4-g4-s7408",
+    "layer-dense-softmax-16x16x16x16-T65536-q4-h4-g4-s7409",
+)
 
 GROUPS = {g.name: g for g in (
     attention(16, 256, 64, ("carry-dead-16x16-T16-carried-s12256", "carry-deposit-16x16-T16-s5783")),
@@ -244,6 +285,7 @@ GROUPS = {g.name: g for g in (
     implementations(65536, 64, 256),
     filled(65536, 64, 256, 4, (4, 16, 64)),
     dense_linear(65536, 64, tuple(2 ** n for n in range(16, 5, -1)), 256),
+    sweep(65536, 64, (1024, 2048, 4096, 8192), 4, (1, 4, 16), (65536, 4096, 256, 64), SWEEP_CELLS, 2048),
 )}
 GATE = ("L65536-N65536-dv64", "L1024-N65536-dv64")
 

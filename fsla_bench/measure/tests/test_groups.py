@@ -36,3 +36,15 @@ def test_the_dense_linear_group_times_each_feature_dimension_at_the_op_and_at_th
     for dk in dks:
         assert arms[f"linear@dk={dk}"] == {"dk": dk}
         assert arms[f"linear@{dk},h=256"] == {"dk": dk, "hidden": 256}
+
+
+def test_the_matched_sweep_times_fsla_fa4_with_shared_keys_and_values_and_fla_at_each_hidden_size():
+    group = groups.GROUPS["sweep-L65536-dv64"]
+    hiddens = (1024, 2048, 4096, 8192)
+    assert group.cells[-3:] == ("qkv-L65536-dv64-h4", "qkv-L65536-dv64-h16", "qkv-L65536-dv64-h64")
+    assert len(group.cells) == len(groups.SWEEP_CELLS) + 3
+    assert dict(group.flash_arms) == {f"flash@FA4,h={h},kv=4": {"impl": "FA4", "hidden": h, "kv_heads": 4} for h in hiddens}
+    assert group.together[0] == ("layer_prefill", *dict(group.flash_arms))
+    assert [{params["hidden"] for arm, params in group.linear_arms if arm in arms} for arms in group.together[1:]] == [
+        {h} for h in hiddens]
+    assert all(len(f"session.{group.name}.{'+'.join(arms)}.program.sh.repo_mapping") <= 255 for arms in group.together)
