@@ -268,7 +268,7 @@ def prefix_decode(prefixes: tuple[int, ...], dv: int, hidden: int, kv_heads: int
                  f"its prefill leaves and from an empty one, its decode step at the centre's format, FA4's own decode "
                  f"path alone and with the token's QKV projection from hidden {hidden}",
                  (), (*cells, "decode-alt-k2-16x16x16x16-q4-carried-h4-s7433",
-                      "decode-dense-16x16x16x16-q4-carried-h4-s7434", f"qkv-L1-dv{dv}-h{heads}"),
+                      "decode-dense-16x16x16x16-q4-carried-h4-s7433", f"qkv-L1-dv{dv}-h{heads}"),
                  (("layer_decode_populated", *(a for a, _ in layers)), ("decode_step", *(a for a, _ in ops)),
                   ("layer_decode",)), None, (*ops, *layers), heads=1, trace=("cuda",))
 
