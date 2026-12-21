@@ -44,8 +44,9 @@ def test_the_matched_sweep_times_fsla_fa4_with_shared_keys_and_values_and_fla_at
     assert group.cells[-3:] == ("qkv-L65536-dv64-h4", "qkv-L65536-dv64-h16", "qkv-L65536-dv64-h64")
     assert len(group.cells) == len(groups.SWEEP_CELLS) + 3
     assert dict(group.flash_arms) == {f"flash@FA4,h={h},kv=4": {"impl": "FA4", "hidden": h, "kv_heads": 4} for h in hiddens}
-    assert group.together[0] == ("layer_prefill", *dict(group.flash_arms))
-    assert [{params["hidden"] for arm, params in group.linear_arms if arm in arms} for arms in group.together[1:]] == [
+    #: FSLA's prefill with its final state stored beside FA4, the stateless prefill in a session of its own
+    assert group.together[:2] == (("layer_prefill_stateful", *dict(group.flash_arms)), ("layer_prefill",))
+    assert [{params["hidden"] for arm, params in group.linear_arms if arm in arms} for arms in group.together[2:]] == [
         {h} for h in hiddens]
     assert all(len(f"session.{group.name}.{'+'.join(arms)}.program.sh.repo_mapping") <= 255 for arms in group.together)
 
@@ -55,7 +56,7 @@ def test_the_state_size_axis_times_fsla_at_each_depth_and_fla_at_the_equal_featu
     assert len(group.cells) == len(groups.STATE_CELLS) + 1 and group.cells[-1] == "qkv-L65536-dv64-h4"
     assert not group.flash_arms
     assert dict(group.linear_arms) == {f"linear@{dk},h=2048": {"dk": dk, "hidden": 2048} for dk in (256, 4096, 65536, 1048576)}
-    assert group.together == (("layer_prefill",), tuple(dict(group.linear_arms)))
+    assert group.together == (("layer_prefill_stateful",), ("layer_prefill",), tuple(dict(group.linear_arms)))
     assert all(len(f"session.{group.name}.{'+'.join(arms)}.program.sh.repo_mapping") <= 255 for arms in group.together)
 
 
@@ -66,7 +67,8 @@ def test_the_length_read_term_and_batch_axes_time_fsla_beside_fa4_with_four_shar
     assert [g.name for g in lengths] == [f"sweep-L{t}-dv64" for t in groups.LENGTH_CELLS]
     for group in axes:
         assert [arm for arm, _ in group.flash_arms] == ["flash@FA4,kv=4", "flash@FA4,h=2048,kv=4"]
-        assert group.together == (("layer_prefill", *dict(group.flash_arms)),) and not group.linear_arms
+        assert group.together == (("layer_prefill_stateful", *dict(group.flash_arms)), ("layer_prefill",))
+        assert not group.linear_arms
         assert all(len(f"session.{group.name}.{'+'.join(arms)}.program.sh.repo_mapping") <= 255 for arms in group.together)
     assert groups.GROUPS["sweep-reads-L65536-dv64"].cells[-2:] == ("qkv-L65536-dv64-h8", "qkv-L65536-dv64-h32")
     assert groups.GROUPS["sweep-b16-L65536-dv64"].cells[-1] == "qkv-L65536-dv64-h16-s7427"
@@ -74,7 +76,8 @@ def test_the_length_read_term_and_batch_axes_time_fsla_beside_fa4_with_four_shar
 
 def test_the_gain_axis_times_fsla_alone_at_each_gain():
     group = groups.GROUPS["sweep-gain-L65536-dv64"]
-    assert group.cells == groups.GAIN_CELLS and group.together == (("layer_prefill",),) and not group.flash_arms
+    assert group.cells == groups.GAIN_CELLS and group.together == (("layer_prefill_stateful",), ("layer_prefill",))
+    assert not group.flash_arms
 
 
 def test_the_decode_group_times_fa4s_own_decode_path_beside_fsla_from_a_populated_state_at_each_prefix():
@@ -99,3 +102,13 @@ def test_the_continued_prefill_groups_append_each_chunk_to_each_prefix_for_fsla_
         assert sorted({p["context"] for p in flash.values()}) == list(groups.PREFIXES)
         assert [c for c in group.cells if c.startswith("layer-")] == [
             f"layer-alt-entmax1.5-16x16x16x16-T{chunk}-q4-h4-g4-ctx{t}-s7431" for t in groups.PREFIXES]
+
+
+def test_a_dense_layer_cell_of_the_sweep_takes_its_alternating_partners_seed():
+    pairs = {groups.CENTRE: groups.CENTRE_DENSE}
+    names = groups.STATE_CELLS
+    pairs.update(zip(names[2::2], names[3::2], strict=True))
+    assert len(pairs) == 4
+    for alt, dense in pairs.items():
+        assert dense.replace("layer-dense-softmax-", "layer-alt-entmax1.5-", 1) == alt
+    assert groups.SWEEP_CELLS[-1] == groups.CENTRE_DENSE

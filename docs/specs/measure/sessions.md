@@ -56,6 +56,13 @@ times together. `check` refuses a group whose cells break its claim; Bazel reads
 `groups` extension (`bazel/private/groups.bzl`, `described()`), so a broken group fails the fetch. `GATE` names the groups whose
 sessions' programs `//measure:sessions` builds.
 
+The matched sweep's groups time FSLA's layer prefill in two scopes, each its own member. `layer_prefill_stateful` is the
+sweep's FSLA prefill member: a fresh zero state in, the final state stored in its plane as a decode reads it, the plane
+restored between calls outside the timer and its bytes recorded beside the time, in the session beside FA4. `layer_prefill`,
+with no state in and none stored, is in a session of its own (one FSLA arm a session bounds the device memory). FA4's
+cache is the K and V its projection writes, which its with-projections scope already times. A dense cell of a pair takes
+its alternating partner's seed, so the pair draws the same inputs and parameters and differs in routing alone.
+
 For each group and arm set, one SESSION (`session.<group>.<arms>`): every bundle's entry of those arms on the group's
 cells and the attention reference's, each timed call's SM clock read by the session program itself. An FSLA arm is a LABEL: a group
 that names an arm the candidate exports no entry of fails the analysis; a baseline contributes the entries it exports,

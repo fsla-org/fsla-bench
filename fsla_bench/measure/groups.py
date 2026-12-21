@@ -41,7 +41,17 @@ over -- a group that breaks its claim fails the fetch.
                                                 THE MATCHED SWEEP: FSLA's layer cells (write heads, read terms, depth,
                                                 hidden and routing) beside FA4 under grouped queries (`kv_heads` shared
                                                 by each of `groups` sizes) and FLA's dense linear attention, each at the
-                                                layer level at every hidden size of `hiddens`
+                                                layer level at every hidden size of `hiddens`; the dense cell of a pair
+                                                takes its alternating partner's seed, so the pair draws the same inputs
+                                                and parameters and differs in routing alone
+
+                                                Two prefill scopes of FSLA's layer, each its own member:
+                                                `layer_prefill_stateful`, from a fresh zero state that the call leaves
+                                                holding the final state as a decode reads it (the plane zeroed between
+                                                calls outside the timer, its bytes recorded), beside FA4 in the
+                                                session; and the stateless `layer_prefill` in a session of its own.
+                                                FA4's cache is the K and V its projection writes, which its
+                                                with-projections scope times.
 
     matched(name, what, tokens, dv, hidden, kv_heads, cells, qkvs, fa4, dks)
                                                 ONE AXIS OF THE MATCHED SWEEP at the layer level: FSLA's layer prefill on
@@ -193,12 +203,14 @@ def sweep(tokens: int, dv: int, hiddens: tuple[int, ...], kv_heads: int, groups:
     return Group(f"sweep-L{tokens}-dv{dv}",
                  f"{tokens} tokens and value width {dv}, bf16, causal, the layer level at hidden "
                  f"{', '.join(map(str, hiddens))}: "
-                 f"FSLA's layer prefill on {len(cells)} layer cells, FA4 with {kv_heads} shared key and value heads on the "
+                 f"FSLA's layer prefill with its final state stored on {len(cells)} layer cells (and the "
+                 f"stateless prefill alone), FA4 with {kv_heads} shared key and value heads on the "
                  f"cells of {', '.join(map(str, heads))} query heads (G = {', '.join(map(str, groups))}; the centre hidden "
                  f"{centre} is the sweep over G), and FLA's dense linear attention at feature dimension "
                  f"{', '.join(map(str, dks))}, the output projection outside FA4",
                  ("tokens", "dv"), (*cells, *(f"qkv-L{tokens}-dv{dv}-h{n}" for n in heads)),
-                 (("layer_prefill", *(arm for arm, _ in flash)), *(tuple(arm for arm, _ in arms) for arms in linear)),
+                 (("layer_prefill_stateful", *(arm for arm, _ in flash)), ("layer_prefill",),
+                  *(tuple(arm for arm, _ in arms) for arms in linear)),
                  None, flash, linear_arms=tuple(a for arms in linear for a in arms), trace=("cuda",), jit=True)
 
 
@@ -213,8 +225,10 @@ def matched(name: str, what: str, tokens: int, dv: int, hidden: int, kv_heads: i
     flash = ((f"flash@FA4,kv={kv_heads}", {"impl": "FA4", "kv_heads": kv_heads}),
              (f"flash@FA4,h={hidden},kv={kv_heads}", {"impl": "FA4", "hidden": hidden, "kv_heads": kv_heads})) if fa4 else ()
     linear = tuple((f"linear@{dk},h={hidden}", {"dk": dk, "hidden": hidden}) for dk in dks)
-    together = (("layer_prefill", *(arm for arm, _ in flash)), *((tuple(arm for arm, _ in linear),) if linear else ()))
-    parts = [f"FSLA's layer prefill on {len(cells)} layer cell{'s' if len(cells) > 1 else ''}"]
+    together = (("layer_prefill_stateful", *(arm for arm, _ in flash)), ("layer_prefill",),
+                *((tuple(arm for arm, _ in linear),) if linear else ()))
+    parts = [f"FSLA's layer prefill with its final state stored on {len(cells)} layer cell{'s' if len(cells) > 1 else ''}, "
+             f"and the stateless prefill alone"]
     if flash:
         parts.append(f"FA4 with {kv_heads} shared key and value heads, alone and with its QKV projection from hidden {hidden}")
     if linear:
@@ -325,26 +339,28 @@ def layer_prefill(cell: str, tokens: int, dv: int, hidden: int, heads: int) -> G
 
 #: THE MATCHED SWEEP'S FSLA CELLS (fsla-devtools' `layer.json`): four write heads of four read terms at depth four and hidden
 #: 2,048 (s7401), the hidden 1,024, 4,096 and 8,192 (s7402-s7404), the depths 256 x 256 and 32 x 64 x 32 (s7405, s7406),
-#: 1 and 16 read terms (s7407, s7408) and a dense routing (s7409), each of 65,536 tokens a head
+#: 1 and 16 read terms (s7407, s7408) and a dense routing (the centre's seed s7401: the pair draws the same inputs and
+#: parameters and differs in routing alone), each of 65,536 tokens a head
 SWEEP_CELLS = (
     "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7401", "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7402",
     "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7403", "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7404",
     "layer-alt-entmax1.5-256x256-T65536-q4-h4-g4-s7405", "layer-alt-entmax1.5-32x64x32-T65536-q4-h4-g4-s7406",
     "layer-alt-entmax1.5-16x16x16x16-T65536-h4-g4-s7407", "layer-alt-entmax1.5-16x16x16x16-T65536-q16-h4-g4-s7408",
-    "layer-dense-softmax-16x16x16x16-T65536-q4-h4-g4-s7409",
+    "layer-dense-softmax-16x16x16x16-T65536-q4-h4-g4-s7401",
 )
 
 #: THE MATCHED SWEEP'S OTHER AXES (fsla-devtools' `layer.json`), each through the centre (s7401), 4 write heads, hidden 2,048:
-#: the state a head holds by depth (16 x 16, 16 x 16 x 16, 32 x 32 x 32 x 32; alternating then dense; s7410-s7415), the
+#: the state a head holds by depth (16 x 16, 16 x 16 x 16, 32 x 32 x 32 x 32; alternating then dense, a dense cell of its
+#: alternating partner's seed: s7410, s7412, s7414, and the centre's s7401), the
 #: prefill length (4,096 to 262,144 and the extensions 524,288 and 1,048,576; s7416-s7423), 2 and 8 read terms (s7424,
 #: s7425), batch 4 and 16 (s7426, s7427) and logit gain 1 and 16 (s7428, s7429)
 CENTRE = "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7401"
-CENTRE_DENSE = "layer-dense-softmax-16x16x16x16-T65536-q4-h4-g4-s7409"
+CENTRE_DENSE = "layer-dense-softmax-16x16x16x16-T65536-q4-h4-g4-s7401"
 STATE_CELLS = (CENTRE, CENTRE_DENSE,
-               "layer-alt-entmax1.5-16x16-T65536-q4-h4-g4-s7410", "layer-dense-softmax-16x16-T65536-q4-h4-g4-s7411",
-               "layer-alt-entmax1.5-16x16x16-T65536-q4-h4-g4-s7412", "layer-dense-softmax-16x16x16-T65536-q4-h4-g4-s7413",
+               "layer-alt-entmax1.5-16x16-T65536-q4-h4-g4-s7410", "layer-dense-softmax-16x16-T65536-q4-h4-g4-s7410",
+               "layer-alt-entmax1.5-16x16x16-T65536-q4-h4-g4-s7412", "layer-dense-softmax-16x16x16-T65536-q4-h4-g4-s7412",
                "layer-alt-entmax1.5-32x32x32x32-T65536-q4-h4-g4-s7414",
-               "layer-dense-softmax-32x32x32x32-T65536-q4-h4-g4-s7415")
+               "layer-dense-softmax-32x32x32x32-T65536-q4-h4-g4-s7414")
 LENGTH_CELLS = {4096: "s7416", 8192: "s7417", 16384: "s7418", 32768: "s7419", 131072: "s7420", 262144: "s7421",
                 524288: "s7422", 1048576: "s7423"}
 READ_CELLS = {2: "layer-alt-entmax1.5-16x16x16x16-T65536-q2-h4-g4-s7424",
