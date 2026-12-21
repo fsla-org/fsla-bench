@@ -34,7 +34,7 @@ def test_the_dense_linear_group_times_each_feature_dimension_at_the_op_and_at_th
     dks = [params["dk"] for params in arms.values() if "hidden" not in params]
     assert len(arms) == 2 * len(dks)
     for dk in dks:
-        assert arms[f"linear@dk={dk}"] == {"dk": dk}
+        assert arms[f"linear@dk={dk}"] == {"dk": dk, "norm": 0}
         assert arms[f"linear@{dk},h=256"] == {"dk": dk, "hidden": 256, "out": 1}
 
 

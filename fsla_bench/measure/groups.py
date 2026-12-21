@@ -152,8 +152,10 @@ def dense_linear(tokens: int, dv: int, dks: tuple[int, ...], hidden: int) -> Gro
     op level (unnormalized, on queries and keys drawn at build) and at the layer level (from a hidden state of width
     `hidden`: the q, k and v projections, `elu + 1`, the normalized op, the output projection), a session for each level; a
     width FLA or the card refuses is that member's outcome."""
-    #: the layer arms leave `dk=` out of their names: a session's target is named by its arms, and a file name holds 255 bytes
-    ops = tuple((f"linear@dk={dk}", {"dk": dk}) for dk in dks)
+    #: the op arms keep the unnormalized form (`norm` 0) and the layer arms the output projection (`out` 1), so the records
+    #: stored in those forms stay at their labels; the layer arms leave `dk=` out of their names: a session's target is named
+    #: by its arms, and a file name holds 255 bytes
+    ops = tuple((f"linear@dk={dk}", {"dk": dk, "norm": 0}) for dk in dks)
     layers = tuple((f"linear@{dk},h={hidden}", {"dk": dk, "hidden": hidden, "out": 1}) for dk in dks)
     arms, together = ops + layers, (tuple(arm for arm, _ in ops), tuple(arm for arm, _ in layers))
     return Group(f"fla-L{tokens}-dv{dv}",

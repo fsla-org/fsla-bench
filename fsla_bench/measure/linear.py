@@ -4,7 +4,7 @@
 
 `measure/sessions.bzl` declares it a timing entry on every QKV cell a group names it on, in the bench's bundle. FLA's
 `chunk_linear_attn` (the fork the bench's environment holds) is the recurrence `S_t = S_{t-1} + k_t v_t^T`,
-`o_t = q_t S_t` with a state `S` of `d_k x d_v` per head, unnormalized, in bf16 over 64-token chunks: the state a
+`o_t = q_t S_t` with a state `S` of `d_k x d_v` per head, in bf16 over 64-token chunks: the state a
 sparse FSLA state of N = d_k leaves stands against. The cell is fsla-devtools' (`fsla_devtools.cells.qkv`): its tokens,
 its value width and its heads, its values the central draw's; the queries and keys are not the cell's, which are
 `dv` wide: parameter `dk` is their feature dimension (65,536 is FSLA's N), drawn from the cell's seed plus one at build.
@@ -14,7 +14,9 @@ refusal of a flash call is, before anything is timed. Each sample is one call un
 entry's `launch` into a CUDA graph and replays it; a call carries no state.
 
 THE ENTRY'S LEVEL: without parameter `hidden` the call is the OP, `chunk_linear_attn` alone on the queries and keys
-drawn at build, unnormalized, and the cell's values. With `hidden` = h (the model width of the layer, the cell family's
+drawn at build, NORMALIZED (`normalize=True`: the output divided by the queries' product with the running sum of the keys,
+as FSLA's and FA4's attention-only outputs are), and the cell's values; parameter `norm` = 0 (the op only) leaves it
+unnormalized, the form of the records stored in it. With `hidden` = h (the model width of the layer, the cell family's
 256) the call is the LAYER, timed in the one call: a hidden state `x` of `[batch, tokens, h]` (drawn once at build from
 the cell's seed plus one) is projected by bf16 GEMMs to the queries and keys of width `dk` and the values of width `dv`
 for each of the cell's heads, the feature map `elu + 1` (standard linear attention's) is applied to the queries and keys,
@@ -28,8 +30,9 @@ factored map's cost `h x` the sum of its factors, so the layer level prices what
 from __future__ import annotations
 
 #: the parameters the entry reads: the queries' and keys' feature dimension `dk`, the layer's model width `hidden` (0: the
-#: op alone) and `out` (1: the layer's output projection too; 0, the default: none, as FSLA's and FA4's layer entries)
-PARAMS = ("dk", "hidden", "out")
+#: op alone), `out` (1: the layer's output projection too; 0, the default: none, as FSLA's and FA4's layer entries) and
+#: `norm` (0: the op unnormalized; 1, the default: normalized, as the layer always is)
+PARAMS = ("dk", "hidden", "out", "norm")
 
 
 def fla_linear(cell, params):
@@ -44,10 +47,11 @@ def fla_linear(cell, params):
     unknown = sorted(set(params) - set(PARAMS))
     if unknown or "dk" not in params:
         raise ValueError(f"the linear-attention reference reads {PARAMS} and needs `dk`, got {sorted(params)}")
-    dk, hidden, out = int(params["dk"]), int(params.get("hidden", 0)), int(params.get("out", 0))
-    if dk < 1 or hidden < 0 or out not in (0, 1) or (out and not hidden):
-        raise ValueError(f"`dk` is a feature dimension of at least 1, `hidden` a width and `out` 0 or 1 (1 only with a "
-                         f"`hidden`): got {dk}, {hidden}, {out}")
+    dk, hidden, out, norm = (int(params["dk"]), int(params.get("hidden", 0)), int(params.get("out", 0)),
+                             int(params.get("norm", 1)))
+    if dk < 1 or hidden < 0 or out not in (0, 1) or (out and not hidden) or norm not in (0, 1) or (hidden and not norm):
+        raise ValueError(f"`dk` is a feature dimension of at least 1, `hidden` a width, `out` 0 or 1 (1 only with a "
+                         f"`hidden`) and `norm` 0 or 1 (0 only without one): got {dk}, {hidden}, {out}, {norm}")
     b, h, t, dv = cell.B, cell.H, cell.tokens, cell.dv
     dtype = cell.torch_dtype
     generator = torch.Generator(device="cuda").manual_seed(cell.seed + 1)
@@ -78,7 +82,7 @@ def fla_linear(cell, params):
     def launch():
         with torch.no_grad():
             if not hidden:
-                return chunk_linear_attn(q, k, v, normalize=False)[0]
+                return chunk_linear_attn(q, k, v, normalize=bool(norm))[0]
             q_, k_ = (feature_map(torch.matmul(x, w).view(b, t, h, dk)) for w in (w_q, w_k))
             v_ = torch.matmul(x, w_v).view(b, t, h, dv)
             o = chunk_linear_attn(q_, k_, v_, normalize=True)[0].reshape(b, t, h * dv)
@@ -88,7 +92,7 @@ def fla_linear(cell, params):
     built = {"cell": cell.name, "level": "layer" if hidden else "op", "library": "fla",
              "torch": torch.__version__, "backend": "chunk_linear_attn",
              "tokens": t, "d_k": dk, "hidden": hidden, "d_v": dv, "heads": h, "batch": b, "dtype": DTYPES[cell.dtype],
-             "normalize": bool(hidden), "feature_map": "elu+1" if hidden else None,
+             "normalize": bool(norm), "feature_map": "elu+1" if hidden else None,
              "projection": "cublas" if hidden else None, "output_projection": bool(out), "state_per_head": dk * dv,
              "device": torch.cuda.get_device_name(0)}
     return Timed(launch=launch, built=built)
