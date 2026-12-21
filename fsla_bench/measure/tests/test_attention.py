@@ -73,3 +73,30 @@ def test_the_entry_prices_the_op_alone_and_the_layer_with_its_projection():
     source = inspect.getsource(attention.flash)
     assert 'level = "layer" if hidden else "op"' in source
     assert '"level": level' in source
+
+
+def test_fa4s_own_interface_takes_automatic_key_splits_and_torchs_registration_pins_one():
+    """What `native` is for: FA4 splits the keys across the card when `num_splits` is below one (the swap-AB decode kernel
+    for one query token), and torch's registered FA4 passes `num_splits or 1` to the kernel whatever the call."""
+    import inspect
+
+    interface = _fa4._fa4_import_module("flash_attn.cute.interface")
+    assert hasattr(interface, "flash_attn_func")
+    assert "num_splits" in inspect.signature(interface.flash_attn_func).parameters
+    assert '"num_splits": num_splits or 1' in inspect.getsource(_fa4._fa4_run_forward)
+    assert "auto_splits = config is None and num_splits < 1" in inspect.getsource(interface._flash_attn_fwd)
+    from flash_attn.cute.flash_fwd_decode_sm100 import FlashAttentionForwardSm100SwapAB
+
+    assert FlashAttentionForwardSm100SwapAB is not None
+
+
+def test_native_is_refused_without_fa4():
+    import pytest
+    from fsla_devtools.cells import cell as central_cell
+
+    from fsla_bench.measure import attention
+
+    cell = central_cell("qkv-L1024-dv64")
+    for impl in (None, "FA3"):
+        with pytest.raises(ValueError, match="native"):
+            attention.flash(cell, {"native": 1, **({"impl": impl} if impl else {})})

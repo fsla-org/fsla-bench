@@ -39,6 +39,15 @@ queries and the first H_kv heads of its keys and values; the call is torch's fla
 FA2 and FA4 take natively -- keys and values are never repeated to H heads. With `hidden` the projection is one GEMM of
 `[hidden, (H + 2 x H_kv) x dv]`: the queries' heads and the two H_kv-head blocks.
 
+FA4'S OWN DECODE PATH (parameter `native` = 1, with `impl` FA4): torch's registered FA4 hands the kernel `num_splits = 1`
+whatever the call, so one query token over a long cache runs on `batch x kv_heads` CTAs. FA4's own interface
+(`flash_attn.cute.interface.flash_attn_func`) takes `num_splits < 1` as automatic: for one query token per sequence on
+Blackwell it selects the swap-AB decode kernel (`flash_fwd_decode_sm100`) and splits the keys across the card, then
+combines. A `native` call is that call, on the same cache and the same projection; the kernels the call launched are in the
+session's breakdown (a group that holds it traces `cuda`). The prefix's cache is built once and the call rewrites only its
+new tokens' keys and values with the bytes it wrote before, so every call reads the same cache and nothing needs
+restoring between calls. What the entry reports records the cache's bytes.
+
 Which attention cell stands beside which FSLA cells is a group's (`groups.py`).
 """
 from __future__ import annotations
@@ -46,8 +55,9 @@ from __future__ import annotations
 #: the parameters the entry reads: the context T, the hidden width h (0: attention alone), the heads (the cell's when
 #: 0), the flash implementation torch is to dispatch to (`FA3` on Hopper, `FA4` on Blackwell; torch's own FA2 when
 #: absent), whether the call decodes the cell's last token alone (`decode`, 1), and the key and value heads (`kv_heads`,
-#: grouped-query attention: the heads' divisor; the heads when 0)
-PARAMS = ("context", "hidden", "heads", "impl", "decode", "kv_heads")
+#: grouped-query attention: the heads' divisor; the heads when 0), and whether the call goes through FA4's own interface
+#: with its automatic key splits (`native`, 1: FA4's decode path for one query token)
+PARAMS = ("context", "hidden", "heads", "impl", "decode", "kv_heads", "native")
 
 
 def flash(cell, params):
@@ -84,6 +94,10 @@ def flash(cell, params):
     if kv_heads < 1 or heads % kv_heads:
         raise ValueError(f"`kv_heads` divides the query heads: got {kv_heads} for {heads}")
     grouped = kv_heads != heads
+    native = int(params.get("native", 0))
+    if native not in (0, 1) or (native and params.get("impl") != "FA4"):
+        raise ValueError(f"`native` is 0 or 1 and calls FA4's own interface, so it takes `impl` FA4: got native {native}, "
+                         f"impl {params.get('impl')!r}")
     #: THE IMPLEMENTATION is the entry's: torch dispatches every flash call of the process to the one active, and the
     #: bundle's entries share the process, so `use` makes this entry's the active one before each call (FA2: none
     #: activated) and refuses a call torch would not dispatch to it, never timing it on another
@@ -130,6 +144,14 @@ def flash(cell, params):
     #: `causal_lower_right` dispatches to, called directly because that bias is a tensor subclass whose construction
     #: allocates an uninitialized c x (T + c) host tensor (36 GB at T = 1M, c = 16K)
     def attend(query):
+        if native:
+            from flash_attn.cute.interface import flash_attn_func
+
+            keys, values = (k, v) if not (context or hidden or decode) else (cache_k, cache_v)
+            with torch.no_grad():
+                out = flash_attn_func(query.transpose(1, 2), keys.transpose(1, 2), values.transpose(1, 2),
+                                      softmax_scale=dv ** -0.5, causal=cell.causal, num_splits=0)
+            return (out[0] if isinstance(out, tuple) else out).transpose(1, 2)
         with torch.no_grad(), sdpa_kernel(SDPBackend.FLASH_ATTENTION):
             if not (context or hidden or decode or grouped):
                 return F.scaled_dot_product_attention(q, k, v, is_causal=cell.causal)
@@ -162,7 +184,8 @@ def flash(cell, params):
              "hidden": hidden, "decode": bool(decode), "kv_heads": kv_heads, "group": heads // kv_heads,
              "projection": "cublas" if hidden else None, "d_v": dv,
              "heads": heads, "batch": b, "dtype": DTYPES[cell.dtype], "causal": cell.causal,
-             "mask": "bottom-right" if (context or hidden or decode or grouped) else "full",
+             "mask": "bottom-right" if (context or hidden or decode or grouped) else "full", "native": bool(native),
+             "cache_bytes": 2 * b * kv_heads * (context + c) * dv * dtype.itemsize,
              "device": torch.cuda.get_device_name(0)}
     return Timed(launch=launch, built=built, reset=use)
 
