@@ -43,6 +43,13 @@ over -- a group that breaks its claim fails the fetch.
                                                 by each of `groups` sizes) and FLA's dense linear attention, each at the
                                                 layer level at every hidden size of `hiddens`
 
+    matched(name, what, tokens, dv, hidden, kv_heads, cells, qkvs, fa4, dks)
+                                                ONE AXIS OF THE MATCHED SWEEP at the layer level: FSLA's layer prefill on
+                                                `cells`, and on `qkvs` (the attention cells of the cells' query heads)
+                                                FA4 under `kv_heads` shared key and value heads, alone and with its
+                                                projections from `hidden` (with `fa4`), and FLA's dense linear
+                                                attention at each feature dimension of `dks` from `hidden`
+
 `GATE` names the groups whose session programs the bench's own gate builds (`//measure:sessions`).
 The capacity-fair comparison is at N = L; a group's claim says
 whether its FSLA cells' state count equals their tokens.
@@ -147,12 +154,12 @@ def dense_linear(tokens: int, dv: int, dks: tuple[int, ...], hidden: int) -> Gro
     width FLA or the card refuses is that member's outcome."""
     #: the layer arms leave `dk=` out of their names: a session's target is named by its arms, and a file name holds 255 bytes
     ops = tuple((f"linear@dk={dk}", {"dk": dk}) for dk in dks)
-    layers = tuple((f"linear@{dk},h={hidden}", {"dk": dk, "hidden": hidden}) for dk in dks)
+    layers = tuple((f"linear@{dk},h={hidden}", {"dk": dk, "hidden": hidden, "out": 1}) for dk in dks)
     arms, together = ops + layers, (tuple(arm for arm, _ in ops), tuple(arm for arm, _ in layers))
     return Group(f"fla-L{tokens}-dv{dv}",
                  f"{tokens} tokens and value width {dv}, bf16, one head: flash-linear-attention's chunked linear attention "
                  f"with queries and keys of feature dimension {', '.join(map(str, dks))} (a state of dk x {dv}), at the op "
-                 f"level and at the layer level from hidden {hidden}",
+                 f"level and at the layer level from hidden {hidden}, the output projection inside",
                  ("tokens", "dv"), (f"qkv-L{tokens}-dv{dv}",), together, None, (), linear_arms=arms,
                  trace=("cuda",), jit=True)
 
@@ -179,6 +186,29 @@ def sweep(tokens: int, dv: int, hiddens: tuple[int, ...], kv_heads: int, groups:
                  ("tokens", "dv"), (*cells, *(f"qkv-L{tokens}-dv{dv}-h{n}" for n in heads)),
                  (("layer_prefill", *(arm for arm, _ in flash)), *(tuple(arm for arm, _ in arms) for arms in linear)),
                  None, flash, linear_arms=tuple(a for arms in linear for a in arms), trace=("cuda",), jit=True)
+
+
+def matched(name: str, what: str, tokens: int, dv: int, hidden: int, kv_heads: int, cells: tuple[str, ...],
+            qkvs: tuple[str, ...], fa4: bool = True, dks: tuple[int, ...] = ()) -> Group:
+    """ONE AXIS OF THE MATCHED SWEEP at the layer level, at the hidden size `hidden`: FSLA's layer prefill on each of `cells`
+    (the routing, depth, read terms, gain, batch and length their own), and on each attention cell of `qkvs` (the cells'
+    query heads), with `fa4`, FA4 with `kv_heads` shared key and value heads, alone and with its QKV projection from
+    `hidden`, and FLA's dense linear attention at each feature dimension of `dks` from `hidden` (its input projections and
+    normalized op; the output projection outside, as FSLA's and FA4's). One session holds FSLA and FA4 (one FSLA arm a
+    session bounds the device memory) and one FLA, since a session's name holds its arms."""
+    flash = ((f"flash@FA4,kv={kv_heads}", {"impl": "FA4", "kv_heads": kv_heads}),
+             (f"flash@FA4,h={hidden},kv={kv_heads}", {"impl": "FA4", "hidden": hidden, "kv_heads": kv_heads})) if fa4 else ()
+    linear = tuple((f"linear@{dk},h={hidden}", {"dk": dk, "hidden": hidden}) for dk in dks)
+    together = (("layer_prefill", *(arm for arm, _ in flash)), *((tuple(arm for arm, _ in linear),) if linear else ()))
+    parts = [f"FSLA's layer prefill on {len(cells)} layer cell{'s' if len(cells) > 1 else ''}"]
+    if flash:
+        parts.append(f"FA4 with {kv_heads} shared key and value heads, alone and with its QKV projection from hidden {hidden}")
+    if linear:
+        parts.append(f"FLA's dense linear attention at feature dimension {', '.join(map(str, dks))} from hidden {hidden}")
+    outside = "; the output projection outside the baselines" if flash or linear else ""
+    return Group(name, f"{tokens} tokens and value width {dv}, bf16, causal, {what}: {'; '.join(parts)}{outside}",
+                 ("tokens", "dv"), (*cells, *qkvs), together, None, flash, linear_arms=linear, trace=("cuda",),
+                 jit=bool(linear))
 
 
 def decode(cell: str, tokens: int, dv: int, hidden: int, heads: int) -> Group:
@@ -238,6 +268,52 @@ SWEEP_CELLS = (
     "layer-dense-softmax-16x16x16x16-T65536-q4-h4-g4-s7409",
 )
 
+#: THE MATCHED SWEEP'S OTHER AXES (fsla-devtools' `layer.json`), each through the centre (s7401), 4 write heads, hidden 2,048:
+#: the state a head holds by depth (16 x 16, 16 x 16 x 16, 32 x 32 x 32 x 32; alternating then dense; s7410-s7415), the
+#: prefill length (4,096 to 262,144 and the extensions 524,288 and 1,048,576; s7416-s7423), 2 and 8 read terms (s7424,
+#: s7425), batch 4 and 16 (s7426, s7427) and logit gain 1 and 16 (s7428, s7429)
+CENTRE = "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7401"
+CENTRE_DENSE = "layer-dense-softmax-16x16x16x16-T65536-q4-h4-g4-s7409"
+STATE_CELLS = (CENTRE, CENTRE_DENSE,
+               "layer-alt-entmax1.5-16x16-T65536-q4-h4-g4-s7410", "layer-dense-softmax-16x16-T65536-q4-h4-g4-s7411",
+               "layer-alt-entmax1.5-16x16x16-T65536-q4-h4-g4-s7412", "layer-dense-softmax-16x16x16-T65536-q4-h4-g4-s7413",
+               "layer-alt-entmax1.5-32x32x32x32-T65536-q4-h4-g4-s7414",
+               "layer-dense-softmax-32x32x32x32-T65536-q4-h4-g4-s7415")
+LENGTH_CELLS = {4096: "s7416", 8192: "s7417", 16384: "s7418", 32768: "s7419", 131072: "s7420", 262144: "s7421",
+                524288: "s7422", 1048576: "s7423"}
+READ_CELLS = {2: "layer-alt-entmax1.5-16x16x16x16-T65536-q2-h4-g4-s7424",
+              8: "layer-alt-entmax1.5-16x16x16x16-T65536-q8-h4-g4-s7425"}
+BATCH_CELLS = {4: ("layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7426", "qkv-L65536-dv64-h16-s7426"),
+               16: ("layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7427", "qkv-L65536-dv64-h16-s7427")}
+GAIN_CELLS = ("layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-s7428", CENTRE,
+              "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g16-s7429")
+
+
+def length_cell(tokens: int) -> str:
+    return f"layer-alt-entmax1.5-16x16x16x16-T{tokens}-q4-h4-g4-{LENGTH_CELLS[tokens]}"
+
+
+def sweep_axes() -> tuple[Group, ...]:
+    """The matched sweep's axes past the hidden size, one group each: the state size (FSLA at each depth, alternating and
+    dense, and FLA at the equal feature dimension, one FLA session), the prefill length (a group a length: FSLA at the
+    centre's state and FA4 with four shared heads of the 16 query heads), the read terms 2 and 8 (FA4 with 8 and 32 query
+    heads), the batch, and the logit gain (FSLA alone)."""
+    dv, hidden = 64, 2048
+    dks = (256, 4096, 65536, 1048576)
+    states = matched("sweep-states-L65536-dv64", "the state size a head by depth, the centre's 16 x 16 x 16 x 16 and "
+                     "32 x 32 x 32 x 32 beside it, FLA's feature dimension the state a head holds", 65536, dv, hidden, 4,
+                     STATE_CELLS, ("qkv-L65536-dv64-h4",), fa4=False, dks=dks)
+    lengths = tuple(matched(f"sweep-L{t}-dv64", f"the prefill length {t}", t, dv, hidden, 4, (length_cell(t),),
+                            (f"qkv-L{t}-dv64-h16",)) for t in LENGTH_CELLS)
+    reads = matched("sweep-reads-L65536-dv64", "the read terms 2 and 8 (G, the query heads a shared key and value head)",
+                    65536, dv, hidden, 4, tuple(READ_CELLS.values()), tuple(f"qkv-L65536-dv64-h{4 * g}" for g in READ_CELLS))
+    batches = tuple(matched(f"sweep-b{b}-L65536-dv64", f"batch {b}", 65536, dv, hidden, 4, (cell,), (qkv,))
+                    for b, (cell, qkv) in BATCH_CELLS.items())
+    gains = matched("sweep-gain-L65536-dv64", "the logit gain 1, 4 and 16, FSLA alone", 65536, dv, hidden, 4, GAIN_CELLS, (),
+                    fa4=False)
+    return states, *lengths, reads, *batches, gains
+
+
 GROUPS = {g.name: g for g in (
     attention(16, 256, 64, ("carry-dead-16x16-T16-carried-s12256", "carry-deposit-16x16-T16-s5783")),
     attention(32, 256, 64, ("carry-dense-16x16-T32-s38382",)),
@@ -286,6 +362,7 @@ GROUPS = {g.name: g for g in (
     filled(65536, 64, 256, 4, (4, 16, 64)),
     dense_linear(65536, 64, tuple(2 ** n for n in range(16, 5, -1)), 256),
     sweep(65536, 64, (1024, 2048, 4096, 8192), 4, (1, 4, 16), (65536, 4096, 256, 64), SWEEP_CELLS, 2048),
+    *sweep_axes(),
 )}
 GATE = ("L65536-N65536-dv64", "L1024-N65536-dv64")
 

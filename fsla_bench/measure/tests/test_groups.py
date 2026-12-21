@@ -35,7 +35,7 @@ def test_the_dense_linear_group_times_each_feature_dimension_at_the_op_and_at_th
     assert len(arms) == 2 * len(dks)
     for dk in dks:
         assert arms[f"linear@dk={dk}"] == {"dk": dk}
-        assert arms[f"linear@{dk},h=256"] == {"dk": dk, "hidden": 256}
+        assert arms[f"linear@{dk},h=256"] == {"dk": dk, "hidden": 256, "out": 1}
 
 
 def test_the_matched_sweep_times_fsla_fa4_with_shared_keys_and_values_and_fla_at_each_hidden_size():
@@ -48,3 +48,30 @@ def test_the_matched_sweep_times_fsla_fa4_with_shared_keys_and_values_and_fla_at
     assert [{params["hidden"] for arm, params in group.linear_arms if arm in arms} for arms in group.together[1:]] == [
         {h} for h in hiddens]
     assert all(len(f"session.{group.name}.{'+'.join(arms)}.program.sh.repo_mapping") <= 255 for arms in group.together)
+
+
+def test_the_state_size_axis_times_fsla_at_each_depth_and_fla_at_the_equal_feature_dimension():
+    group = groups.GROUPS["sweep-states-L65536-dv64"]
+    assert len(group.cells) == len(groups.STATE_CELLS) + 1 and group.cells[-1] == "qkv-L65536-dv64-h4"
+    assert not group.flash_arms
+    assert dict(group.linear_arms) == {f"linear@{dk},h=2048": {"dk": dk, "hidden": 2048} for dk in (256, 4096, 65536, 1048576)}
+    assert group.together == (("layer_prefill",), tuple(dict(group.linear_arms)))
+    assert all(len(f"session.{group.name}.{'+'.join(arms)}.program.sh.repo_mapping") <= 255 for arms in group.together)
+
+
+def test_the_length_read_term_and_batch_axes_time_fsla_beside_fa4_with_four_shared_heads_in_both_scopes():
+    axes = [groups.GROUPS[name] for name in groups.GROUPS if name.startswith("sweep-") and "states" not in name
+            and "gain" not in name and name != "sweep-L65536-dv64"]
+    lengths = [g for g in axes if g.name.startswith("sweep-L")]
+    assert [g.name for g in lengths] == [f"sweep-L{t}-dv64" for t in groups.LENGTH_CELLS]
+    for group in axes:
+        assert [arm for arm, _ in group.flash_arms] == ["flash@FA4,kv=4", "flash@FA4,h=2048,kv=4"]
+        assert group.together == (("layer_prefill", *dict(group.flash_arms)),) and not group.linear_arms
+        assert all(len(f"session.{group.name}.{'+'.join(arms)}.program.sh.repo_mapping") <= 255 for arms in group.together)
+    assert groups.GROUPS["sweep-reads-L65536-dv64"].cells[-2:] == ("qkv-L65536-dv64-h8", "qkv-L65536-dv64-h32")
+    assert groups.GROUPS["sweep-b16-L65536-dv64"].cells[-1] == "qkv-L65536-dv64-h16-s7427"
+
+
+def test_the_gain_axis_times_fsla_alone_at_each_gain():
+    group = groups.GROUPS["sweep-gain-L65536-dv64"]
+    assert group.cells == groups.GAIN_CELLS and group.together == (("layer_prefill",),) and not group.flash_arms
