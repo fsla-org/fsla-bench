@@ -50,6 +50,18 @@ over -- a group that breaks its claim fails the fetch.
                                                 projections from `hidden` (with `fa4`), and FLA's dense linear
                                                 attention at each feature dimension of `dks` from `hidden`
 
+    prefix_decode(prefixes, dv, hidden, kv_heads, heads)
+                                                DECODE AGAINST A POPULATED PREFIX: FSLA's decoded token from the state
+                                                its prefill of each prefix leaves (`layer_decode_populated`, the layer;
+                                                `decode_step` on the decode cells, the op) and from an empty state
+                                                (`layer_decode`), beside FA4's own decode path over the prefix's KV
+                                                cache (`native`), alone and with the token's QKV projection
+    prefix_prefill(chunk, prefixes, dv, hidden, kv_heads, heads)
+                                                CONTINUED PREFILL: `chunk` new tokens appended to each prefix, FSLA's
+                                                layer prefill from the state its prefill of the prefix leaves
+                                                (`layer_prefill_continued`) beside FA4 over the new tokens with the
+                                                prefix's KV cache, with its QKV projection and alone
+
 `GATE` names the groups whose session programs the bench's own gate builds (`//measure:sessions`).
 The capacity-fair comparison is at N = L; a group's claim says
 whether its FSLA cells' state count equals their tokens.
@@ -213,6 +225,58 @@ def matched(name: str, what: str, tokens: int, dv: int, hidden: int, kv_heads: i
                  jit=bool(linear))
 
 
+def prefix_arms(prefixes: tuple[int, ...], hidden: int, kv_heads: int, heads: int, native: bool) -> tuple:
+    """FA4's arms over the prefixes' KV caches, each a prefix `T`: the new tokens' attention alone (the cell's heads) and with
+    their QKV projection from `hidden` for `heads` query heads; `native` the decode path (`flash_attn.cute`'s own interface,
+    its automatic key splits). The labels stay short: a session's name holds its arms."""
+    word = "FA4n" if native else "FA4"
+    base = {"impl": "FA4", "kv_heads": kv_heads, **({"native": 1} if native else {})}
+    ops = tuple((f"flash@{word},T={t}", {**base, "context": t}) for t in prefixes)
+    layers = tuple((f"flash@{word},T={t},h={hidden}", {**base, "context": t, "hidden": hidden, "heads": heads})
+                   for t in prefixes)
+    return ops, layers
+
+
+def prefix_decode(prefixes: tuple[int, ...], dv: int, hidden: int, kv_heads: int, heads: int) -> Group:
+    """DECODE AGAINST A POPULATED PREFIX at each prefix of `prefixes`: one new token, `heads` query heads of `kv_heads` shared
+    key and value heads, value width `dv`, bf16. FSLA's layer cells (the centre's four write heads of four read terms at
+    depth four, hidden `hidden`) prefill the prefix, then decode a token from the state it leaves, restored between calls
+    (`layer_decode_populated`; its state's bytes beside the time) and, in a session of its own, from the empty state
+    (`layer_decode`); the op level is the decode step on the decode cells' carried state. FA4's decode is its own path
+    (`native`) over the cache of the prefix, its new token's key and value written into the cache and its cache's bytes
+    recorded, attention alone (against the op) and with the token's QKV projection (against the layer). FSLA's state is
+    the routing's size at every prefix."""
+    ops, layers = prefix_arms(prefixes, hidden, kv_heads, heads, native=True)
+    cells = tuple(f"layer-alt-entmax1.5-16x16x16x16-T{t}-q4-h4-g4-dec1-s7430" for t in prefixes)
+    return Group("decode-prefix-L4096-L1048576-dv64",
+                 f"decode of one token against a populated prefix of {', '.join(map(str, prefixes))} tokens, value width "
+                 f"{dv}, bf16, {heads} query heads over {kv_heads} shared key and value heads: FSLA's layer from the state "
+                 f"its prefill leaves and from an empty one, its decode step at the centre's format, FA4's own decode "
+                 f"path alone and with the token's QKV projection from hidden {hidden}",
+                 (), (*cells, "decode-alt-k2-16x16x16x16-q4-carried-h4-s7433",
+                      "decode-dense-16x16x16x16-q4-carried-h4-s7434", f"qkv-L1-dv{dv}-h{heads}"),
+                 (("layer_decode_populated", *(a for a, _ in layers)), ("decode_step", *(a for a, _ in ops)),
+                  ("layer_decode",)), None, (*ops, *layers), heads=1, trace=("cuda",))
+
+
+def prefix_prefill(chunk: int, prefixes: tuple[int, ...], dv: int, hidden: int, kv_heads: int, heads: int) -> Group:
+    """CONTINUED PREFILL: `chunk` new tokens appended to each prefix of `prefixes`. FSLA's layer cells prefill the prefix
+    untimed, and the call is the layer's prefill of the chunk from the state it left (`layer_prefill_continued`, restored
+    between calls); FA4 attends the chunk's queries over the prefix's KV cache and the chunk (causal with the prefix as
+    context), with the chunk's QKV projection from `hidden` (beside FSLA's layer) and alone. FSLA's attention-only
+    continuation has no entry."""
+    ops, layers = prefix_arms(prefixes, hidden, kv_heads, heads, native=False)
+    cells = tuple(f"layer-alt-entmax1.5-16x16x16x16-T{chunk}-q4-h4-g4-ctx{t}-s7431" for t in prefixes)
+    return Group(f"prefill-prefix-c{chunk}-dv{dv}",
+                 f"{chunk} new tokens appended to a populated prefix of {', '.join(map(str, prefixes))} tokens, value width "
+                 f"{dv}, bf16, {heads} query heads over {kv_heads} shared key and value heads: FSLA's layer prefill from "
+                 f"the state its prefill of the prefix leaves beside FA4 with the prefix's KV cache, with the chunk's QKV "
+                 f"projection from hidden {hidden} and alone",
+                 ("tokens", "dv"), (*cells, f"qkv-L{chunk}-dv{dv}-h{heads}"),
+                 (("layer_prefill_continued", *(a for a, _ in layers)), tuple(a for a, _ in ops)), None, (*ops, *layers),
+                 trace=("cuda",))
+
+
 def decode(cell: str, tokens: int, dv: int, hidden: int, heads: int) -> Group:
     """THE DECODED TOKEN AT THE LAYER LEVEL: the layer cell's one step after its context (fsla's `layer_decode`, the
     producer and the decode step) beside FlashAttention's decode of one token with its QKV projection over the
@@ -316,6 +380,9 @@ def sweep_axes() -> tuple[Group, ...]:
     return states, *lengths, reads, *batches, gains
 
 
+#: THE DECODE PREFIXES of the paper's sweep: the tokens a state or a KV cache holds when a new token or a chunk arrives
+PREFIXES = (4096, 16384, 65536, 262144, 1048576)
+
 GROUPS = {g.name: g for g in (
     attention(16, 256, 64, ("carry-dead-16x16-T16-carried-s12256", "carry-deposit-16x16-T16-s5783")),
     attention(32, 256, 64, ("carry-dense-16x16-T32-s38382",)),
@@ -365,6 +432,8 @@ GROUPS = {g.name: g for g in (
     dense_linear(65536, 64, tuple(2 ** n for n in range(16, 5, -1)), 256),
     sweep(65536, 64, (1024, 2048, 4096, 8192), 4, (1, 4, 16), (65536, 4096, 256, 64), SWEEP_CELLS, 2048),
     *sweep_axes(),
+    prefix_decode(PREFIXES, 64, 2048, 4, 16),
+    *(prefix_prefill(c, PREFIXES, 64, 2048, 4, 16) for c in (1024, 4096)),
 )}
 GATE = ("L65536-N65536-dv64", "L1024-N65536-dv64")
 

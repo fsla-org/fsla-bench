@@ -75,3 +75,27 @@ def test_the_length_read_term_and_batch_axes_time_fsla_beside_fa4_with_four_shar
 def test_the_gain_axis_times_fsla_alone_at_each_gain():
     group = groups.GROUPS["sweep-gain-L65536-dv64"]
     assert group.cells == groups.GAIN_CELLS and group.together == (("layer_prefill",),) and not group.flash_arms
+
+
+def test_the_decode_group_times_fa4s_own_decode_path_beside_fsla_from_a_populated_state_at_each_prefix():
+    group = groups.GROUPS["decode-prefix-L4096-L1048576-dv64"]
+    flash = dict(group.flash_arms)
+    assert len(flash) == 2 * len(groups.PREFIXES)
+    assert all(p["native"] == 1 and p["impl"] == "FA4" and p["kv_heads"] == 4 for p in flash.values())
+    assert sorted(p["context"] for p in flash.values()) == sorted(2 * groups.PREFIXES)
+    layer_session, op_session, empty_session = group.together
+    assert (layer_session[0], op_session[0], empty_session) == ("layer_decode_populated", "decode_step", ("layer_decode",))
+    assert all("hidden" in flash[a] for a in layer_session[1:]) and not any("hidden" in flash[a] for a in op_session[1:])
+    assert [c for c in group.cells if c.startswith("layer-")] == [
+        f"layer-alt-entmax1.5-16x16x16x16-T{t}-q4-h4-g4-dec1-s7430" for t in groups.PREFIXES]
+
+
+def test_the_continued_prefill_groups_append_each_chunk_to_each_prefix_for_fsla_and_fa4():
+    for chunk in (1024, 4096):
+        group = groups.GROUPS[f"prefill-prefix-c{chunk}-dv64"]
+        flash = dict(group.flash_arms)
+        assert not any(p.get("native") for p in flash.values())
+        assert group.together[0][0] == "layer_prefill_continued"
+        assert sorted({p["context"] for p in flash.values()}) == list(groups.PREFIXES)
+        assert [c for c in group.cells if c.startswith("layer-")] == [
+            f"layer-alt-entmax1.5-16x16x16x16-T{chunk}-q4-h4-g4-ctx{t}-s7431" for t in groups.PREFIXES]
