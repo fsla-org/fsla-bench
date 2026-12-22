@@ -23,7 +23,9 @@ token sees the whole context and the chunk before it); the context's keys and va
 cell's seed plus one, the chunk's are the cell's. With `hidden` = h the call also projects the chunk: one cuBLAS GEMM
 of the c tokens' hidden states `[batch, c, h]` by the QKV weights `[h, 3 x heads x dv]` for every head at once, the new
 keys and values written into the cache's tail -- the layer level, the side an FSLA layer's producer stands beside.
-`heads` overrides the cell's heads (a layer's projection is one GEMM for all of them). Without parameters the call is
+`heads` overrides the cell's heads (a layer's projection is one GEMM for all of them). A call with `hidden` draws none of
+the cell's queries, keys or values (its projection replaces the query and overwrites the cache's tail): the entry holds its
+cache, its hidden state and its weights, drawn from the cell's seed plus one. Without parameters the call is
 the whole causal sequence from zero tokens, N = L's whole-sequence case.
 
 THE DECODED TOKEN (parameter `decode`): the cell's tokens are a sequence of `T`, and the call decodes its LAST one --
@@ -58,6 +60,8 @@ from __future__ import annotations
 #: grouped-query attention: the heads' divisor; the heads when 0), and whether the call goes through FA4's own interface
 #: with its automatic key splits (`native`, 1: FA4's decode path for one query token)
 PARAMS = ("context", "hidden", "heads", "impl", "decode", "kv_heads", "native")
+#: the device the entry's own draws are made on (the cell's draw is `realize`'s, on the device it states)
+DEVICE = "cuda"
 
 
 def flash(cell, params):
@@ -119,13 +123,16 @@ def flash(cell, params):
     if decode:
         c, context = 1, cell.tokens - 1
     dtype = cell.torch_dtype
-    q, k, v = realize(cell) if heads == cell.H else (None, None, None)
+    #: A PROJECTED ENTRY (`hidden`) draws no QKV: the projection replaces its query and overwrites the cache's tail, so the
+    #: cell's tensors would stay live, three of them at the cell's size, in every process that holds the entry. Its cache,
+    #: input and weights come from the entry's own generator, which `realize` does not touch
+    q, k, v = realize(cell) if not hidden and heads == cell.H else (None, None, None)
     if grouped and q is not None:
         k, v = k[:, :kv_heads].contiguous(), v[:, :kv_heads].contiguous()
-    generator = torch.Generator(device="cuda").manual_seed(cell.seed + 1)
+    generator = torch.Generator(device=DEVICE).manual_seed(cell.seed + 1)
 
     def draw(*shape, scale=1.0):
-        return (torch.randn(*shape, device="cuda", dtype=torch.float32, generator=generator) * scale).to(dtype)
+        return (torch.randn(*shape, device=DEVICE, dtype=torch.float32, generator=generator) * scale).to(dtype)
 
     if decode and not hidden:
         #: the cell's own last query over its own keys and values

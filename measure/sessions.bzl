@@ -9,9 +9,9 @@ For each group and each arm set it times together, ONE SESSION (`session.<group>
 those arms on the group's cells and the attention reference's, each entry's calls spread over `PROCESSES` processes of its
 bundle and pooled, so every pair the session compares carries its members' spread across processes and the verdict
 refuses a difference under it, and tracing nothing (`trace = []`: the GPU time of each graph replay alone) unless its group is a DIAGNOSTIC form (`diag-<group>`, `trace = ["cuda"]`: the per-kernel breakdown, stored at its own labels); one
-MEMORY pass a group (`memory.<group>`). An FSLA arm is a label: an arm the candidate does not export
-fails this package's analysis; a baseline contributes the entries it exports, since a commit may predate an
-arm. For each diff surface both bundles export and this bench holds a rule for (`RULES`), one verdict across the two
+MEMORY pass a group (`memory.<group>`). An FSLA arm is a label: an arm the candidate does not export, or lacks an
+entry of on a cell the arm takes, fails this package's analysis; a baseline contributes the entries it exports, since a commit may
+predate an arm or a cell (a gap in its coverage, apart from a member that is run and refused). For each diff surface both bundles export and this bench holds a rule for (`RULES`), one verdict across the two
 commits (`diff.<surface>`), its gate and its store; they are manual, run on purpose (`bazel test --gpu_work //measure:diffs`),
 since a verdict produces both commits' sides. A verdict over a side on the device is a DEVICE ACTION (`DEVICE_SIDE_NEEDS`),
 built on the platform those needs route it to. Which bundle is the reference for a ratio is chosen when the records are
@@ -88,9 +88,25 @@ def _entry(arm, cell):
     """A reference entry's name, `flash.<cell>` or `flash.T=....<cell>` (an arm's parameters after a `.`)."""
     return "%s.%s" % (arm.replace("@", "."), cell)
 
-def _fsla_members(bundle, entries, arm, cells):
-    return ["%s//:%s" % (bundle, name) for name, e in sorted(entries.items())
-            if e["kind"] == "timed" and e["params"].get("arm") == arm and e["cells"][0] in cells]
+def _fact(cell):
+    """The facts of a cell an FSLA arm takes it by (the subject roster's: its kind, whether it decodes, whether it continues)."""
+    facts = CELLS[cell]
+    return (facts["kind"], facts["decode_steps"] > 0, facts["context"] > 0)
+
+def _timed(entries, arm):
+    """The entries of `arm` in a bundle's exports, by the cell each times."""
+    return {e["cells"][0]: name for name, e in entries.items() if e["kind"] == "timed" and e["params"].get("arm") == arm}
+
+def _fsla_members(group, bundle, entries, arm, expected):
+    """A bundle's members of an FSLA arm on the group's cells. The CANDIDATE must export the arm on every cell of the group
+    that the arm takes (`expected`): a missing arm or cell fails the analysis. A BASELINE is an older commit and may lack
+    either: it contributes the entries it exports, which is a gap in its coverage and no member the run refused."""
+    have = _timed(entries, arm)
+    if bundle == "@candidate":
+        missing = [c for c in expected if c not in have]
+        if missing:
+            fail("group %s times %s on cells the candidate exports no entry of it for: %s" % (group["name"], arm, missing))
+    return ["%s//:%s" % (bundle, name) for name in sorted([n for c, n in have.items() if c in group["cells"]])]
 
 def _members(group, arms):
     flash, linear, members = _flash_arms(group), _linear_arms(group), []
@@ -98,10 +114,12 @@ def _members(group, arms):
         if arm in flash or arm in linear:
             members += [":" + _entry(arm, cell) for cell in _qkv(group)]
             continue
-        if not [e for e in CANDIDATE.values() if e["params"].get("arm") == arm]:
+        taken = [_fact(c) for c in _timed(CANDIDATE, arm)]
+        if not taken:
             fail("group %s times %s, which the candidate exports no entry of" % (group["name"], arm))
+        expected = [c for c in group["cells"] if CELLS[c]["kind"] != "qkv" and _fact(c) in taken]
         for bundle, entries in BUNDLES.items():
-            members += _fsla_members(bundle, entries, arm, group["cells"])
+            members += _fsla_members(group, bundle, entries, arm, expected)
     return members
 
 def _plan():

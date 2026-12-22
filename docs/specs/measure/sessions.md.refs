@@ -1,3 +1,4 @@
 {"python": "3.11"}
+{"pinned_at": "1b4564f6a9b9", "reviewed": true, "sha256": "3327a8f8e7179d63", "target": "fsla_bench/results.py::comparable"}
 {"pinned_at": "15b5b70930f0", "reviewed": true, "sha256": "", "target": "measure"}
 {"pinned_at": "15b5b70930f0", "reviewed": true, "sha256": "", "target": "tests/measure/test_sessions.py"}

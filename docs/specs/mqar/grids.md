@@ -49,7 +49,7 @@ bazel run //:bench_python -- -m fsla_bench.mqar.analysis.graph --config graph_gr
 A cell is done when its row's action is cached for its inputs -- the spec, the bench's package, the candidate's tree,
 the platform -- so a new fsla commit trains the grid again and an unchanged one trains nothing. A cell fsla refuses (a
 pass it lacks, an arm it no longer spells) is an `ok: false` row, cached and stored like any; a fault (the device lost,
-out of memory, the chunk's own timeout) fails its action, so the same command trains it again. A chunk's card is held by its platform, and its architecture is `sm_100a`, fsla's alone; fsla has no Blackwell kernel yet, so a cell's chunk fails when it loads the op, as `test_mqar_grid_kernel` does. Which provider
+out of memory, the chunk's own timeout) fails its action, so the same command trains it again. A chunk's card is held by its platform, and its architecture is `sm_100a`, fsla's alone, as `test_mqar_grid_kernel`'s is. Which provider
 serves a platform is the machine config's (fsla-devtools' router); with none up, a GPU grid is refused by name.
 
 | Spec | Measures |

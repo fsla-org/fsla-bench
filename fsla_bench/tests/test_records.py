@@ -19,7 +19,7 @@ from fsla_devtools.results import Store
 from fsla_bench.mqar import cells
 from fsla_bench.mqar.analysis.graph import _load_rows
 from fsla_bench.mqar.winners import pick_winners
-from fsla_bench.results import MQAR, grid_of
+from fsla_bench.results import MQAR, comparable, grid_of, side_of, unmeasured
 
 RID = "grid-routed-dense-nc64_L128_st100_lr1e-3_s0-base"
 
@@ -81,6 +81,44 @@ class ChunkPlan(unittest.TestCase):
     def test_a_graph_block_naming_another_setting_is_refused(self):
         with self.assertRaisesRegex(ValueError, "timeout_s"):
             cells.graph_settings({"project_name": "x", "graph": {"timeout_s": 3300}})
+
+
+def member(owner: str, status: str) -> dict:
+    return {"owner": owner, "status": status, "cell": "c", "id": "m"}
+
+
+def session(*members: dict, ok: bool = True) -> dict:
+    return {"ok": ok, "summary": {"members": list(members)}}
+
+
+class Comparisons(unittest.TestCase):
+    """A session whose FSLA side all failed is no comparison; the members that measured stay readable alone."""
+
+    def test_a_member_stands_on_its_bundle_or_the_reference(self):
+        self.assertEqual(side_of("@candidate//:layer_prefill_c"), "@candidate")
+        self.assertEqual(side_of("@baseline//:layer_prefill_c"), "@baseline")
+        self.assertEqual(side_of("//measure:flash.FA4,kv=4.qkv-L65536-dv64-h16"), "reference")
+
+    def test_a_session_whose_fsla_side_all_failed_is_no_comparison(self):
+        failed = session(member("@candidate//:a", "failed"), member("@candidate//:b", "failed"),
+                         member("@baseline//:a", "failed"), member("//measure:flash.x", "ok"),
+                         member("//measure:flash.y", "ok"))
+        self.assertEqual(unmeasured(failed), ["@baseline", "@candidate"])
+        self.assertEqual(comparable([failed]), [])
+        #: its reference rows are standalone rows: the session's members stay in its record
+        reference = [m["status"] for m in failed["summary"]["members"] if side_of(m["owner"]) == "reference"]
+        self.assertEqual(reference, ["ok", "ok"])
+
+    def test_a_session_is_a_comparison_where_each_side_measured_a_member(self):
+        some = session(member("@candidate//:a", "failed"), member("@candidate//:b", "ok"), member("@baseline//:a", "ok"),
+                       member("//measure:flash.x", "ok"))
+        self.assertEqual(unmeasured(some), [])
+        self.assertEqual(comparable([some]), [some])
+
+    def test_a_reference_that_failed_whole_is_no_comparison_either(self):
+        self.assertEqual(unmeasured(session(member("@candidate//:a", "ok"), member("//measure:linear.x", "failed"))),
+                         ["reference"])
+        self.assertEqual(comparable([session(member("@candidate//:a", "ok"), ok=False)]), [])
 
 
 if __name__ == "__main__":

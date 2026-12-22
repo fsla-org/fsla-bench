@@ -47,12 +47,16 @@ entry makes its implementation the process's through the `Timed`'s `reset`, whic
 before an entry's first, a warm-up call whose time is discarded), so entries of two implementations share their bundle's processes and
 interleave in one session. It is timed as every entry is, by devtools' stopwatch, a CUDA graph replay of its `launch`, in a device session (below). Its
 `level` is `op` for attention alone and `layer` with the QKV projection (`hidden`), so a reading pairs it with FSLA's entries of its own level.
+A projected entry draws none of the cell's queries, keys or values (its projection replaces the query and overwrites the cache's tail): it holds its cache, hidden state and weights.
 
 ### Groups and sessions (`groups.py`, `measure/sessions.bzl`)
 
 A GROUP is a selection of central cells and its relation, as code: what it holds (`L1024-N65536-dv64`: 1024 tokens,
 value width 64, FSLA's state N = 65536, attention one bf16 head), the parameters its cells share, and the arm sets it
-times together. `check` refuses a group whose cells break its claim; Bazel reads the groups through the bench's
+times together. `check` refuses a group whose cells break its claim, read off the registry's fields: a group with layer cells states the `(hidden, write heads,
+read terms)` they carry (`layers`) and is refused a cell, or an arm's hidden width or attention cell's query heads, that differs (a prefix group's cells are named from
+its heads and terms, so other heads name cells the registry lacks), a group that states N a feature dimension other than N, and an arm label
+two groups give other parameters (`check_labels`). Bazel reads the groups through the bench's
 `groups` extension (`bazel/private/groups.bzl`, `described()`), so a broken group fails the fetch. `GATE` names the groups whose
 sessions' programs `//measure:sessions` builds.
 
@@ -63,10 +67,20 @@ with no state in and none stored, is in a session of its own (one FSLA arm a ses
 cache is the K and V its projection writes, which its with-projections scope already times. A dense cell of a pair takes
 its alternating partner's seed, so the pair draws the same inputs and parameters and differs in routing alone.
 
+FLA STANDS BESIDE FSLA IN ONE SESSION (the paired sessions, `pair-L65536-dv64-N<slots>-hid<hidden>`: a ratio comes only from one
+interleaved session, and the absolute FLA sessions above stay for the absolute numbers): four-head normalized dense linear attention (`linear.py`,
+from `hidden`, the output projection outside) beside FSLA's stateless `layer_prefill` on the layer cells of that slot count and hidden
+width, at the same dtype, tokens and value width. THE MATCH (Blake, 2026-12-21: "fsla slots == d_kq"): FLA's key and query width `dk`
+equals FSLA's slot count, so both states are `slots` x `d_v` a head. A group is one for each state size of the states axis at the centre's hidden
+(256, 4,096 and 1,048,576 slots) and one for each of the sweep's hidden widths at its 65,536 slots (1,024 to 8,192); a state size FLA cannot run at is
+that member's recorded refusal, and the session goes on. A pair is read only where both sides measured a member (`fsla_bench.results.comparable`: a
+session whose FSLA side all failed is no comparison, and its other members stand as rows of their own).
+
 For each group and arm set, one SESSION (`session.<group>.<arms>`): every bundle's entry of those arms on the group's
 cells and the attention reference's, each timed call's SM clock read by the session program itself. An FSLA arm is a LABEL: a group
-that names an arm the candidate exports no entry of fails the analysis; a baseline contributes the entries it exports,
-since a commit may predate an arm. The session is fsla-devtools' interleaved session (docs/specs/measurement/timing.md there: its
+that names an arm the candidate exports no entry of, or one the arm takes (its kind of cell, decoding or continuing) that the candidate lacks an entry for,
+fails the analysis; a baseline contributes the entries it exports, since a commit may predate an arm or a cell: that is a gap in its
+coverage, apart from a member that is run and refused. The session is fsla-devtools' interleaved session (docs/specs/measurement/timing.md there: its
 barrier, warm-up, random order and resets), its worker holding the card to itself; an entry that cannot run on a cell
 (a binary without the arm, a setup that does not fit) is that member's failure and the session goes on. The bench
 compares two bundles, and a process of a bundle can run its entries apart from another process of the same bundle,

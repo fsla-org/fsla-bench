@@ -1,8 +1,9 @@
 # Tests and the gate
 
 Tests run per package, each test FILE a target of its package's `tests/` subfolder (`fsla_bench/<package>/tests/BUILD.bazel`: `bazel test //fsla_bench/mqar/tests:test_chunk`) over the files it
-reads, on the candidate fsla bundle's tree where it imports fsla (a file that does not, `test_mqar_determinism`, `test_sessions` and `test_attention`, builds no bundle); the tests that cross packages
-(`test_sessions`, over `//measure`) are the top-level `tests/`'s. A run
+reads, on the candidate fsla bundle's tree where it imports fsla (a file that does not, `test_mqar_determinism`, `test_attention` and `test_groups`, builds no bundle; the measurement tests, `test_attention` and `test_groups`,
+name the modules they import and the others the package); the tests that cross packages (`test_sessions`, over `//measure`: it builds the gate groups' session programs, so both fsla
+bundles) are the top-level `tests/`'s. A run
 selects an area by its package and a device test by its tag (fsla-devtools' docs/guides/gate.md#the-tags: `gpu`, which its `needs` give it, as a cell's chunk
 is routed); no target groups tests (`//:checks.aggregates`):
 
@@ -15,7 +16,7 @@ bazel test //... --build_tests_only --test_tag_filters=commit   # what the commi
 
 `//fsla_bench/mqar/tests:test_mqar_grid_kernel` and `:test_mqar_smoke` (every wiring's mixer built on the device, one forward pass each) declare sm_100a, the architecture
 fsla builds its kernels for, so each runs on the first platform that has it (a rented B200, held by its platform) and a machine that serves none refuses it by name;
-fsla has no Blackwell kernel yet, so both fail when they load the op. `--test_filter` selects tests within a file.
+`--test_filter` selects tests within a file.
 
 The commit hook (`.githooks/pre-commit`, fsla-devtools' `bazel/bazel --pre-commit`) runs the content tripwire over the staged diff and then the
 checks tagged `commit` -- the Bazel release, the stub, the declarations, the rules, the Starlark layout and the aggregates -- and refuses the commit

@@ -147,3 +147,80 @@ def test_a_dense_layer_cell_of_the_sweep_takes_its_alternating_partners_seed():
     for alt, dense in pairs.items():
         assert dense.replace("layer-dense-softmax-", "layer-alt-entmax1.5-", 1) == alt
     assert groups.SWEEP_CELLS[-1] == groups.CENTRE_DENSE
+
+
+def test_a_pair_session_times_four_head_fla_beside_fsla_stateless_prefill_at_dk_equal_to_the_slot_count():
+    pairs = [g for g in groups.STANDARD.values() if g.name.startswith("pair-")]
+    assert sorted(g.name for g in pairs) == sorted(
+        [f"pair-L65536-dv64-N{n}-hid2048" for n in (256, 4096, 1048576)]
+        + [f"pair-L65536-dv64-N65536-hid{h}" for h in groups.HIDDENS])
+    for group in pairs:
+        slots, hidden = (int(part[1:] if part[0] == "N" else part[3:]) for part in group.name.split("-")[-2:])
+        assert group.together == (("layer_prefill", f"linear@{slots},h={hidden}"),)
+        assert dict(group.linear_arms) == {f"linear@{slots},h={hidden}": {"dk": slots, "hidden": hidden}}
+        assert group.states == slots and group.heads == 4 and group.jit and not group.flash_arms
+        assert group.cells[-1] == "qkv-L65536-dv64-h4" and all(c.startswith("layer-") for c in group.cells[:-1])
+        assert "dk" in group.holds and "slot count" in group.holds
+        assert all(len(f"session.{group.name}.{'+'.join(arms)}.program.sh.repo_mapping") <= 255 for arms in group.together)
+    #: the states axis and the sweep's hidden widths are each paired once: every FSLA cell of those groups at a dk FLA holds
+    covered = {c for g in pairs for c in g.cells if c.startswith("layer-")}
+    assert covered == set(groups.SWEEP_CELLS) | set(groups.STATE_CELLS)
+
+
+def test_a_group_is_refused_whose_layer_cells_differ_from_its_stated_hidden_heads_and_terms():
+    import dataclasses
+
+    import pytest
+    from fsla_devtools.cells import central
+
+    registry = central()
+    decode = groups.GROUPS["decode-prefix-L4096-L1048576-dv64"]
+    groups.check(decode, registry)
+    for stated in ((1024, 4, 4), (2048, 8, 4), (2048, 4, 2)):
+        with pytest.raises(ValueError, match="states layers"):
+            groups.check(dataclasses.replace(decode, layers=(stated,)), registry)
+    with pytest.raises(ValueError, match="states no"):
+        groups.check(dataclasses.replace(decode, layers=()), registry)
+    #: the 1,024-hidden group's arms with the 2,048-hidden cells: the cells' own hidden width is read, not their name
+    narrow = groups.GROUPS["decode-prefix-L4096-L1048576-dv64-hid1024"]
+    with pytest.raises(ValueError, match="states layers"):
+        groups.check(dataclasses.replace(narrow, cells=decode.cells), registry)
+    #: eight shared key and value heads move the cells with them: the name derived from them is no cell the registry holds
+    with pytest.raises(KeyError):
+        groups.check(groups.prefix_decode(groups.PREFIXES, 64, 2048, 8, 16), registry)
+
+
+def test_a_pair_is_refused_whose_feature_dimension_or_heads_are_not_the_fsla_slot_count_and_write_heads():
+    import dataclasses
+
+    import pytest
+    from fsla_devtools.cells import central
+
+    registry = central()
+    pair = groups.GROUPS["pair-L65536-dv64-N4096-hid2048"]
+    groups.check(pair, registry)
+    with pytest.raises(ValueError, match="slot count"):
+        groups.check(dataclasses.replace(pair, linear_arms=(("linear@256,h=2048", {"dk": 256, "hidden": 2048}),)), registry)
+    with pytest.raises(ValueError, match="claims 16 head"):
+        groups.check(dataclasses.replace(pair, heads=16, cells=(*pair.cells[:-1], "qkv-L65536-dv64-h16")), registry)
+    with pytest.raises(ValueError, match="claims N = 65536"):
+        groups.check(dataclasses.replace(pair, states=65536), registry)
+
+
+def test_a_reused_label_with_other_parameters_is_refused():
+    import dataclasses
+
+    import pytest
+
+    base = groups.GROUPS["fa-fill-L65536-dv64-kv4"]
+    groups.check_labels(groups.GROUPS.values())
+    arm, params = base.flash_arms[0]
+    other = dataclasses.replace(base, name="other", flash_arms=((arm, {**params, "kv_heads": 99}),))
+    with pytest.raises(ValueError, match="is .* in group"):
+        groups.check_labels([base, other])
+
+
+def test_the_carry_group_times_the_op_the_kernel_over_a_fixed_plan_and_the_planning_launch_each_alone():
+    group = groups.GROUPS["carry-alt-k4-256x256-T65536-s6276"]
+    assert group.together == (("carry_op",), ("carry",), ("carry_plan",))
+    assert "the carry kernel alone over a fixed plan" in group.holds

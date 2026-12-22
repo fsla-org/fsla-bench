@@ -42,7 +42,7 @@ _groups_repo = repository_rule(
     implementation = _groups_impl,
     attrs = {
         "_devtools": attr.label(default = "@fsla_devtools//:pyproject.toml"),
-        "_groups": attr.label(default = "//:fsla_bench/measure/groups.py"),
+        "_groups": attr.label(default = "//fsla_bench/measure:groups.py"),
         "_python": attr.label(default = "@python_3_11_host//:python", allow_single_file = True),
     },
     doc = "fsla-bench's groups as Starlark, checked against the central registry.",

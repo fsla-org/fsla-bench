@@ -1,4 +1,4 @@
-"""THE MQAR BENCHMARK'S TESTS (docs/guides/testing.md): one target a file; the kernel test (`test_mqar_grid_kernel`), tagged `gpu`, a device test that declares the architecture fsla's kernels are built for (Blackwell's, sm_100a: fsla has no Blackwell kernel yet, so it does not pass until it has)."""
+"""THE MQAR BENCHMARK'S TESTS (docs/guides/testing.md): one target a file; the kernel test (`test_mqar_grid_kernel`), tagged `gpu`, a device test that declares the architecture fsla's kernels are built for (Blackwell's, sm_100a)."""
 
 load("@bench_tree//:tree.bzl", "TRACKED")
 load("@bench_env//:flags.bzl", "VENV")

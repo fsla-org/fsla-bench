@@ -106,11 +106,19 @@ class Group:
     breakdown: bool = False
     #: whether its entries JIT-compile (Triton): its sessions are handed the graph's compiler and the interpreter's headers
     jit: bool = False
+    #: THE GEOMETRY OF ITS FSLA LAYER CELLS as the group states it: each `(hidden width, write heads, read terms)` its layer
+    #: cells may carry. `check` reads the registry's own fields and refuses a cell, or a baseline arm, that differs
+    layers: tuple[tuple[int, int, int], ...] = ()
 
 
 #: FSLA's arms an attention group times, EACH IN ITS OWN SESSION beside `flash`: a session holds every member set up at
 #: once, so one FSLA arm a session bounds the device memory a group needs
 ATTENTION_ARMS = ("prefill",)
+
+
+def terms_word(terms: int) -> str:
+    """A layer's or a decode cell's read terms as its name spells them: `-q<terms>`, nothing at one."""
+    return "" if terms == 1 else f"-q{terms}"
 
 
 def attention(tokens: int, states: int, dv: int, fsla_cells: tuple[str, ...], heads: int = 1) -> Group:
@@ -195,6 +203,10 @@ def dense_linear(tokens: int, dv: int, dks: tuple[int, ...], hidden: int) -> Gro
                  breakdown=True, jit=True)
 
 
+#: the read terms of the matched sweep's centre cells (the hidden sweep's and every axis through the centre)
+CENTRE_TERMS = 4
+
+
 def sweep(tokens: int, dv: int, hiddens: tuple[int, ...], kv_heads: int, groups: tuple[int, ...], dks: tuple[int, ...],
           cells: tuple[str, ...], centre: int) -> Group:
     """THE MATCHED SWEEP, the layer level only (attention alone is `filled`'s): FA4 with its QKV projection from each hidden
@@ -218,17 +230,51 @@ def sweep(tokens: int, dv: int, hiddens: tuple[int, ...], kv_heads: int, groups:
                  ("tokens", "dv"), (*cells, *(f"qkv-L{tokens}-dv{dv}-h{n}" for n in heads)),
                  (("layer_prefill_stateful", *(arm for arm, _ in flash)), ("layer_prefill",),
                   *(tuple(arm for arm, _ in arms) for arms in linear)),
-                 None, flash, linear_arms=tuple(a for arms in linear for a in arms), breakdown=True, jit=True)
+                 None, flash, linear_arms=tuple(a for arms in linear for a in arms), breakdown=True, jit=True,
+                 layers=tuple(sorted({(h, kv_heads, CENTRE_TERMS) for h in hiddens}
+                                     | {(centre, kv_heads, g) for g in groups})))
+
+
+def paired(tokens: int, dv: int, hidden: int, slots: int, heads: int, cells: tuple[str, ...], qkv: str,
+           terms: tuple[int, ...] = (CENTRE_TERMS,)) -> Group:
+    """FLA PAIRED WITH FSLA IN ONE SESSION (the comparison's ratio comes only from one interleaved session): four-head
+    normalized dense linear attention (`linear.py`, from `hidden`, the output projection outside) beside FSLA's stateless
+    layer prefill on `cells` at the same hidden width, dtype, tokens and value width, FSLA's `heads` write heads and the `qkv`
+    cell's the same. THE MATCH (Blake, 2026-12-21): FLA's key and query width `dk` equals FSLA's slot count `slots`, so both
+    states are `slots` x `dv` a head; a state size FLA cannot run at is its recorded refusal. The dense and the sparse
+    routing of one state size share the session, FLA's one entry beside both."""
+    arm = (f"linear@{slots},h={hidden}", {"dk": slots, "hidden": hidden})
+    return Group(f"pair-L{tokens}-dv{dv}-N{slots}-hid{hidden}",
+                 f"{tokens} tokens and value width {dv}, bf16, {heads} heads, hidden {hidden}: FSLA's stateless layer "
+                 f"prefill on {len(cells)} layer cell{'s' if len(cells) > 1 else ''} of {slots} slots a head beside "
+                 f"flash-linear-attention's normalized chunked linear attention at feature dimension dk = {slots} (FLA's "
+                 f"dk is FSLA's slot count: both states are {slots} x {dv}), the output projection outside both",
+                 ("tokens", "dv"), (*cells, qkv), (("layer_prefill", arm[0]),), slots, heads=heads, linear_arms=(arm,),
+                 jit=True, layers=tuple((hidden, heads, t) for t in terms))
+
+
+def paired_groups() -> tuple[Group, ...]:
+    """THE PAIRED SESSIONS, a group for each state size of the states axis at the centre's hidden width, and for each hidden
+    width of the sweep at its 65,536 slots: FLA's dk is the cells' slot count."""
+    dv, tokens, qkv = 64, 65536, "qkv-L65536-dv64-h4"
+    states = {256: STATE_CELLS[2:4], 4096: STATE_CELLS[4:6], 1048576: STATE_CELLS[6:8]}
+    at = {1024: (SWEEP_CELLS[1],), 2048: (*SWEEP_CELLS[:1], *SWEEP_CELLS[4:]), 4096: (SWEEP_CELLS[2],),
+          8192: (SWEEP_CELLS[3],)}
+    return (*(paired(tokens, dv, CENTRE_HIDDEN, slots, 4, cells, qkv) for slots, cells in states.items()),
+            *(paired(tokens, dv, hidden, 65536, 4, cells, qkv, terms=(1, 4, 16) if hidden == CENTRE_HIDDEN else (4,))
+              for hidden, cells in at.items()))
 
 
 def matched(name: str, what: str, tokens: int, dv: int, hidden: int, kv_heads: int, cells: tuple[str, ...],
-            qkvs: tuple[str, ...], fa4: bool = True, dks: tuple[int, ...] = ()) -> Group:
+            qkvs: tuple[str, ...], fa4: bool = True, dks: tuple[int, ...] = (),
+            terms: tuple[int, ...] = (CENTRE_TERMS,)) -> Group:
     """ONE AXIS OF THE MATCHED SWEEP at the layer level, at the hidden size `hidden`: FSLA's layer prefill on each of `cells`
     (the routing, depth, read terms, gain, batch and length their own), and on each attention cell of `qkvs` (the cells'
     query heads), with `fa4`, FA4 with `kv_heads` shared key and value heads, alone and with its QKV projection from
     `hidden`, and FLA's dense linear attention at each feature dimension of `dks` from `hidden` (its input projections and
     normalized op; the output projection outside, as FSLA's and FA4's). One session holds FSLA and FA4 (one FSLA arm a
-    session bounds the device memory) and one FLA, since a session's name holds its arms."""
+    session bounds the device memory) and one FLA, since a session's name holds its arms. `kv_heads` is FSLA's write heads
+    too, and `terms` the read terms its cells carry (FA4's query heads are their product)."""
     flash = ((f"flash@FA4,kv={kv_heads}", {"impl": "FA4", "kv_heads": kv_heads}),
              (f"flash@FA4,h={hidden},kv={kv_heads}", {"impl": "FA4", "hidden": hidden, "kv_heads": kv_heads})) if fa4 else ()
     linear = tuple((f"linear@{dk},h={hidden}", {"dk": dk, "hidden": hidden}) for dk in dks)
@@ -243,7 +289,7 @@ def matched(name: str, what: str, tokens: int, dv: int, hidden: int, kv_heads: i
     outside = "; the output projection outside the baselines" if flash or linear else ""
     return Group(name, f"{tokens} tokens and value width {dv}, bf16, causal, {what}: {'; '.join(parts)}{outside}",
                  ("tokens", "dv"), (*cells, *qkvs), together, None, flash, linear_arms=linear, breakdown=True,
-                 jit=bool(linear))
+                 jit=bool(linear), layers=tuple((hidden, kv_heads, t) for t in terms))
 
 
 def prefix_arms(prefixes: tuple[int, ...], hidden: int, kv_heads: int, heads: int, native: bool) -> tuple:
@@ -279,7 +325,8 @@ def prefix_decode(prefixes: tuple[int, ...], dv: int, hidden: int, kv_heads: int
     routing's size at every prefix."""
     ops, layers = prefix_arms(prefixes, hidden, kv_heads, heads, native=True)
     centre = hidden == CENTRE_HIDDEN
-    cells = tuple(f"layer-alt-entmax1.5-16x16x16x16-T{t}-q4-h4-g4-dec1-{DECODE_SEEDS[hidden]}" for t in prefixes)
+    terms, shape = heads // kv_heads, f"{terms_word(heads // kv_heads)}-h{kv_heads}"
+    cells = tuple(f"layer-alt-entmax1.5-16x16x16x16-T{t}{shape}-g4-dec1-{DECODE_SEEDS[hidden]}" for t in prefixes)
     where = "" if centre else f" at hidden {hidden}"
     return Group("decode-prefix-L4096-L1048576-dv64" + ("" if centre else f"-hid{hidden}"),
                  f"decode of one token against a populated prefix of {', '.join(map(str, prefixes))} tokens, value width "
@@ -288,12 +335,13 @@ def prefix_decode(prefixes: tuple[int, ...], dv: int, hidden: int, kv_heads: int
                  + ("its decode step at the centre's format, FA4's own decode path alone and with the token's QKV "
                     "projection" if centre else "FA4's own decode path with the token's QKV projection")
                  + f" from hidden {hidden}",
-                 (), (*cells, *(("decode-alt-k2-16x16x16x16-q4-carried-h4-s7433",
-                                 "decode-dense-16x16x16x16-q4-carried-h4-s7433") if centre else ()),
+                 (), (*cells, *((f"decode-alt-k2-16x16x16x16{shape.replace('-h', '-carried-h')}-s7433",
+                                 f"decode-dense-16x16x16x16{shape.replace('-h', '-carried-h')}-s7433") if centre else ()),
                       f"qkv-L1-dv{dv}-h{heads}"),
                  (("layer_decode_populated", *(a for a, _ in layers)), *((("decode_step", *(a for a, _ in ops)),) if centre
                                                                         else ()),
-                  ("layer_decode",)), None, (*(ops if centre else ()), *layers), heads=1, breakdown=True)
+                  ("layer_decode",)), None, (*(ops if centre else ()), *layers), heads=1, breakdown=True,
+                 layers=((hidden, kv_heads, terms),))
 
 
 def prefix_prefill(chunk: int, prefixes: tuple[int, ...], dv: int, hidden: int, kv_heads: int, heads: int) -> Group:
@@ -305,7 +353,8 @@ def prefix_prefill(chunk: int, prefixes: tuple[int, ...], dv: int, hidden: int, 
     continuation has no entry."""
     ops, layers = prefix_arms(prefixes, hidden, kv_heads, heads, native=False)
     centre = hidden == CENTRE_HIDDEN
-    cells = tuple(f"layer-alt-entmax1.5-16x16x16x16-T{chunk}-q4-h4-g4-ctx{t}-{PREFILL_SEEDS[hidden]}" for t in prefixes)
+    terms, shape = heads // kv_heads, f"{terms_word(heads // kv_heads)}-h{kv_heads}"
+    cells = tuple(f"layer-alt-entmax1.5-16x16x16x16-T{chunk}{shape}-g4-ctx{t}-{PREFILL_SEEDS[hidden]}" for t in prefixes)
     where = "" if centre else f" at hidden {hidden}"
     return Group(f"prefill-prefix-c{chunk}-dv{dv}" + ("" if centre else f"-hid{hidden}"),
                  f"{chunk} new tokens appended to a populated prefix of {', '.join(map(str, prefixes))} tokens, value width "
@@ -314,7 +363,7 @@ def prefix_prefill(chunk: int, prefixes: tuple[int, ...], dv: int, hidden: int, 
                  f"QKV projection from hidden {hidden}" + (" and alone" if centre else ""),
                  ("tokens", "dv"), (*cells, f"qkv-L{chunk}-dv{dv}-h{heads}"),
                  (("layer_prefill_continued", *(a for a, _ in layers)), *((tuple(a for a, _ in ops),) if centre else ())),
-                 None, (*(ops if centre else ()), *layers), breakdown=True)
+                 None, (*(ops if centre else ()), *layers), breakdown=True, layers=((hidden, kv_heads, terms),))
 
 
 def decode(cell: str, tokens: int, dv: int, hidden: int, heads: int) -> Group:
@@ -328,16 +377,20 @@ def decode(cell: str, tokens: int, dv: int, hidden: int, heads: int) -> Group:
                  f"token over a {tokens}-key cache with its QKV projection from hidden {hidden} for {heads} heads, the "
                  f"output projection outside both",
                  ("tokens", "dv"), (cell, f"qkv-L{tokens}-dv{dv}{suffix}"), (("layer_decode", flash),), None,
-                 ((flash, {"decode": 1, "hidden": hidden, "heads": heads}),))
+                 ((flash, {"decode": 1, "hidden": hidden, "heads": heads}),), layers=((hidden, heads, 1),))
 
 
-def layer(cell: str) -> Group:
-    return Group(cell, f"the layer cell {cell}: its producer", (), (cell,), (("produce",),))
+def layer(cell: str, hidden: int, heads: int, terms: int = 1) -> Group:
+    return Group(cell, f"the layer cell {cell}: its producer", (), (cell,), (("produce",),), layers=((hidden, heads, terms),))
 
 
 def carry(cell: str) -> Group:
-    return Group(cell, f"the carry cell {cell}: its carry (the op's call: the planning launch and the carry) and its "
-                 f"planning launch, each alone", (), (cell,), (("carry",), ("carry_plan",)))
+    """THE CARRY CELL'S THREE SCOPES, each in a session of its own: `carry_op`, the op's call (clearing the output planes, the
+    planning launch and the dependent carry), `carry`, the carry kernel alone over a fixed plan, and `carry_plan`, the planning
+    launch alone."""
+    return Group(cell, f"the carry cell {cell}: the op's call (the planning launch and the carry), the carry kernel alone "
+                 f"over a fixed plan, and the planning launch alone, each in a session of its own", (), (cell,),
+                 (("carry_op",), ("carry",), ("carry_plan",)))
 
 
 def steps(name: str, cells: tuple[str, ...]) -> Group:
@@ -360,7 +413,7 @@ def layer_prefill(cell: str, tokens: int, dv: int, hidden: int, heads: int) -> G
                  f"alone on the layer's own bundle",
                  ("tokens", "dv"), (cell, f"qkv-L{tokens}-dv{dv}{suffix}"),
                  (("layer_prefill", flash), *((stage,) for stage in LAYER_STAGES)), None,
-                 ((flash, {"hidden": hidden, "heads": heads}),))
+                 ((flash, {"hidden": hidden, "heads": heads}),), layers=((hidden, heads, 1),))
 
 
 #: THE MATCHED SWEEP'S FSLA CELLS (fsla-devtools' `layer.json`): four write heads of four read terms at depth four and hidden
@@ -414,7 +467,8 @@ def sweep_axes() -> tuple[Group, ...]:
     lengths = tuple(matched(f"sweep-L{t}-dv64", f"the prefill length {t}", t, dv, hidden, 4, (length_cell(t),),
                             (f"qkv-L{t}-dv64-h16",)) for t in LENGTH_CELLS)
     reads = matched("sweep-reads-L65536-dv64", "the read terms 2 and 8 (G, the query heads a shared key and value head)",
-                    65536, dv, hidden, 4, tuple(READ_CELLS.values()), tuple(f"qkv-L65536-dv64-h{4 * g}" for g in READ_CELLS))
+                    65536, dv, hidden, 4, tuple(READ_CELLS.values()), tuple(f"qkv-L65536-dv64-h{4 * g}" for g in READ_CELLS),
+                    terms=tuple(READ_CELLS))
     batches = tuple(matched(f"sweep-b{b}-L65536-dv64", f"batch {b}", 65536, dv, hidden, 4, (cell,), (qkv,))
                     for b, (cell, qkv) in BATCH_CELLS.items())
     gains = matched("sweep-gain-L65536-dv64", "the logit gain 1, 4 and 16, FSLA alone", 65536, dv, hidden, 4, GAIN_CELLS, (),
@@ -448,12 +502,12 @@ STANDARD = {g.name: g for g in (
     attention(65536, 65536, 64, ("carry-dense-256x256-T65536-s36208", "carry-alt-k4-256x256-T65536-s6276")),
     attention(65536, 65536, 64, ("carry-dense-256x256-T65536-h4-s41917", "carry-alt-k4-256x256-T65536-h4-s28843"), heads=4),
     carry("carry-alt-k4-256x256-T65536-s6276"),
-    layer("layer-alt-entmax1.5-64x64-T2048-s0"),
-    layer("layer-dense-softmax-64x64-T512-s2"),
-    layer("layer-dense-softmax-64x64-T4096-s6"),
-    layer("layer-alt-entmax1.5-8x8x8x8-T512-g8-s3"),
-    layer("layer-alt-entmax1.5-16x16-T128-h2-dec8-fp32-s4"),
-    layer("layer-dense-softmax-256-T128-h2-dec8-fp32-s10"),
+    layer("layer-alt-entmax1.5-64x64-T2048-s0", 512, 8),
+    layer("layer-dense-softmax-64x64-T512-s2", 512, 8),
+    layer("layer-dense-softmax-64x64-T4096-s6", 512, 8),
+    layer("layer-alt-entmax1.5-8x8x8x8-T512-g8-s3", 512, 8),
+    layer("layer-alt-entmax1.5-16x16-T128-h2-dec8-fp32-s4", 128, 2),
+    layer("layer-dense-softmax-256-T128-h2-dec8-fp32-s10", 128, 2),
     steps("small", ("decode-dense-16x16-s7101", "decode-alt-k4-64x64-s7102", "decode-alt-k4-64x64-q2-s7102",
                     "decode-alt-k4-64x64-q4-s7102", "decode-alt-k4-64x64-dv32-s7102",
                     "decode-alt-k4-64x64-q2-dv32-s7102", "decode-alt-k4-64x64-q4-dv32-s7102",
@@ -474,6 +528,7 @@ STANDARD = {g.name: g for g in (
     dense_linear(65536, 64, tuple(2 ** n for n in range(16, 5, -1)), 256),
     sweep(65536, 64, (1024, 2048, 4096, 8192), 4, (1, 4, 16), (65536, 4096, 256, 64), SWEEP_CELLS, 2048),
     *sweep_axes(),
+    *paired_groups(),
     *(prefix_decode(PREFIXES, 64, h, 4, 16) for h in HIDDENS),
     *(prefix_prefill(c, PREFIXES, 64, h, 4, 16) for c in (1024, 4096) for h in HIDDENS),
 )}
@@ -496,7 +551,10 @@ GATE = ("L65536-N65536-dv64", "L1024-N65536-dv64")
 def check(group: Group, registry) -> None:
     """Refuses a group whose cells the registry lacks or whose cells break its claim, read off the cells' own fields
     (`fsla_devtools.cells.form.Cell`): an `equal` field with two values, an FSLA cell whose state count is not the
-    group's N, a cell drawing other than the group's heads, an attention cell that is not bf16."""
+    group's N, a cell drawing other than the group's heads, an attention cell that is not bf16; a layer cell whose hidden
+    width, write heads and read terms are not one of the group's stated `layers` (a group with layer cells states them), an arm
+    whose hidden width no stated layer has, and attention cells whose query heads are not a stated layer's write heads times
+    its read terms where the group times FA4; a dense linear arm of a group that states N whose feature dimension is not N."""
     from fsla_devtools.cells import build
 
     missing = sorted(set(group.cells) - set(registry.cells))
@@ -507,15 +565,59 @@ def check(group: Group, registry) -> None:
         values = {c: getattr(cell, field) for c, cell in cells.items()}
         if len(set(values.values())) != 1:
             raise ValueError(f"group {group.name} holds {field} equal, but its cells carry {values}")
+    _check_layers(group, cells)
     if group.states is None:
         return
     for c, cell in cells.items():
-        if cell.kind == "carry" and group.states != cell.routing.N:
+        if cell.kind in ("carry", "layer") and group.states != cell.routing.N:
             raise ValueError(f"group {group.name} claims N = {group.states}, but {c} has {cell.routing.N} states")
         if group.heads != cell.H:
             raise ValueError(f"group {group.name} claims {group.heads} head(s) a call, but {c} draws {cell.H}")
         if cell.kind == "qkv" and cell.dtype != "bf16":
             raise ValueError(f"group {group.name} claims bf16 attention, but {c} is {cell.dtype}")
+    for arm, params in group.linear_arms:
+        if params["dk"] != group.states:
+            raise ValueError(f"group {group.name} claims N = {group.states} slots, but {arm} has a feature dimension of "
+                             f"{params['dk']}: FLA's dk is FSLA's slot count")
+
+
+def _check_layers(group: Group, cells: dict) -> None:
+    """The group's stated geometry against the registry's fields, never the cells' names or seeds."""
+    stated = set(group.layers)
+    found = {c: (cell.hidden_size, cell.H, cell.group) for c, cell in cells.items() if cell.kind == "layer"}
+    if found and not stated:
+        raise ValueError(f"group {group.name} holds layer cells and states no (hidden, heads, terms) for them")
+    for c, got in found.items():
+        if got not in stated:
+            raise ValueError(f"group {group.name} states layers {sorted(stated)}, but {c} is (hidden, write heads, read "
+                             f"terms) = {got}")
+    if not found:
+        return
+    hiddens = {hidden for hidden, _, _ in stated}
+    arms = (*group.flash_arms, *group.linear_arms)
+    for arm, params in arms:
+        if params.get("hidden") and params["hidden"] not in hiddens:
+            raise ValueError(f"group {group.name} stands {arm} beside layer cells of hidden {sorted(hiddens)}")
+    if group.flash_arms:
+        queries = {heads * terms for _, heads, terms in stated}
+        for c, cell in cells.items():
+            if cell.kind == "qkv" and cell.H not in queries:
+                raise ValueError(f"group {group.name} stands FA4 beside layer cells of {sorted(queries)} query heads, but "
+                                 f"{c} has {cell.H}")
+        for arm, params in group.flash_arms:
+            if params.get("heads") and params["heads"] not in queries:
+                raise ValueError(f"group {group.name} stands {arm} beside layer cells of {sorted(queries)} query heads")
+
+
+def check_labels(groups) -> None:
+    """Refuses an arm label two groups, or one group's arms, give different parameters: a label names one arm, and a session's
+    entries are declared by it."""
+    seen: dict[str, tuple[dict, str]] = {}
+    for group in groups:
+        for arm, params in (*group.flash_arms, *group.linear_arms):
+            if arm in seen and seen[arm][0] != params:
+                raise ValueError(f"the arm {arm} is {seen[arm][0]} in group {seen[arm][1]} and {params} in group {group.name}")
+            seen.setdefault(arm, (params, group.name))
 
 
 def described() -> dict:
@@ -523,6 +625,7 @@ def described() -> dict:
     name, each its fields; `GATE`)."""
     from fsla_devtools.cells import central
 
+    check_labels(GROUPS.values())
     for group in GROUPS.values():
         check(group, central())
     return {"GROUPS": {name: dataclasses.asdict(group) for name, group in GROUPS.items()}, "GATE": list(GATE)}

@@ -100,3 +100,77 @@ def test_native_is_refused_without_fa4():
     for impl in (None, "FA3"):
         with pytest.raises(ValueError, match="native"):
             attention.flash(cell, {"native": 1, **({"impl": impl} if impl else {})})
+
+
+def _cpu_entry(monkeypatch, params, calls):
+    """The entry built on the host: its own draws on the CPU, the cell's draw a counted stand-in, the flash op a stand-in
+    that returns the query (no device call)."""
+    import fsla_devtools.cells.qkv as qkv
+    from fsla_devtools.cells.form import Cell
+
+    from fsla_bench.measure import attention
+
+    cell = Cell(kind="qkv", seed=0, tokens=1024, H=4, dv=64)
+
+    def realize(c):
+        calls.append(c.name)
+        shape = (c.B, c.H, c.tokens, c.dv)
+        return tuple(torch.full(shape, float(i), dtype=c.torch_dtype) for i in range(3))
+
+    monkeypatch.setattr(attention, "DEVICE", "cpu")
+    monkeypatch.setattr(qkv, "realize", realize)
+    monkeypatch.setattr(torch.cuda, "get_device_name", lambda _=0: "host")
+    monkeypatch.setattr(torch.ops.aten, "_scaled_dot_product_flash_attention",
+                        lambda query, *_a, **_k: (query,), raising=False)
+    return cell, attention.flash(cell, params)
+
+
+def _held(function, seen=None):
+    """The tensors a function's closure holds, through the functions it calls (what stays live while the entry does)."""
+    seen = {} if seen is None else seen
+    for each in function.__closure__ or ():
+        try:
+            value = each.cell_contents
+        except ValueError:  #: a name the entry never assigned (the cache of an entry with no context)
+            continue
+        if isinstance(value, torch.Tensor):
+            seen[id(value)] = value
+        elif callable(value) and getattr(value, "__closure__", None) and id(value) not in seen:
+            seen[id(value)] = None
+            _held(value, seen)
+    return [t for t in seen.values() if t is not None]
+
+
+def test_a_projected_entry_draws_and_holds_no_qkv_where_the_plain_entry_holds_them(monkeypatch):
+    """The projection replaces the query and overwrites the cache's tail, so a projected entry keeps neither the cell's
+    queries, keys nor values live: its closures hold its cache, hidden state and weights, and the cell's draw is not made."""
+    plain_calls, projected_calls = [], []
+    cell, plain = _cpu_entry(monkeypatch, {}, plain_calls)
+    assert plain_calls == [cell.name]
+    plain_bytes = sum(t.numel() * t.element_size() for t in _held(plain.launch))
+    cell, projected = _cpu_entry(monkeypatch, {"hidden": 256, "kv_heads": 2}, projected_calls)
+    assert projected_calls == []
+    held = _held(projected.launch)
+    assert sorted(tuple(t.shape) for t in held) == sorted([(1, 2, 1024, 64), (1, 2, 1024, 64), (1, 1024, 256), (256, 512)])
+    assert plain_bytes == 3 * cell.B * cell.H * cell.tokens * cell.dv * 2
+
+
+def test_a_projected_entrys_cache_input_and_weights_are_the_seeded_draws_in_their_order(monkeypatch):
+    calls = []
+    cell, entry = _cpu_entry(monkeypatch, {"hidden": 256, "kv_heads": 2, "context": 512}, calls)
+    generator = torch.Generator(device="cpu").manual_seed(cell.seed + 1)
+
+    def draw(*shape, scale=1.0):
+        return (torch.randn(*shape, device="cpu", dtype=torch.float32, generator=generator) * scale).to(torch.bfloat16)
+
+    cache_k, cache_v = draw(1, 2, 512 + 1024, 64), draw(1, 2, 512 + 1024, 64)
+    x, w = draw(1, 1024, 256), draw(256, (4 + 2 * 2) * 64, scale=256 ** -0.5)
+    held = _held(entry.launch)
+    caches = [t for t in held if t.shape == cache_k.shape]
+    assert len(caches) == 2
+    #: the context is the drawn cache untouched; the first launch has written the projection into the tail
+    for expected in (cache_k, cache_v):
+        assert any(torch.equal(t[:, :, :512], expected[:, :, :512]) for t in caches)
+    assert any(torch.equal(t, x) for t in held if t.shape == x.shape)
+    assert any(torch.equal(t, w) for t in held if t.shape == w.shape)
+    assert calls == []
