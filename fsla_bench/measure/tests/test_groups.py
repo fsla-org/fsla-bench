@@ -13,7 +13,7 @@ def test_the_fill_group_times_each_implementation_and_level_with_and_without_sha
         "flash@kv=4", "flash@h=256", "flash@h=256,kv=4", "flash@FA4", "flash@FA4,kv=4", "flash@FA4,h=256",
         "flash@FA4,h=256,kv=4"])
     assert arms["flash@FA4,h=256,kv=4"] == {"impl": "FA4", "hidden": 256, "kv_heads": 4}
-    assert group.trace == ("cuda",)
+    assert group.trace == () and group.breakdown
 
 
 def test_the_dense_linear_group_halves_the_feature_dimension_from_the_state_count_to_the_value_width():
@@ -24,7 +24,7 @@ def test_the_dense_linear_group_halves_the_feature_dimension_from_the_state_coun
     assert group.together == (tuple(arm for arm, params in group.linear_arms if "hidden" not in params),
                               tuple(arm for arm, params in group.linear_arms if "hidden" in params))
     assert all(len(f"session.{group.name}.{'+'.join(arms)}.program.sh.repo_mapping") <= 255 for arms in group.together)
-    assert group.trace == ("cuda",)
+    assert group.trace == () and group.breakdown
     assert group.jit and not groups.GROUPS["fa-fill-L65536-dv64-kv4"].jit
 
 
@@ -93,6 +93,28 @@ def test_the_decode_group_times_fa4s_own_decode_path_beside_fsla_from_a_populate
         f"layer-alt-entmax1.5-16x16x16x16-T{t}-q4-h4-g4-dec1-s7430" for t in groups.PREFIXES]
 
 
+def test_decode_and_continued_prefill_fan_out_over_the_hidden_widths_each_on_its_own_cells():
+    assert groups.HIDDENS == (1024, 2048, 4096, 8192)
+    seeds = {}
+    for hidden in groups.HIDDENS:
+        name = "decode-prefix-L4096-L1048576-dv64" + ("" if hidden == 2048 else f"-hid{hidden}")
+        decode = groups.GROUPS[name]
+        layers = [c for c in decode.cells if c.startswith("layer-")]
+        assert [c.rsplit("-", 1)[0] for c in layers] == [
+            f"layer-alt-entmax1.5-16x16x16x16-T{t}-q4-h4-g4-dec1" for t in groups.PREFIXES]
+        flash = dict(decode.flash_arms)
+        assert {p["hidden"] for a, p in flash.items() if "hidden" in p} == {hidden}
+        assert all(f",h={hidden}" in a for a, p in flash.items() if "hidden" in p)
+        for chunk in (1024, 4096):
+            prefill = groups.GROUPS[f"prefill-prefix-c{chunk}-dv64" + ("" if hidden == 2048 else f"-hid{hidden}")]
+            seeds.setdefault(hidden, set()).update({layers[0].rsplit("-", 1)[1], prefill.cells[0].rsplit("-", 1)[1]})
+        if hidden != 2048:
+            #: what no hidden changes (the decode step, attention alone) belongs to the centre's group
+            assert [session[0] for session in decode.together] == ["layer_decode_populated", "layer_decode"]
+            assert not any("hidden" not in p for p in flash.values())
+    assert len({s for each in seeds.values() for s in each}) == 2 * len(groups.HIDDENS), "each cell a seed of its own"
+
+
 def test_the_continued_prefill_groups_append_each_chunk_to_each_prefix_for_fsla_and_fa4():
     for chunk in (1024, 4096):
         group = groups.GROUPS[f"prefill-prefix-c{chunk}-dv64"]
@@ -102,6 +124,19 @@ def test_the_continued_prefill_groups_append_each_chunk_to_each_prefix_for_fsla_
         assert sorted({p["context"] for p in flash.values()}) == list(groups.PREFIXES)
         assert [c for c in group.cells if c.startswith("layer-")] == [
             f"layer-alt-entmax1.5-16x16x16x16-T{chunk}-q4-h4-g4-ctx{t}-s7431" for t in groups.PREFIXES]
+
+
+def test_a_standard_group_traces_nothing_and_its_breakdown_is_a_diagnostic_group_of_its_own():
+    standard = [g for g in groups.GROUPS.values() if g.name not in groups.DIAGNOSTICS]
+    assert standard and all(g.trace == () for g in standard)
+    assert groups.DIAGNOSTICS and all(g.trace == ("cuda",) for g in groups.DIAGNOSTICS.values())
+    for name, diag in groups.DIAGNOSTICS.items():
+        base = groups.STANDARD[name.removeprefix("diag-")]
+        assert (diag.cells, diag.together, diag.flash_arms, diag.linear_arms) == (
+            base.cells, base.together, base.flash_arms, base.linear_arms)
+        assert base.breakdown and not diag.breakdown and name not in groups.STANDARD
+        assert all(len(f"session.{name}.{'+'.join(arms)}.program.sh.repo_mapping") <= 255 for arms in diag.together), name
+    assert {g.name for g in standard if g.breakdown} == {n.removeprefix("diag-") for n in groups.DIAGNOSTICS}
 
 
 def test_a_dense_layer_cell_of_the_sweep_takes_its_alternating_partners_seed():

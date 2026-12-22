@@ -8,7 +8,7 @@ stores it at its own label.
 For each group and each arm set it times together, ONE SESSION (`session.<group>.<arms>`) over every bundle's entry of
 those arms on the group's cells and the attention reference's, each entry's calls spread over `PROCESSES` processes of its
 bundle and pooled, so every pair the session compares carries its members' spread across processes and the verdict
-refuses a difference under it, and tracing nothing unless its group states `trace` (`trace = []`: the GPU time of each graph replay alone; `cuda` adds the per-kernel breakdown); one
+refuses a difference under it, and tracing nothing (`trace = []`: the GPU time of each graph replay alone) unless its group is a DIAGNOSTIC form (`diag-<group>`, `trace = ["cuda"]`: the per-kernel breakdown, stored at its own labels); one
 MEMORY pass a group (`memory.<group>`). An FSLA arm is a label: an arm the candidate does not export
 fails this package's analysis; a baseline contributes the entries it exports, since a commit may predate an
 arm. For each diff surface both bundles export and this bench holds a rule for (`RULES`), one verdict across the two
@@ -119,7 +119,7 @@ def _plan():
             if name in GATE:
                 #: the session's action programs, every bundle built (its measurement is the device actions', never the gate's)
                 gate += [":%s%s.program" % (target, ".action%d" % i if ACTIONS > 1 else "") for i in range(ACTIONS)]
-        if everyone:
+        if everyone and not group["trace"]:
             planned.append(("memory." + name, everyone, True, [], group["jit"]))
     return planned, gate
 

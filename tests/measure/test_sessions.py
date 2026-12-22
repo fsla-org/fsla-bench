@@ -6,9 +6,11 @@ the store takes (a session's name holds its arms' parameters: `flash@decode,h=25
 the labels' list (`//measure:session_labels`)."""
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
+import sys
 import unittest
 from pathlib import Path
 
@@ -44,9 +46,24 @@ class Sessions(unittest.TestCase):
             self.assertEqual((manifest["rounds"], manifest["reps"], manifest["first_round"]), (8, 11, 0), path.name)
 
     def test_a_comparison_session_traces_nothing(self):
-        """The headline is the replay's GPU time, which no tracer touches; a kernel breakdown is a traced session."""
+        """The headline is the replay's GPU time, which no tracer touches; a kernel breakdown is a diagnostic session of its
+        own (`diag-<group>`). Every standard session holds `trace = []`: the gate's program manifests are read, and every
+        other standard group is held to it by its declaration."""
+        source = Path(__file__).resolve().parents[2] / "fsla_bench/measure/groups.py"
+        spec = importlib.util.spec_from_file_location("groups", source)
+        groups = importlib.util.module_from_spec(spec)
+        sys.modules["groups"] = groups
+        spec.loader.exec_module(groups)
         for path in sorted(Path(os.environ["SESSIONS"]).glob("*/measure/session.*.session.json")):
             self.assertEqual(json.loads(path.read_text())["trace"], [], path.name)
+        for name, group in groups.STANDARD.items():
+            self.assertEqual(group.trace, (), name)
+        for name, group in groups.DIAGNOSTICS.items():
+            self.assertEqual((name.startswith("diag-"), group.trace), (True, ("cuda",)), name)
+        labels = json.loads((Path(os.environ["LABELS"]) / "_main" / "measure" / "session_labels.json").read_text())
+        diagnostic = [label for label in labels if ":session.diag-" in label or ":memory.diag-" in label]
+        self.assertTrue(diagnostic, "the breakdown has no diagnostic session")
+        self.assertFalse([label for label in diagnostic if ":memory." in label], "a diagnostic group repeats no memory pass")
 
     def test_every_session_and_memory_pass_is_stored_at_a_label_the_store_takes(self):
         labels = json.loads((Path(os.environ["LABELS"]) / "_main" / "measure" / "session_labels.json").read_text())

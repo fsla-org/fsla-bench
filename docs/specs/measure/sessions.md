@@ -81,10 +81,17 @@ independent actions (k setups, assembled by `fsla_devtools.timing.rounds`, one b
 (Blake, 2026-12-03), so a session pays one setup.
 One MEMORY pass a group (`memory.<group>`) takes each member alone. No session locks the clock: each runs at the
 card's own clocks, which it records. Every timed call is one replay of the entry's call captured into a CUDA graph, and the headline is its
-GPU time (devtools' `gpu_ms`: the replay's span between two CUDA events). A comparison session TRACES NOTHING (`trace = []`) unless its
-group states `trace` (`cuda`), which adds each member's per-kernel breakdown from separately traced replays outside the timed
-ones, so no tracer adds to the time. A group whose claim is a kernel's own time on the card (the attention reference where the
-card is full, and the dense linear-attention reference) states `trace` and carries the breakdown. A group whose entries JIT-compile (`jit`: the dense linear-attention reference, whose Triton kernels build
+GPU time (devtools' `gpu_ms`: the replay's span between two CUDA events). A STANDARD comparison session TRACES NOTHING (`trace = []`), whatever its group claims: a tracer
+slows the host's launches, and the timed replay is the headline. The per-kernel breakdown is a DIAGNOSTIC FORM run on purpose: a
+group with a breakdown claim (the attention reference where the card is full, the dense linear-attention reference, the matched
+sweep and its axes, decode against a populated prefix and continued prefill) has a diagnostic group beside it, `diag-<group>`
+(`groups.diagnostic`), with the same cells, arms and sessions and `trace = ["cuda"]`, which adds each member's per-kernel
+breakdown from separately traced replays outside the timed ones. Its sessions (`session.diag-<group>.<arms>`) store at their own
+labels, never a standard session's, and it has no memory pass of its own. `//tests/measure:test_sessions` holds every standard
+session to `trace = []`. DECODE AND CONTINUED PREFILL FAN OUT OVER THE HIDDEN WIDTH (1,024, 2,048, 4,096 and 8,192, the prefill
+sweep's): a group each, on the layer cells of its hidden (each its own seed), FA4's projected arms at that hidden; the centre's group
+(2,048) keeps the standard names and also holds what no hidden changes, the decode step and FA4's attention alone; the others
+are `decode-prefix-L4096-L1048576-dv64-hid<hidden>` and `prefill-prefix-c<chunk>-dv64-hid<hidden>`. A group whose entries JIT-compile (`jit`: the dense linear-attention reference, whose Triton kernels build
 their driver's C when first run) names the pinned interpreter's headers (`python_headers`) on its sessions, which hands
 their actions the graph's compiler and them, never the box's.
 

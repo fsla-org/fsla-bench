@@ -72,12 +72,16 @@ over -- a group that breaks its claim fails the fetch.
                                                 (`layer_prefill_continued`) beside FA4 over the new tokens with the
                                                 prefix's KV cache, with its QKV projection and alone
 
+A group with a breakdown claim (`breakdown`) has a DIAGNOSTIC form beside it (`diagnostic`: `diag-<group>`, the same
+members, `trace = ("cuda",)`); a standard group traces nothing.
+
 `GATE` names the groups whose session programs the bench's own gate builds (`//measure:sessions`).
 The capacity-fair comparison is at N = L; a group's claim says
 whether its FSLA cells' state count equals their tokens.
 """
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
 
 
@@ -95,8 +99,11 @@ class Group:
     heads: int = 1
     #: the dense linear-attention reference's arms this group registers: (arm, its parameters)
     linear_arms: tuple[tuple[str, dict], ...] = ()
-    #: what its sessions' timed calls trace: nothing (the replay's GPU time alone) or `cuda` (its per-kernel breakdown too)
+    #: what its sessions' timed calls trace: nothing (the replay's GPU time alone), which is every standard group's, or
+    #: `cuda` (its per-kernel breakdown too), which only a diagnostic group's is (`diagnostic`)
     trace: tuple[str, ...] = ()
+    #: whether a diagnostic form of this group exists: the same members, traced, stored at its own labels
+    breakdown: bool = False
     #: whether its entries JIT-compile (Triton): its sessions are handed the graph's compiler and the interpreter's headers
     jit: bool = False
 
@@ -165,7 +172,7 @@ def filled(tokens: int, dv: int, hidden: int, kv_heads: int, heads: tuple[int, .
                  f"with the cell's heads' keys and values and with {kv_heads} shared by each group of query heads "
                  f"(G = {', '.join(str(n // kv_heads) for n in heads)}), the output projection outside",
                  ("tokens", "dv"), tuple(f"qkv-L{tokens}-dv{dv}" + (f"-h{n}" if n != 1 else "") for n in heads),
-                 ((("flash", *(arm for arm, _ in arms))),), None, arms, trace=("cuda",))
+                 ((("flash", *(arm for arm, _ in arms))),), None, arms, breakdown=True)
 
 
 def dense_linear(tokens: int, dv: int, dks: tuple[int, ...], hidden: int) -> Group:
@@ -185,7 +192,7 @@ def dense_linear(tokens: int, dv: int, dks: tuple[int, ...], hidden: int) -> Gro
                  f"with queries and keys of feature dimension {', '.join(map(str, dks))} (a state of dk x {dv}), at the op "
                  f"level and at the layer level from hidden {hidden}, the output projection inside",
                  ("tokens", "dv"), (f"qkv-L{tokens}-dv{dv}",), together, None, (), linear_arms=arms,
-                 trace=("cuda",), jit=True)
+                 breakdown=True, jit=True)
 
 
 def sweep(tokens: int, dv: int, hiddens: tuple[int, ...], kv_heads: int, groups: tuple[int, ...], dks: tuple[int, ...],
@@ -211,7 +218,7 @@ def sweep(tokens: int, dv: int, hiddens: tuple[int, ...], kv_heads: int, groups:
                  ("tokens", "dv"), (*cells, *(f"qkv-L{tokens}-dv{dv}-h{n}" for n in heads)),
                  (("layer_prefill_stateful", *(arm for arm, _ in flash)), ("layer_prefill",),
                   *(tuple(arm for arm, _ in arms) for arms in linear)),
-                 None, flash, linear_arms=tuple(a for arms in linear for a in arms), trace=("cuda",), jit=True)
+                 None, flash, linear_arms=tuple(a for arms in linear for a in arms), breakdown=True, jit=True)
 
 
 def matched(name: str, what: str, tokens: int, dv: int, hidden: int, kv_heads: int, cells: tuple[str, ...],
@@ -235,7 +242,7 @@ def matched(name: str, what: str, tokens: int, dv: int, hidden: int, kv_heads: i
         parts.append(f"FLA's dense linear attention at feature dimension {', '.join(map(str, dks))} from hidden {hidden}")
     outside = "; the output projection outside the baselines" if flash or linear else ""
     return Group(name, f"{tokens} tokens and value width {dv}, bf16, causal, {what}: {'; '.join(parts)}{outside}",
-                 ("tokens", "dv"), (*cells, *qkvs), together, None, flash, linear_arms=linear, trace=("cuda",),
+                 ("tokens", "dv"), (*cells, *qkvs), together, None, flash, linear_arms=linear, breakdown=True,
                  jit=bool(linear))
 
 
@@ -251,44 +258,63 @@ def prefix_arms(prefixes: tuple[int, ...], hidden: int, kv_heads: int, heads: in
     return ops, layers
 
 
+#: THE HIDDEN WIDTHS the decode and continued-prefill groups fan out over (the prefill sweep's: its centre and the widths
+#: either side), and the layer cells' seeds at each (fsla-devtools' `layer.json`)
+HIDDENS = (1024, 2048, 4096, 8192)
+DECODE_SEEDS = {1024: "s7434", 2048: "s7430", 4096: "s7435", 8192: "s7436"}
+PREFILL_SEEDS = {1024: "s7437", 2048: "s7431", 4096: "s7438", 8192: "s7439"}
+#: the hidden width the groups' standard names and the hidden-free arms (the decode step, attention alone) belong to
+CENTRE_HIDDEN = 2048
+
+
 def prefix_decode(prefixes: tuple[int, ...], dv: int, hidden: int, kv_heads: int, heads: int) -> Group:
-    """DECODE AGAINST A POPULATED PREFIX at each prefix of `prefixes`: one new token, `heads` query heads of `kv_heads` shared
-    key and value heads, value width `dv`, bf16. FSLA's layer cells (the centre's four write heads of four read terms at
-    depth four, hidden `hidden`) prefill the prefix, then decode a token from the state it leaves, restored between calls
-    (`layer_decode_populated`; its state's bytes beside the time) and, in a session of its own, from the empty state
-    (`layer_decode`); the op level is the decode step on the decode cells' carried state. FA4's decode is its own path
-    (`native`) over the cache of the prefix, its new token's key and value written into the cache and its cache's bytes
-    recorded, attention alone (against the op) and with the token's QKV projection (against the layer). FSLA's state is
-    the routing's size at every prefix."""
+    """DECODE AGAINST A POPULATED PREFIX at each prefix of `prefixes`, at the hidden width `hidden`: one new token, `heads`
+    query heads of `kv_heads` shared key and value heads, value width `dv`, bf16. FSLA's layer cells (the centre's four write
+    heads of four read terms at depth four, that hidden: each hidden its own cells and seed) prefill the prefix, then decode a
+    token from the state it leaves, restored between calls (`layer_decode_populated`; its state's bytes beside the time)
+    and, in a session of its own, from the empty state (`layer_decode`). FA4's decode is its own path (`native`) over the
+    cache of the prefix, its new token's key and value written into the cache and its cache's bytes recorded, with the
+    token's QKV projection from `hidden` (against the layer). The centre hidden's group also holds what no hidden changes,
+    the op level: the decode step on the decode cells' carried state beside FA4's attention alone. FSLA's state is the
+    routing's size at every prefix."""
     ops, layers = prefix_arms(prefixes, hidden, kv_heads, heads, native=True)
-    cells = tuple(f"layer-alt-entmax1.5-16x16x16x16-T{t}-q4-h4-g4-dec1-s7430" for t in prefixes)
-    return Group("decode-prefix-L4096-L1048576-dv64",
+    centre = hidden == CENTRE_HIDDEN
+    cells = tuple(f"layer-alt-entmax1.5-16x16x16x16-T{t}-q4-h4-g4-dec1-{DECODE_SEEDS[hidden]}" for t in prefixes)
+    where = "" if centre else f" at hidden {hidden}"
+    return Group("decode-prefix-L4096-L1048576-dv64" + ("" if centre else f"-hid{hidden}"),
                  f"decode of one token against a populated prefix of {', '.join(map(str, prefixes))} tokens, value width "
-                 f"{dv}, bf16, {heads} query heads over {kv_heads} shared key and value heads: FSLA's layer from the state "
-                 f"its prefill leaves and from an empty one, its decode step at the centre's format, FA4's own decode "
-                 f"path alone and with the token's QKV projection from hidden {hidden}",
-                 (), (*cells, "decode-alt-k2-16x16x16x16-q4-carried-h4-s7433",
-                      "decode-dense-16x16x16x16-q4-carried-h4-s7433", f"qkv-L1-dv{dv}-h{heads}"),
-                 (("layer_decode_populated", *(a for a, _ in layers)), ("decode_step", *(a for a, _ in ops)),
-                  ("layer_decode",)), None, (*ops, *layers), heads=1, trace=("cuda",))
+                 f"{dv}, bf16, {heads} query heads over {kv_heads} shared key and value heads{where}: FSLA's layer from the "
+                 f"state its prefill leaves and from an empty one, "
+                 + ("its decode step at the centre's format, FA4's own decode path alone and with the token's QKV "
+                    "projection" if centre else "FA4's own decode path with the token's QKV projection")
+                 + f" from hidden {hidden}",
+                 (), (*cells, *(("decode-alt-k2-16x16x16x16-q4-carried-h4-s7433",
+                                 "decode-dense-16x16x16x16-q4-carried-h4-s7433") if centre else ()),
+                      f"qkv-L1-dv{dv}-h{heads}"),
+                 (("layer_decode_populated", *(a for a, _ in layers)), *((("decode_step", *(a for a, _ in ops)),) if centre
+                                                                        else ()),
+                  ("layer_decode",)), None, (*(ops if centre else ()), *layers), heads=1, breakdown=True)
 
 
 def prefix_prefill(chunk: int, prefixes: tuple[int, ...], dv: int, hidden: int, kv_heads: int, heads: int) -> Group:
-    """CONTINUED PREFILL: `chunk` new tokens appended to each prefix of `prefixes`. FSLA's layer cells prefill the prefix
-    untimed, and the call is the layer's prefill of the chunk from the state it left (`layer_prefill_continued`, restored
-    between calls); FA4 attends the chunk's queries over the prefix's KV cache and the chunk (causal with the prefix as
-    context), with the chunk's QKV projection from `hidden` (beside FSLA's layer) and alone. FSLA's attention-only
+    """CONTINUED PREFILL: `chunk` new tokens appended to each prefix of `prefixes`, at the hidden width `hidden`. FSLA's
+    layer cells (each hidden its own cells and seed) prefill the prefix untimed, and the call is the layer's prefill of the
+    chunk from the state it left (`layer_prefill_continued`, restored between calls); FA4 attends the chunk's queries over
+    the prefix's KV cache and the chunk (causal with the prefix as context), with the chunk's QKV projection from `hidden`
+    (beside FSLA's layer); the centre hidden's group also holds FA4 alone, which no hidden changes. FSLA's attention-only
     continuation has no entry."""
     ops, layers = prefix_arms(prefixes, hidden, kv_heads, heads, native=False)
-    cells = tuple(f"layer-alt-entmax1.5-16x16x16x16-T{chunk}-q4-h4-g4-ctx{t}-s7431" for t in prefixes)
-    return Group(f"prefill-prefix-c{chunk}-dv{dv}",
+    centre = hidden == CENTRE_HIDDEN
+    cells = tuple(f"layer-alt-entmax1.5-16x16x16x16-T{chunk}-q4-h4-g4-ctx{t}-{PREFILL_SEEDS[hidden]}" for t in prefixes)
+    where = "" if centre else f" at hidden {hidden}"
+    return Group(f"prefill-prefix-c{chunk}-dv{dv}" + ("" if centre else f"-hid{hidden}"),
                  f"{chunk} new tokens appended to a populated prefix of {', '.join(map(str, prefixes))} tokens, value width "
-                 f"{dv}, bf16, {heads} query heads over {kv_heads} shared key and value heads: FSLA's layer prefill from "
-                 f"the state its prefill of the prefix leaves beside FA4 with the prefix's KV cache, with the chunk's QKV "
-                 f"projection from hidden {hidden} and alone",
+                 f"{dv}, bf16, {heads} query heads over {kv_heads} shared key and value heads{where}: FSLA's layer prefill "
+                 f"from the state its prefill of the prefix leaves beside FA4 with the prefix's KV cache, with the chunk's "
+                 f"QKV projection from hidden {hidden}" + (" and alone" if centre else ""),
                  ("tokens", "dv"), (*cells, f"qkv-L{chunk}-dv{dv}-h{heads}"),
-                 (("layer_prefill_continued", *(a for a, _ in layers)), tuple(a for a, _ in ops)), None, (*ops, *layers),
-                 trace=("cuda",))
+                 (("layer_prefill_continued", *(a for a, _ in layers)), *((tuple(a for a, _ in ops),) if centre else ())),
+                 None, (*(ops if centre else ()), *layers), breakdown=True)
 
 
 def decode(cell: str, tokens: int, dv: int, hidden: int, heads: int) -> Group:
@@ -399,7 +425,7 @@ def sweep_axes() -> tuple[Group, ...]:
 #: THE DECODE PREFIXES of the paper's sweep: the tokens a state or a KV cache holds when a new token or a chunk arrives
 PREFIXES = (4096, 16384, 65536, 262144, 1048576)
 
-GROUPS = {g.name: g for g in (
+STANDARD = {g.name: g for g in (
     attention(16, 256, 64, ("carry-dead-16x16-T16-carried-s12256", "carry-deposit-16x16-T16-s5783")),
     attention(32, 256, 64, ("carry-dense-16x16-T32-s38382",)),
     attention(64, 256, 64, ("carry-alt-k4-16x16-T64-s45259",)),
@@ -448,9 +474,22 @@ GROUPS = {g.name: g for g in (
     dense_linear(65536, 64, tuple(2 ** n for n in range(16, 5, -1)), 256),
     sweep(65536, 64, (1024, 2048, 4096, 8192), 4, (1, 4, 16), (65536, 4096, 256, 64), SWEEP_CELLS, 2048),
     *sweep_axes(),
-    prefix_decode(PREFIXES, 64, 2048, 4, 16),
-    *(prefix_prefill(c, PREFIXES, 64, 2048, 4, 16) for c in (1024, 4096)),
+    *(prefix_decode(PREFIXES, 64, h, 4, 16) for h in HIDDENS),
+    *(prefix_prefill(c, PREFIXES, 64, h, 4, 16) for c in (1024, 4096) for h in HIDDENS),
 )}
+
+
+def diagnostic(group: Group) -> Group:
+    """THE BREAKDOWN FORM of a standard group: the same cells, arms and sessions, each timed call followed by a replay under
+    activity tracing outside the timed window (`trace`), so a member's kernel spans are read beside its time. Its sessions
+    store at their own labels (`diag-<group>`), never a standard session's, and no memory pass repeats the group's."""
+    return dataclasses.replace(group, name=f"diag-{group.name}", holds=f"the breakdown of {group.name}: {group.holds}",
+                               trace=("cuda",), breakdown=False)
+
+
+#: every group with a breakdown claim has its diagnostic form beside it; a standard group traces nothing
+DIAGNOSTICS = {d.name: d for d in (diagnostic(g) for g in STANDARD.values() if g.breakdown)}
+GROUPS = {**STANDARD, **DIAGNOSTICS}
 GATE = ("L65536-N65536-dv64", "L1024-N65536-dv64")
 
 
@@ -482,8 +521,6 @@ def check(group: Group, registry) -> None:
 def described() -> dict:
     """Every group, checked against the central registry, as plain data: what the sessions' macro reads (`GROUPS`, by
     name, each its fields; `GATE`)."""
-    import dataclasses
-
     from fsla_devtools.cells import central
 
     for group in GROUPS.values():
