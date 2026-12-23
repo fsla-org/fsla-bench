@@ -213,27 +213,29 @@ def flash(cell, params):
     #: cell's tensors would stay live, three of them at the cell's size, in every process that holds the entry. Its cache,
     #: input and weights come from the entry's own generator, which `realize` does not touch
     q, k, v = realize(cell) if not hidden and heads == cell.H else (None, None, None)
-    if grouped and q is not None:
-        k, v = k[:, :kv_heads].contiguous(), v[:, :kv_heads].contiguous()
     generator = torch.Generator(device=DEVICE).manual_seed(cell.seed + 1)
 
     def draw(*shape, scale=1.0):
         return (torch.randn(*shape, device=DEVICE, dtype=torch.float32, generator=generator) * scale).to(dtype)
 
-    if decode and not hidden:
-        #: the cell's own last query over its own keys and values
-        cache_k, cache_v, q = k, v, q[:, :, -1:].contiguous()
+    if not hidden and (decode or not context):
+        if decode:
+            q = q[:, :, -1:].contiguous()
+        #: A one-batch head slice may already be contiguous while retaining every discarded head.
+        cache_k = k[:, :kv_heads].clone(memory_format=torch.contiguous_format) if grouped else k
+        cache_v = v[:, :kv_heads].clone(memory_format=torch.contiguous_format) if grouped else v
     elif projected_decode:
         cache = torch.empty((2, b, kv_heads, context + c, dv), device=DEVICE, dtype=dtype)
         cache_k, cache_v = cache.unbind(0)
         cache_k.copy_(draw(b, kv_heads, context + c, dv))
         cache_v.copy_(draw(b, kv_heads, context + c, dv))
-    elif context or hidden:
+    else:
         cache_k = draw(b, kv_heads, context + c, dv)
         cache_v = draw(b, kv_heads, context + c, dv)
-        if q is not None and not decode:
-            cache_k[:, :, context:] = k
-            cache_v[:, :, context:] = v
+        if q is not None:
+            cache_k[:, :, context:] = k[:, :kv_heads]
+            cache_v[:, :, context:] = v[:, :kv_heads]
+    del k, v
     if hidden:
         x = draw(b, c, hidden)
         w = draw(hidden, (heads + 2 * kv_heads) * dv, scale=hidden ** -0.5)
@@ -245,16 +247,14 @@ def flash(cell, params):
         if native:
             from flash_attn.cute.interface import flash_attn_func
 
-            keys, values = (k, v) if not (context or hidden or decode) else (cache_k, cache_v)
             with torch.no_grad():
-                out = flash_attn_func(query.transpose(1, 2), keys.transpose(1, 2), values.transpose(1, 2),
+                out = flash_attn_func(query.transpose(1, 2), cache_k.transpose(1, 2), cache_v.transpose(1, 2),
                                       softmax_scale=dv ** -0.5, causal=cell.causal, num_splits=0)
             return (out[0] if isinstance(out, tuple) else out).transpose(1, 2)
         with torch.no_grad(), sdpa_kernel(SDPBackend.FLASH_ATTENTION):
             if not (context or hidden or decode or grouped):
-                return F.scaled_dot_product_attention(q, k, v, is_causal=cell.causal)
-            keys, values = (k, v) if not (context or hidden or decode) else (cache_k, cache_v)
-            return torch.ops.aten._scaled_dot_product_flash_attention(query, keys, values, 0.0,
+                return F.scaled_dot_product_attention(query, cache_k, cache_v, is_causal=cell.causal)
+            return torch.ops.aten._scaled_dot_product_flash_attention(query, cache_k, cache_v, 0.0,
                                                                       is_causal=cell.causal, return_debug_mask=False,
                                                                       scale=dv ** -0.5)[0]
 

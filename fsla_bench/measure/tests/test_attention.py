@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.metadata
 
+import pytest
 import torch
 from torch.nn.attention import (
     _fa4,
@@ -91,7 +92,6 @@ def test_fa4s_own_interface_takes_automatic_key_splits_and_torchs_registration_p
 
 
 def test_native_is_refused_without_fa4():
-    import pytest
     from fsla_devtools.cells import cell as central_cell
 
     from fsla_bench.measure import attention
@@ -102,7 +102,7 @@ def test_native_is_refused_without_fa4():
             attention.flash(cell, {"native": 1, **({"impl": impl} if impl else {})})
 
 
-def _cpu_entry(monkeypatch, params, calls):
+def _cpu_entry(monkeypatch, params, calls, batch=1):
     """The entry built on the host: its own draws on the CPU, the cell's draw a counted stand-in, the flash op a stand-in
     that returns the query (no device call)."""
     import fsla_devtools.cells.qkv as qkv
@@ -110,12 +110,13 @@ def _cpu_entry(monkeypatch, params, calls):
 
     from fsla_bench.measure import attention
 
-    cell = Cell(kind="qkv", seed=0, tokens=1024, H=4, dv=64)
+    cell = Cell(kind="qkv", seed=0, tokens=1024, H=4, dv=64, B=batch)
 
     def realize(c):
         calls.append(c.name)
         shape = (c.B, c.H, c.tokens, c.dv)
-        return tuple(torch.full(shape, float(i), dtype=c.torch_dtype) for i in range(3))
+        return tuple((torch.arange(c.H, dtype=c.torch_dtype) + i * c.H).view(1, -1, 1, 1).expand(shape).clone()
+                     for i in range(3))
 
     monkeypatch.setattr(attention, "DEVICE", "cpu")
     monkeypatch.setattr(qkv, "realize", realize)
@@ -139,6 +140,23 @@ def _held(function, seen=None):
             seen[id(value)] = None
             _held(value, seen)
     return [t for t in seen.values() if t is not None]
+
+
+@pytest.mark.parametrize("batch", [1, 2])
+@pytest.mark.parametrize("options", [{}, {"decode": 1}, {"context": 32}])
+def test_bare_gqa_holds_only_the_query_and_compact_selected_cache(monkeypatch, batch, options):
+    cell, entry = _cpu_entry(monkeypatch, {"kv_heads": 2, **options}, [], batch=batch)
+    held = _held(entry.launch)
+    query = entry.launch()
+    assert query.shape == (batch, cell.H, 1 if options.get("decode") else cell.tokens, cell.dv)
+    caches = [t for t in held if t is not query]
+    assert len(caches) == 2
+    assert len({t.untyped_storage().data_ptr() for t in held}) == 3
+    assert all(t.is_contiguous() and t.untyped_storage().nbytes() == t.nbytes for t in held)
+    assert sum(t.nbytes for t in caches) == entry.built["cache_bytes"]
+    for i in (1, 2):
+        selected = (torch.arange(2) + i * cell.H).view(1, 2, 1, 1).expand(batch, 2, cell.tokens, cell.dv)
+        assert any(torch.equal(t[:, :, -cell.tokens:], selected) for t in caches)
 
 
 def test_a_projected_entry_draws_and_holds_no_qkv_where_the_plain_entry_holds_them(monkeypatch):

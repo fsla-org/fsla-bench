@@ -37,7 +37,9 @@ queries and keys of feature dimension `dk`, a timing entry on every QKV cell a g
 recorded outcome. Its `level` is `op` without `hidden`: the chunked op alone, normalized (`normalize=True`) as FSLA's and FA4's attention-only outputs are, on queries and keys drawn at build and the cell's values; the parameter `norm` = 0 leaves it unnormalized: the `fla-L65536-dv64` group's op arms carry it, so the records stored in that form stay at their labels.
 With `hidden` it is `layer`, timed in the one call: a hidden state of `[batch, tokens, hidden]` projected by bf16 GEMMs to the queries and keys
 (width `dk`) and the values (the cell's value width) of each head, `elu + 1` on the queries and keys, and the op normalized (`normalize=True`): the scope of FSLA's and FA4's layer entries, the output projection outside. The parameter `out` = 1 adds the output projection back to `hidden` (the weights drawn once at build): the `fla-L65536-dv64` group's layer arms carry it, so the records stored at the projected scope stay at it. A reading pairs the entry with FSLA's entries of its own level. `attention.py`'s entry takes grouped-query attention as the parameter `kv_heads` (the cell's heads are the query
-heads, shared by groups over `kv_heads` key and value heads, never repeated).
+heads, shared by groups over `kv_heads` key and value heads, never repeated). Bare grouped attention keeps only the
+selected key and value heads in compact storage. A continuation copies those heads directly into the cache tail and
+releases the source tensors before the first launch.
 
 `attention.py` is fsla-bench's own entry: `flash`, causal attention through torch's forced flash backend, a timing entry
 on every QKV cell a group names (`flash.<cell>`, and each of a group's own arms, `flash.T=4096.<cell>`), in the bench's
