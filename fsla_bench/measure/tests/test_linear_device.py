@@ -14,7 +14,7 @@ from fsla_bench.measure.tests.linear_reference import check_output, recurrence, 
 
 
 def _record(name, plan, checks):
-    report = {"plan": plan, **screen(checks)}
+    report = {"built": plan, "exact_checks": True, **screen(checks)}
     path = Path(os.environ["TEST_UNDECLARED_OUTPUTS_DIR"]) / f"{name}.json"
     path.write_text(json.dumps(report, sort_keys=True, allow_nan=False) + "\n")
     return report
@@ -73,6 +73,7 @@ def test_long_continuation_diagnostic(controlled):
     plan = linear.prefill_plan(cell, {"scope": "projected", "hidden": 32, "dk": 16, "segment": 1024, "retain": 1})
     subject = linear._Prefill(plan, "cuda")
     if controlled:
+        plan = dict(plan, feature_source="controlled")
         # Exactly 1.125 in every K feature. Each segment adds exactly 1152 before the z handoff rounds.
         subject.x.zero_()[:, :, 0] = 1
         for weight, value in zip(subject.weights, (0.0, 0.125, 1.0), strict=True):

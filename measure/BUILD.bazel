@@ -16,6 +16,7 @@ package(default_visibility = ["//:__pkg__", "//tests/measure:__pkg__"])
 #: THE BENCH'S BUNDLE: the attention reference (`fsla_bench/measure/attention.py`), which must load from inside it
 timing_bundle(
     name = "bundle",
+    visibility = ["//:__pkg__", "//fsla_bench/measure/tests:__pkg__", "//tests/measure:__pkg__"],
     binds = ["fsla_bench.measure.attention", "fsla_bench.measure.linear"],
     data = ["//:measure_bundle"],
 )

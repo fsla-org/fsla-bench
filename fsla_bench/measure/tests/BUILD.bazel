@@ -1,5 +1,7 @@
 """THE ATTENTION REFERENCE'S TESTS (docs/guides/testing.md): its flash implementations and its `Timed`, on the host."""
 
+load("@bench_env//:flags.bzl", "VENV")
+load("@fsla_devtools//bazel:defs.bzl", "instrument", "results_store")
 load("@bench_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "pytest_tier", "tree_part")
 
@@ -47,21 +49,23 @@ pytest_tier(
 )
 
 #: The pinned library's GPU paths, including the 64-segment numerical diagnostic
+_FLA_DATA = [
+    "//:pyproject.toml",
+    "//fsla_bench:__init__.py",
+    "//fsla_bench/measure:__init__.py",
+    "//fsla_bench/measure:linear.py",
+    "//fsla_bench/measure/tests:__init__.py",
+    "//fsla_bench/measure/tests:linear_reference.py",
+    "//fsla_bench/measure/tests:test_linear_device.py",
+]
+
 pytest_tier(
     name = "test_linear_device",
     visibility = ["//:__pkg__"],
     size = "large",
     tier = "oracle",
     candidate = False,
-    data = [
-        "//:pyproject.toml",
-        "//fsla_bench:__init__.py",
-        "//fsla_bench/measure:__init__.py",
-        "//fsla_bench/measure:linear.py",
-        "//fsla_bench/measure/tests:__init__.py",
-        "//fsla_bench/measure/tests:linear_reference.py",
-        "//fsla_bench/measure/tests:test_linear_device.py",
-    ],
+    data = _FLA_DATA,
     needs = ["sm_100a"],
     python_headers = "@python_3_11_x86_64-unknown-linux-gnu//:python_headers",
     tests = ["fsla_bench/measure/tests/test_linear_device.py"],
@@ -121,24 +125,64 @@ pytest_tier(
     tests = ["fsla_bench/measure/tests/test_forward_attention.py"],
 )
 
+_FA4_DATA = [
+    "//:pyproject.toml",
+    "//fsla_bench:__init__.py",
+    "//fsla_bench/measure:__init__.py",
+    "//fsla_bench/measure:attention.py",
+    "//fsla_bench/measure/tests:__init__.py",
+    "//fsla_bench/measure/tests:test_forward_attention.py",
+]
+
 pytest_tier(
     name = "test_forward_attention_kernel",
     visibility = ["//:__pkg__"],
     size = "medium",
     tier = "integration",
     candidate = False,
-    data = [
-        "//:pyproject.toml",
-        "//fsla_bench:__init__.py",
-        "//fsla_bench/measure:__init__.py",
-        "//fsla_bench/measure:attention.py",
-        "//fsla_bench/measure/tests:__init__.py",
-        "//fsla_bench/measure/tests:test_forward_attention.py",
-    ],
+    data = _FA4_DATA,
     marks = "kernel",
     needs = ["sm_100a"],
     python_headers = "@python_3_11_x86_64-unknown-linux-gnu//:python_headers",
     tests = ["fsla_bench/measure/tests/test_forward_attention.py"],
+)
+
+instrument(
+    name = "fla_numerics",
+    arguments = ["fla"],
+    data = _FLA_DATA + ["//measure:bundle"],
+    needs = ["sm_100a"],
+    python_headers = "@python_3_11_x86_64-unknown-linux-gnu//:python_headers",
+    timeout_s = 600,
+    tool = "numerics.py",
+    venv = VENV,
+)
+
+results_store(
+    name = "store_fla_numerics",
+    src = ":fla_numerics",
+    python = "@bench_env//:python",
+    venv = VENV,
+    workspace = module_name(),
+)
+
+instrument(
+    name = "fa4_numerics",
+    arguments = ["fa4"],
+    data = _FA4_DATA + ["//measure:bundle"],
+    needs = ["sm_100a"],
+    python_headers = "@python_3_11_x86_64-unknown-linux-gnu//:python_headers",
+    timeout_s = 600,
+    tool = "numerics.py",
+    venv = VENV,
+)
+
+results_store(
+    name = "store_fa4_numerics",
+    src = ":fa4_numerics",
+    python = "@bench_env//:python",
+    venv = VENV,
+    workspace = module_name(),
 )
 
 #: this package's part of the tree the checks read

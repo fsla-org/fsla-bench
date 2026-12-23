@@ -31,7 +31,9 @@ def _oracle(query, keys, values, prefix, rows):
 def _grade(actual, reference):
     """Provisional BF16 screen per component. Keep max error visible, including around cancellation zeros."""
     delta = actual.double() - reference
-    assert torch.isfinite(delta).all()
+    nonfinite = int((~torch.isfinite(delta)).sum())
+    if nonfinite:
+        return {"passed": False, "nonfinite": nonfinite, "max_abs": None, "error_sq": None, "reference_sq": None}
     assert actual.shape == reference.shape
     passed = bool(delta.norm() <= 0.01 * reference.norm())  # zero requires an exact zero
     return {"passed": passed, "max_abs": delta.abs().max().item(), "error_sq": delta.square().sum().item(),
@@ -142,8 +144,8 @@ def test_segment_tail(monkeypatch, scope):
 def test_finite_wrong_output_and_nonfinite_output_fail():
     assert not _grade(torch.zeros(4), torch.ones(4, dtype=torch.float64))["passed"]
     assert not _grade(torch.ones(4), torch.zeros(4, dtype=torch.float64))["passed"]
-    with pytest.raises(AssertionError):
-        _grade(torch.full((4,), float("inf")), torch.ones(4, dtype=torch.float64))
+    error = _grade(torch.full((4,), float("inf")), torch.ones(4, dtype=torch.float64))
+    assert not error["passed"] and error["nonfinite"] == 4
 
 
 @pytest.mark.kernel
