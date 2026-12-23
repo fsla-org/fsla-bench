@@ -258,3 +258,18 @@ def test_populated_layer_decode_uses_the_same_packed_reference_as_the_sweep():
         assert paired.together == (("layer_decode_populated", *(a for a, _ in expected)),)
         assert len(paired.cells) == len(groups.PREFIXES) + 1
         assert paired.cells[-1] == "qkv-L1-dv64-h16"
+
+
+def test_decode_precision_and_compile_order_controls():
+    for hidden in groups.HIDDENS:
+        group = groups.STANDARD[f"fa4-fp64-{hidden}"]
+        assert group.jit and not group.trace
+        assert all(params["fp64"] for _, params in group.flash_arms)
+        assert {(p["producer"], p["context"]) for _, p in group.flash_arms} == {
+            (arm, ctx) for ctx in groups.PREFIXES for arm in ("packed", "compiled_packed")}
+    base, wide, fixed = (groups.STANDARD[f"fa4-{kind}"] for kind in ("isolate", "wide-first", "static"))
+    assert sorted(wide.flash_arms) == sorted(base.flash_arms)
+    assert wide.flash_arms[0][1]["hidden"] == 8192
+    assert all(g.breakdown for g in (base, wide, fixed))
+    assert [{k: v for k, v in params.items() if k != "static"} for _, params in fixed.flash_arms] == [
+        params for _, params in base.flash_arms]

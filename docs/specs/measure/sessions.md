@@ -61,6 +61,14 @@ the same two layouts with eager arithmetic. Both check every output against eage
 tolerances. The separate `fa4-isolate` diagnostic records the same pass or failure and measures the effect
 of changing only the query and only the KV slot before timing. Its timings are diagnostic only.
 
+The fa4-fp64 groups compare the packed producers to a double-precision calculation on identical stored
+inputs. Before capture, project directly from the BF16 operands in FP64, append the unrounded K and V to
+the promoted prefix, then compute scaled dot products, softmax and the weighted sum in FP64. Record
+squared error, reference energy, peak absolute error and counts of closer and farther elements versus
+eager for each of Q, K, V and the output. BF16 rounding is used only for the separate mismatch count.
+The fa4-wide-first and fa4-static controls respectively reorder the isolation session's shape pairs
+and request fixed shapes from the compiler. Each has a separate CUDA diagnostic group.
+
 Each `decode-paired-<hidden>` group uses the eager packed entries from `fa4-writes-<hidden>` alongside
 `layer_decode_populated`, including the FSLA producer and decode step from populated state. Compare
 only complete, successful entries in one session. The original `decode-prefix` groups retain their eager arms.

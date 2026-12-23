@@ -330,6 +330,14 @@ def decode_producers(name: str, hidden: int, prefixes: tuple[int, ...], modes: t
                  breakdown=breakdown, jit=any(m.startswith("compiled") for m in modes))
 
 
+def decode_precision(hidden: int, prefixes: tuple[int, ...]) -> Group:
+    """Packed eager and compiled on the same stored draws, measured against the unrounded FP64 step."""
+    base = decode_producers(f"fa4-fp64-{hidden}", hidden, prefixes, ("packed", "compiled_packed"))
+    arms = tuple((name.replace("@", "@d"), {**params, "fp64": 1, "isolate": int(params["producer"] == "compiled_packed")})
+                 for name, params in base.flash_arms)
+    return dataclasses.replace(base, flash_arms=arms, together=(tuple(a for a, _ in arms),))
+
+
 def decode_isolation() -> Group:
     """Repeat the short-prefix cases with query-only and cache-only substitutions before timing."""
     arms = []
@@ -340,7 +348,20 @@ def decode_isolation() -> Group:
                 name, params = name.replace("@cp", "@iso"), {**params, "isolate": 1}
             arms.append((name, params))
     return Group("fa4-isolate", "diagnostic attribution of projected FA4 output differences at short prefixes",
-                 (), ("qkv-L1-dv64-h16",), (tuple(a for a, _ in arms),), flash_arms=tuple(arms), heads=16, jit=True)
+                 (), ("qkv-L1-dv64-h16",), (tuple(a for a, _ in arms),), flash_arms=tuple(arms),
+                 heads=16, jit=True, breakdown=True)
+
+
+def decode_specialization(*, static: bool) -> Group:
+    """Keep the isolation cells and change only compile specialization or the order of the shape pairs."""
+    base = decode_isolation()
+    if static:
+        arms = tuple((name.replace("@iso", "@fix"), {**p, "static": 1}) if p.get("isolate") else (name, p)
+                     for name, p in base.flash_arms)
+    else:
+        arms = tuple(sorted(base.flash_arms, key=lambda a: -a[1]["hidden"]))
+    return dataclasses.replace(base, name="fa4-static" if static else "fa4-wide-first",
+                               flash_arms=arms, together=(tuple(a for a, _ in arms),))
 
 
 def prefix_decode(prefixes: tuple[int, ...], dv: int, hidden: int, kv_heads: int, heads: int) -> Group:
@@ -573,6 +594,9 @@ STANDARD = {g.name: g for g in (
     decode_producers("fa4-repeat", CENTRE_HIDDEN, (PREFIXES[0],), tuple(reversed(PRODUCER_CODES))),
     *(decode_producers(f"fa4-pairs-{h}", h, PREFIXES, ("eager", "compiled_packed")) for h in HIDDENS),
     decode_isolation(),
+    decode_specialization(static=False),
+    decode_specialization(static=True),
+    *(decode_precision(h, PREFIXES) for h in HIDDENS),
     *(decode_producers(f"fa4-writes-{h}", h, PREFIXES, ("eager", "packed")) for h in HIDDENS),
     *(paired_decode(PREFIXES, h) for h in HIDDENS),
     *(prefix_decode(PREFIXES, 64, h, 4, 16) for h in HIDDENS),

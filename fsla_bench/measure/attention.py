@@ -63,7 +63,8 @@ from __future__ import annotations
 #: absent), whether the call decodes the cell's last token alone (`decode`, 1), and the key and value heads (`kv_heads`,
 #: grouped-query attention: the heads' divisor; the heads when 0), and whether the call goes through FA4's own interface
 #: with its automatic key splits (`native`, 1: FA4's decode path for one query token)
-PARAMS = ("context", "hidden", "heads", "impl", "decode", "kv_heads", "native", "producer", "isolate")
+PARAMS = ("context", "hidden", "heads", "impl", "decode", "kv_heads", "native", "producer", "isolate",
+          "fp64", "static")
 #: the device the entry's own draws are made on (the cell's draw is `realize`'s, on the device it states)
 DEVICE = "cuda"
 
@@ -89,7 +90,41 @@ def _project_packed(x, w, slot, heads, kv_heads, dv):
     return q.view(b, 1, heads, dv).transpose(1, 2).contiguous()
 
 
-def _check_decode(produce, attend, cache_k, cache_v, x, w, heads, kv_heads, dv, *, isolate=False):
+def _decode_reference(x, w, prefix_k, prefix_v, heads):
+    """Project the stored operands and attend to the prefix plus the new token entirely in FP64."""
+    import torch
+
+    batch, kv_heads, _, dv = prefix_k.shape
+    q, k, v = (x.double() @ w.double()).split((heads * dv, kv_heads * dv, kv_heads * dv), dim=-1)
+    q = q.reshape(batch, heads, 1, dv)
+    k, v = (t.reshape(batch, kv_heads, 1, dv) for t in (k, v))
+    #: The one new query sees every position. Handle a KV head at a time so even a
+    #: million-token cache stays shared across its query heads.
+    groups = q.view(batch, kv_heads, heads // kv_heads, dv)
+    output = torch.empty_like(q)
+    for h in range(kv_heads):
+        keys = torch.cat((prefix_k[:, h].double(), k[:, h]), dim=1)
+        weights = ((groups[:, h] @ keys.transpose(1, 2)) * (dv ** -0.5)).softmax(-1)
+        values = torch.cat((prefix_v[:, h].double(), v[:, h]), dim=1)
+        output.view_as(groups)[:, h].copy_(weights @ values)
+    return q, k, v, output
+
+
+def _errors(got, reference, eager):
+    """Compare before rounding the reference. Count ties and wins against eager on the same coordinates."""
+    import torch
+
+    delta = got.double() - reference
+    other = (eager.double() - reference).abs()
+    if not torch.isfinite(delta).all():
+        raise ValueError("a projected decode error is nonfinite")
+    return {"elements": delta.numel(), "error_sq": delta.square().sum().item(),
+            "reference_sq": reference.square().sum().item(), "max_abs": delta.abs().max().item(),
+            "rounded_mismatches": (got != reference.to(got.dtype)).sum().item(),
+            "closer": (delta.abs() < other).sum().item(), "farther": (delta.abs() > other).sum().item()}
+
+
+def _check_decode(produce, attend, cache_k, cache_v, x, w, heads, kv_heads, dv, *, isolate=False, fp64=False):
     """Compare one complete decode before capture. Discard the snapshots before timing."""
     import torch
 
@@ -108,6 +143,14 @@ def _check_decode(produce, attend, cache_k, cache_v, x, w, heads, kv_heads, dv, 
     if actual.stride() != query.stride():
         raise ValueError(f"the decode query strides changed from {query.stride()} to {actual.stride()}")
     checks = {"prefix_equal": True}
+    if fp64:
+        reference = _decode_reference(x, w, *prefix, heads)
+        checks["fp64"] = {
+            label: _errors(got, target, baseline)
+            for label, got, target, baseline in zip(("query", "key", "value", "output"),
+                                                    (actual, key, value, output), reference,
+                                                    (query, k, v, expected), strict=True)
+        }
     if isolate:
         #: Attribute numerical differences by changing one operand at a time. Restore
         #: the measured slot before warmup. This diagnostic records the direct test too.
@@ -201,6 +244,11 @@ def flash(cell, params):
     isolate = bool(params.get("isolate"))
     if isolate and mode != "compiled_packed":
         raise ValueError("the operand isolation diagnostic requires compiled packed decode")
+    fp64, static = bool(params.get("fp64")), bool(params.get("static"))
+    if fp64 and mode is None:
+        raise ValueError("the FP64 decode reference requires a producer")
+    if static and mode not in ("compiled", "compiled_packed"):
+        raise ValueError("static specialization requires a compiled producer")
     packed = mode in ("packed", "compiled_packed")
     compiled = mode in ("compiled", "compiled_packed")
     dtype = cell.torch_dtype
@@ -256,7 +304,7 @@ def flash(cell, params):
     if mode is not None:
         project = _project_packed if packed else _project
         if compiled:
-            project = torch.compile(project, fullgraph=True, mode=COMPILE_MODE)
+            project = torch.compile(project, fullgraph=True, mode=COMPILE_MODE, dynamic=False if static else None)
         slots = (cache[:, :, :, context:context + 1],) if packed else (
             cache_k[:, :, context:context + 1], cache_v[:, :, context:context + 1])
 
@@ -283,7 +331,8 @@ def flash(cell, params):
     use()
     if mode is not None:
         with torch.no_grad():
-            checks = _check_decode(produce, attend, cache_k, cache_v, x, w, heads, kv_heads, dv, isolate=isolate)
+            checks = _check_decode(produce, attend, cache_k, cache_v, x, w, heads, kv_heads, dv,
+                                   isolate=isolate, fp64=fp64)
     launch()
 
     #: THE ENTRY'S LEVEL (Blake, 2026-12-14): attention alone prices the op, attention with its QKV projection (`hidden`) the
@@ -300,6 +349,6 @@ def flash(cell, params):
              "device": torch.cuda.get_device_name(0)}
     if mode is not None:
         built.update(producer=mode, packed=packed, isolate=isolate, compile_mode=COMPILE_MODE if compiled else None,
-                     checks=checks)
+                     checks=checks, static=static)
     return Timed(launch=launch, built=built, reset=use)
 

@@ -216,3 +216,26 @@ def test_isolation_keeps_the_direct_output_failure_visible():
     checks = _check_decode(*args, isolate=True)
     assert not checks["output_close"] and checks["query_only_matches_measured"]
     assert checks["kv_only_changed"] == 0 and checks["query_only_changed"] == 2
+
+
+def test_double_decode_includes_the_new_token_and_shares_kv_within_groups():
+    from fsla_bench.measure.attention import _decode_reference, _errors
+
+    rng = torch.Generator().manual_seed(18)
+
+    def draw(*shape):
+        return torch.randn(*shape, generator=rng).bfloat16()
+
+    x, w = draw(2, 1, 5), draw(5, 32)
+    prefix_k, prefix_v = draw(2, 2, 7, 4), draw(2, 2, 7, 4)
+    q, k, v, out = _decode_reference(x, w, prefix_k, prefix_v, 4)
+    projected = (x.double().unsqueeze(-1) * w.double()).sum(-2)
+    torch.testing.assert_close(torch.cat((q.flatten(1), k.flatten(1), v.flatten(1)), 1), projected[:, 0])
+    keys = torch.cat((prefix_k.double(), k), 2).repeat_interleave(2, dim=1)
+    values = torch.cat((prefix_v.double(), v), 2).repeat_interleave(2, dim=1)
+    scores = (q * keys).sum(-1) / 2
+    want = (scores.softmax(-1).unsqueeze(-1) * values).sum(2, keepdim=True)
+    torch.testing.assert_close(out, want)
+    error = _errors(out.bfloat16(), out, out)
+    assert error["rounded_mismatches"] == 0 and error["error_sq"] > 0
+    assert error["farther"] == out.numel() and not error["closer"]
