@@ -56,6 +56,11 @@ The separate and packed KV layouts each run eager and compiled. Only the produce
 The entry verifies the unchanged prefix, query layout, updated keys and values and attention output before capture.
 The stopwatch captures the full call after warmup. `diag-fa4-producers` traces separate replays to identify kernels.
 
+The `fa4-pairs-<hidden>` groups compare eager with compiled packed, and `fa4-writes-<hidden>` compare
+the same two layouts with eager arithmetic. Both check every output against eager with PyTorch's default
+tolerances. The separate `fa4-isolate` diagnostic records the same pass or failure and measures the effect
+of changing only the query and only the KV slot before timing. Its timings are diagnostic only.
+
 ### Groups and sessions (`groups.py`, `measure/sessions.bzl`)
 
 A GROUP is a selection of central cells and its relation, as code: what it holds (`L1024-N65536-dv64`: 1024 tokens,

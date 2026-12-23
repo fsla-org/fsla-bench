@@ -330,6 +330,19 @@ def decode_producers(name: str, hidden: int, prefixes: tuple[int, ...], modes: t
                  breakdown=breakdown, jit=any(m.startswith("compiled") for m in modes))
 
 
+def decode_isolation() -> Group:
+    """Repeat the short-prefix cases with query-only and cache-only substitutions before timing."""
+    arms = []
+    for hidden, prefixes in ((4096, (4096, 16384)), (8192, (4096,))):
+        pair = decode_producers("isolation", hidden, prefixes, ("eager", "compiled_packed"))
+        for name, params in pair.flash_arms:
+            if params["producer"] == "compiled_packed":
+                name, params = name.replace("@cp", "@iso"), {**params, "isolate": 1}
+            arms.append((name, params))
+    return Group("fa4-isolate", "diagnostic attribution of projected FA4 output differences at short prefixes",
+                 (), ("qkv-L1-dv64-h16",), (tuple(a for a, _ in arms),), flash_arms=tuple(arms), heads=16, jit=True)
+
+
 def prefix_decode(prefixes: tuple[int, ...], dv: int, hidden: int, kv_heads: int, heads: int) -> Group:
     """DECODE AGAINST A POPULATED PREFIX at each prefix of `prefixes`, at the hidden width `hidden`: one new token, `heads`
     query heads of `kv_heads` shared key and value heads, value width `dv`, bf16. FSLA's layer cells (the centre's four write
@@ -549,6 +562,8 @@ STANDARD = {g.name: g for g in (
     decode_producers("fa4-producers", CENTRE_HIDDEN, (PREFIXES[0],), tuple(PRODUCER_CODES), breakdown=True),
     decode_producers("fa4-repeat", CENTRE_HIDDEN, (PREFIXES[0],), tuple(reversed(PRODUCER_CODES))),
     *(decode_producers(f"fa4-pairs-{h}", h, PREFIXES, ("eager", "compiled_packed")) for h in HIDDENS),
+    decode_isolation(),
+    *(decode_producers(f"fa4-writes-{h}", h, PREFIXES, ("eager", "packed")) for h in HIDDENS),
     *(prefix_decode(PREFIXES, 64, h, 4, 16) for h in HIDDENS),
     *(prefix_prefill(c, PREFIXES, 64, h, 4, 16) for c in (1024, 4096) for h in HIDDENS),
 )}

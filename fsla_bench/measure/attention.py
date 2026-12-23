@@ -63,7 +63,7 @@ from __future__ import annotations
 #: absent), whether the call decodes the cell's last token alone (`decode`, 1), and the key and value heads (`kv_heads`,
 #: grouped-query attention: the heads' divisor; the heads when 0), and whether the call goes through FA4's own interface
 #: with its automatic key splits (`native`, 1: FA4's decode path for one query token)
-PARAMS = ("context", "hidden", "heads", "impl", "decode", "kv_heads", "native", "producer")
+PARAMS = ("context", "hidden", "heads", "impl", "decode", "kv_heads", "native", "producer", "isolate")
 #: the device the entry's own draws are made on (the cell's draw is `realize`'s, on the device it states)
 DEVICE = "cuda"
 
@@ -89,7 +89,7 @@ def _project_packed(x, w, slot, heads, kv_heads, dv):
     return q.view(b, 1, heads, dv).transpose(1, 2).contiguous()
 
 
-def _check_decode(produce, attend, cache_k, cache_v, x, w, heads, kv_heads, dv):
+def _check_decode(produce, attend, cache_k, cache_v, x, w, heads, kv_heads, dv, *, isolate=False):
     """Compare one complete decode before capture. Discard the snapshots before timing."""
     import torch
 
@@ -108,9 +108,30 @@ def _check_decode(produce, attend, cache_k, cache_v, x, w, heads, kv_heads, dv):
     if actual.stride() != query.stride():
         raise ValueError(f"the decode query strides changed from {query.stride()} to {actual.stride()}")
     checks = {"prefix_equal": True}
+    if isolate:
+        #: Attribute numerical differences by changing one operand at a time. Restore
+        #: the measured slot before warmup. This diagnostic records the direct test too.
+        with_new_kv = attend(query)
+        new_key, new_value = key.clone(), value.clone()
+        key.copy_(k)
+        value.copy_(v)
+        with_new_query = attend(actual)
+        key.copy_(new_key)
+        value.copy_(new_value)
+        torch.testing.assert_close(with_new_kv, expected)
+        torch.testing.assert_close(with_new_query, output)
+        checks.update(kv_only_changed=int((with_new_kv != expected).sum().item()),
+                      query_only_changed=int((with_new_query != expected).sum().item()),
+                      query_only_matches_measured=torch.equal(with_new_query, output))
     for label, got, want in (("key", key, k), ("value", value, v), ("query", actual, query),
                              ("output", output, expected)):
-        torch.testing.assert_close(got, want, msg=lambda msg, name=label: f"{name} versus eager: {msg}")
+        try:
+            torch.testing.assert_close(got, want, msg=lambda msg, name=label: f"{name} versus eager: {msg}")
+            checks[f"{label}_close"] = True
+        except AssertionError:
+            if not isolate or label != "output":
+                raise
+            checks["output_close"] = False
         checks[f"{label}_different"] = int((got != want).sum().item())
         checks[f"{label}_max_abs"] = (got.float() - want.float()).abs().max().item()
     return checks
@@ -177,6 +198,9 @@ def flash(cell, params):
     mode = params.get("producer")
     if mode is not None and (mode not in PRODUCERS or not (native and hidden and c == 1)):
         raise ValueError(f"producer must be one of {PRODUCERS} on a projected native FA4 token, got {mode!r}")
+    isolate = bool(params.get("isolate"))
+    if isolate and mode != "compiled_packed":
+        raise ValueError("the operand isolation diagnostic requires compiled packed decode")
     packed = mode in ("packed", "compiled_packed")
     compiled = mode in ("compiled", "compiled_packed")
     dtype = cell.torch_dtype
@@ -259,7 +283,7 @@ def flash(cell, params):
     use()
     if mode is not None:
         with torch.no_grad():
-            checks = _check_decode(produce, attend, cache_k, cache_v, x, w, heads, kv_heads, dv)
+            checks = _check_decode(produce, attend, cache_k, cache_v, x, w, heads, kv_heads, dv, isolate=isolate)
     launch()
 
     #: THE ENTRY'S LEVEL (Blake, 2026-12-14): attention alone prices the op, attention with its QKV projection (`hidden`) the
@@ -275,6 +299,6 @@ def flash(cell, params):
              "cache_bytes": 2 * b * kv_heads * (context + c) * dv * dtype.itemsize,
              "device": torch.cuda.get_device_name(0)}
     if mode is not None:
-        built.update(producer=mode, packed=packed, compile_mode=COMPILE_MODE if compiled else None, checks=checks)
+        built.update(producer=mode, packed=packed, isolate=isolate, compile_mode=COMPILE_MODE if compiled else None, checks=checks)
     return Timed(launch=launch, built=built, reset=use)
 
