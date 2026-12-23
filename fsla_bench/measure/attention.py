@@ -50,9 +50,9 @@ session's breakdown (a group that holds it traces `cuda`). The prefix's cache is
 new tokens' keys and values with the bytes it wrote before, so every call reads the same cache and nothing needs
 restoring between calls. What the entry reports records the cache's bytes.
 
-For native one-token projected entries, the explicit producer modes compare separate and packed KV writes,
-each eager or compiled. Only the projection and tail writes can be compiled. The stopwatch captures those and
-native attention together after the entry checks them against eager.
+Native FA4 projects one new token with a fixed-shape compiled producer and one packed KV write.
+Setup uses the same producer eagerly for validation and records the errors against FP64. The stopwatch
+captures the compiled producer and native attention together.
 
 Which attention cell stands beside which FSLA cells is a group's (`groups.py`).
 """
@@ -63,23 +63,9 @@ from __future__ import annotations
 #: absent), whether the call decodes the cell's last token alone (`decode`, 1), and the key and value heads (`kv_heads`,
 #: grouped-query attention: the heads' divisor; the heads when 0), and whether the call goes through FA4's own interface
 #: with its automatic key splits (`native`, 1: FA4's decode path for one query token)
-PARAMS = ("context", "hidden", "heads", "impl", "decode", "kv_heads", "native", "producer", "isolate",
-          "fp64", "static")
-#: the device the entry's own draws are made on (the cell's draw is `realize`'s, on the device it states)
+PARAMS = ("context", "hidden", "heads", "impl", "decode", "kv_heads", "native")
 DEVICE = "cuda"
-
-
-PRODUCERS = ("eager", "packed", "compiled", "compiled_packed")
 COMPILE_MODE = "max-autotune-no-cudagraphs"
-
-
-def _project(x, w, key, value, heads, kv_heads, dv):
-    """Write the two single-token destinations and return the query in attention layout."""
-    b = x.shape[0]
-    q, k, v = (x @ w).split((heads * dv, kv_heads * dv, kv_heads * dv), dim=-1)
-    key.copy_(k.view(b, 1, kv_heads, dv).transpose(1, 2))
-    value.copy_(v.view(b, 1, kv_heads, dv).transpose(1, 2))
-    return q.view(b, 1, heads, dv).transpose(1, 2).contiguous()
 
 
 def _project_packed(x, w, slot, heads, kv_heads, dv):
@@ -124,60 +110,42 @@ def _errors(got, reference, eager):
             "closer": (delta.abs() < other).sum().item(), "farther": (delta.abs() > other).sum().item()}
 
 
-def _check_decode(produce, attend, cache_k, cache_v, x, w, heads, kv_heads, dv, *, isolate=False, fp64=False):
-    """Compare one complete decode before capture. Discard the snapshots before timing."""
+def _check_decode(produce, attend, cache, x, w, heads, kv_heads, dv):
+    """Run eager and compiled on the same slot before capture. Release the snapshots before timing."""
     import torch
 
-    prefix = tuple(t[:, :, :-1].clone() for t in (cache_k, cache_v))
-    key, value = cache_k[:, :, -1:], cache_v[:, :, -1:]
-    query = _project(x, w, key, value, heads, kv_heads, dv)
+    prefix = cache[:, :, :, :-1].clone()
+    slot = cache[:, :, :, -1:]
+    query = _project_packed(x, w, slot, heads, kv_heads, dv)
     expected = attend(query)
-    k, v = key.clone(), value.clone()
-    key.zero_()
-    value.zero_()
+    eager_slot = slot.clone()
+    slot.zero_()
     actual = produce()
     output = attend(actual)
-    for before, after in zip(prefix, (cache_k, cache_v), strict=True):
-        if not torch.equal(before, after[:, :, :-1]):
-            raise ValueError("the decode producer changed the populated prefix")
-    if actual.stride() != query.stride():
-        raise ValueError(f"the decode query strides changed from {query.stride()} to {actual.stride()}")
-    checks = {"prefix_equal": True}
-    if fp64:
-        reference = _decode_reference(x, w, *prefix, heads)
-        checks["fp64"] = {
-            label: _errors(got, target, baseline)
-            for label, got, target, baseline in zip(("query", "key", "value", "output"),
-                                                    (actual, key, value, output), reference,
-                                                    (query, k, v, expected), strict=True)
-        }
-    if isolate:
-        #: Attribute numerical differences by changing one operand at a time. Restore
-        #: the measured slot before warmup. This diagnostic records the direct test too.
-        with_new_kv = attend(query)
-        new_key, new_value = key.clone(), value.clone()
-        key.copy_(k)
-        value.copy_(v)
-        with_new_query = attend(actual)
-        key.copy_(new_key)
-        value.copy_(new_value)
-        torch.testing.assert_close(with_new_kv, expected)
-        torch.testing.assert_close(with_new_query, output)
-        checks.update(kv_only_changed=int((with_new_kv != expected).sum().item()),
-                      query_only_changed=int((with_new_query != expected).sum().item()),
-                      query_only_matches_measured=torch.equal(with_new_query, output))
-    for label, got, want in (("key", key, k), ("value", value, v), ("query", actual, query),
-                             ("output", output, expected)):
-        try:
-            torch.testing.assert_close(got, want, msg=lambda msg, name=label: f"{name} versus eager: {msg}")
-            checks[f"{label}_close"] = True
-        except AssertionError:
-            if not isolate or label != "output":
-                raise
-            checks["output_close"] = False
-        checks[f"{label}_different"] = int((got != want).sum().item())
-        checks[f"{label}_max_abs"] = (got.float() - want.float()).abs().max().item()
-    return checks
+    if not torch.equal(prefix, cache[:, :, :, :-1]):
+        raise ValueError("the decode producer changed the populated prefix")
+    torch.testing.assert_close(actual, query, check_stride=True)
+    torch.testing.assert_close(slot, eager_slot)
+
+    #: A BF16 query rounding difference can change attention. Compare the writes
+    #: with the same query and retain the direct output comparison in the record.
+    try:
+        torch.testing.assert_close(output, expected)
+        output_close = True
+    except AssertionError:
+        torch.testing.assert_close(attend(query), expected)
+        compiled_slot = slot.clone()
+        slot.copy_(eager_slot)
+        torch.testing.assert_close(attend(actual), output)
+        slot.copy_(compiled_slot)
+        output_close = False
+
+    reference = _decode_reference(x, w, *prefix.unbind(0), heads)
+    errors = {label: _errors(got, target, baseline)
+              for label, got, target, baseline in zip(("query", "key", "value", "output"),
+                                                      (actual, *slot.unbind(0), output), reference,
+                                                      (query, *eager_slot.unbind(0), expected), strict=True)}
+    return {"prefix_equal": True, "output_close": output_close, "fp64": errors}
 
 
 def flash(cell, params):
@@ -238,19 +206,8 @@ def flash(cell, params):
     c, dv, b = cell.tokens, cell.dv, cell.B
     if decode:
         c, context = 1, cell.tokens - 1
-    mode = params.get("producer")
-    if mode is not None and (mode not in PRODUCERS or not (native and hidden and c == 1)):
-        raise ValueError(f"producer must be one of {PRODUCERS} on a projected native FA4 token, got {mode!r}")
-    isolate = bool(params.get("isolate"))
-    if isolate and mode != "compiled_packed":
-        raise ValueError("the operand isolation diagnostic requires compiled packed decode")
-    fp64, static = bool(params.get("fp64")), bool(params.get("static"))
-    if fp64 and mode is None:
-        raise ValueError("the FP64 decode reference requires a producer")
-    if static and mode not in ("compiled", "compiled_packed"):
-        raise ValueError("static specialization requires a compiled producer")
-    packed = mode in ("packed", "compiled_packed")
-    compiled = mode in ("compiled", "compiled_packed")
+    projected_decode = bool(impl == "FA4" and hidden and c == 1 and (native or decode or context))
+    native = native or projected_decode
     dtype = cell.torch_dtype
     #: A PROJECTED ENTRY (`hidden`) draws no QKV: the projection replaces its query and overwrites the cache's tail, so the
     #: cell's tensors would stay live, three of them at the cell's size, in every process that holds the entry. Its cache,
@@ -266,7 +223,7 @@ def flash(cell, params):
     if decode and not hidden:
         #: the cell's own last query over its own keys and values
         cache_k, cache_v, q = k, v, q[:, :, -1:].contiguous()
-    elif packed:
+    elif projected_decode:
         cache = torch.empty((2, b, kv_heads, context + c, dv), device=DEVICE, dtype=dtype)
         cache_k, cache_v = cache.unbind(0)
         cache_k.copy_(draw(b, kv_heads, context + c, dv))
@@ -301,15 +258,12 @@ def flash(cell, params):
                                                                       is_causal=cell.causal, return_debug_mask=False,
                                                                       scale=dv ** -0.5)[0]
 
-    if mode is not None:
-        project = _project_packed if packed else _project
-        if compiled:
-            project = torch.compile(project, fullgraph=True, mode=COMPILE_MODE, dynamic=False if static else None)
-        slots = (cache[:, :, :, context:context + 1],) if packed else (
-            cache_k[:, :, context:context + 1], cache_v[:, :, context:context + 1])
+    if projected_decode:
+        project = torch.compile(_project_packed, fullgraph=True, mode=COMPILE_MODE, dynamic=False)
+        slot = cache[:, :, :, -1:]
 
         def produce():
-            query = project(x, w, *slots, heads, kv_heads, dv)
+            query = project(x, w, slot, heads, kv_heads, dv)
             #: Inductor can preserve the combined width as a singleton stride. Give FA4
             #: exactly the eager strides on the one-token view, without a copy.
             return query.view(b, 1, heads, dv).transpose(1, 2)
@@ -318,7 +272,7 @@ def flash(cell, params):
         if not hidden:
             return attend(q)
         with torch.no_grad():
-            if mode is not None:
+            if projected_decode:
                 return attend(produce())
             qkv = torch.matmul(x, w)
             new_q, new_k, new_v = (part.view(b, c, n, dv).transpose(1, 2) for part, n in
@@ -329,10 +283,9 @@ def flash(cell, params):
             return attend(new_q.contiguous())
 
     use()
-    if mode is not None:
+    if projected_decode:
         with torch.no_grad():
-            checks = _check_decode(produce, attend, cache_k, cache_v, x, w, heads, kv_heads, dv,
-                                   isolate=isolate, fp64=fp64)
+            checks = _check_decode(produce, attend, cache, x, w, heads, kv_heads, dv)
     launch()
 
     #: THE ENTRY'S LEVEL (Blake, 2026-12-14): attention alone prices the op, attention with its QKV projection (`hidden`) the
@@ -342,13 +295,13 @@ def flash(cell, params):
     built = {"cell": cell.name, "level": level, "library": "torch", "torch": torch.__version__, "backend": "flash",
              "implementation": current_flash_attention_impl() or "FA2", "tokens": c, "context": context,
              "hidden": hidden, "decode": bool(decode), "kv_heads": kv_heads, "group": heads // kv_heads,
-             "projection": "torch.compile" if compiled else "cublas" if hidden else None, "d_v": dv,
+             "projection": "torch.compile" if projected_decode else "cublas" if hidden else None,
+             "d_v": dv,
              "heads": heads, "batch": b, "dtype": DTYPES[cell.dtype], "causal": cell.causal,
              "mask": "bottom-right" if (context or hidden or decode or grouped) else "full", "native": bool(native),
              "cache_bytes": 2 * b * kv_heads * (context + c) * dv * dtype.itemsize,
              "device": torch.cuda.get_device_name(0)}
-    if mode is not None:
-        built.update(producer=mode, packed=packed, isolate=isolate, compile_mode=COMPILE_MODE if compiled else None,
-                     checks=checks, static=static)
+    if projected_decode:
+        built.update(producer="compiled_packed", packed=True, compile_mode=COMPILE_MODE, static=True, checks=checks)
     return Timed(launch=launch, built=built, reset=use)
 

@@ -80,17 +80,27 @@ def test_the_gain_axis_times_fsla_alone_at_each_gain():
     assert not group.flash_arms
 
 
-def test_the_decode_group_times_fa4s_own_decode_path_beside_fsla_from_a_populated_state_at_each_prefix():
+def test_only_fixed_packed_fa4_is_paired_with_populated_decode():
+    paired = [g for g in groups.STANDARD.values() if any(s[0] == "layer_decode_populated" for s in g.together)]
+    assert {g.name for g in paired} == {f"decode-paired-fixed-{h}" for h in groups.HIDDENS}
+    for hidden in groups.HIDDENS:
+        group = groups.GROUPS[f"decode-paired-fixed-{hidden}"]
+        assert group.jit and not group.trace
+        names = tuple(f"flash@sp{hidden}t{t}" for t in groups.PREFIXES)
+        assert group.together == (("layer_decode_populated", *names),)
+        assert group.flash_arms == tuple(
+            (name, {"impl": "FA4", "native": 1, "heads": 16, "kv_heads": 4, "context": t, "hidden": hidden})
+            for name, t in zip(names, groups.PREFIXES, strict=True))
+        assert group.cells[-1] == "qkv-L1-dv64-h16"
+
+
+def test_attention_only_decode_keeps_its_own_session():
     group = groups.GROUPS["decode-prefix-L4096-L1048576-dv64"]
-    flash = dict(group.flash_arms)
-    assert len(flash) == 2 * len(groups.PREFIXES)
-    assert all(p["native"] == 1 and p["impl"] == "FA4" and p["kv_heads"] == 4 for p in flash.values())
-    assert sorted(p["context"] for p in flash.values()) == sorted(2 * groups.PREFIXES)
-    layer_session, op_session, empty_session = group.together
-    assert (layer_session[0], op_session[0], empty_session) == ("layer_decode_populated", "decode_step", ("layer_decode",))
-    assert all("hidden" in flash[a] for a in layer_session[1:]) and not any("hidden" in flash[a] for a in op_session[1:])
-    assert [c for c in group.cells if c.startswith("layer-")] == [
-        f"layer-alt-entmax1.5-16x16x16x16-T{t}-q4-h4-g4-dec1-s7430" for t in groups.PREFIXES]
+    names = tuple(f"flash@FA4n,T={t}" for t in groups.PREFIXES)
+    assert group.together == (("decode_step", *names), ("layer_decode",))
+    assert group.flash_arms == tuple((name, {"impl": "FA4", "native": 1, "kv_heads": 4, "context": t})
+                                    for name, t in zip(names, groups.PREFIXES, strict=True))
+    assert not group.jit
 
 
 def test_decode_and_continued_prefill_fan_out_over_the_hidden_widths_each_on_its_own_cells():
@@ -102,16 +112,14 @@ def test_decode_and_continued_prefill_fan_out_over_the_hidden_widths_each_on_its
         layers = [c for c in decode.cells if c.startswith("layer-")]
         assert [c.rsplit("-", 1)[0] for c in layers] == [
             f"layer-alt-entmax1.5-16x16x16x16-T{t}-q4-h4-g4-dec1" for t in groups.PREFIXES]
-        flash = dict(decode.flash_arms)
-        assert {p["hidden"] for a, p in flash.items() if "hidden" in p} == {hidden}
-        assert all(f",h={hidden}" in a for a, p in flash.items() if "hidden" in p)
+        assert tuple(layers) == groups.STANDARD[f"decode-paired-fixed-{hidden}"].cells[:-1]
         for chunk in (1024, 4096):
             prefill = groups.GROUPS[f"prefill-prefix-c{chunk}-dv64" + ("" if hidden == 2048 else f"-hid{hidden}")]
             seeds.setdefault(hidden, set()).update({layers[0].rsplit("-", 1)[1], prefill.cells[0].rsplit("-", 1)[1]})
         if hidden != 2048:
             #: what no hidden changes (the decode step, attention alone) belongs to the centre's group
-            assert [session[0] for session in decode.together] == ["layer_decode_populated", "layer_decode"]
-            assert not any("hidden" not in p for p in flash.values())
+            assert decode.together == (("layer_decode",),)
+            assert not decode.flash_arms
     assert len({s for each in seeds.values() for s in each}) == 2 * len(groups.HIDDENS), "each cell a seed of its own"
 
 
@@ -174,7 +182,7 @@ def test_a_group_is_refused_whose_layer_cells_differ_from_its_stated_hidden_head
     from fsla_devtools.cells import central
 
     registry = central()
-    decode = groups.GROUPS["decode-prefix-L4096-L1048576-dv64"]
+    decode = groups.GROUPS["decode-paired-fixed-2048"]
     groups.check(decode, registry)
     for stated in ((1024, 4, 4), (2048, 8, 4), (2048, 4, 2)):
         with pytest.raises(ValueError, match="states layers"):
@@ -182,12 +190,12 @@ def test_a_group_is_refused_whose_layer_cells_differ_from_its_stated_hidden_head
     with pytest.raises(ValueError, match="states no"):
         groups.check(dataclasses.replace(decode, layers=()), registry)
     #: the 1,024-hidden group's arms with the 2,048-hidden cells: the cells' own hidden width is read, not their name
-    narrow = groups.GROUPS["decode-prefix-L4096-L1048576-dv64-hid1024"]
+    narrow = groups.GROUPS["decode-paired-fixed-1024"]
     with pytest.raises(ValueError, match="states layers"):
         groups.check(dataclasses.replace(narrow, cells=decode.cells), registry)
     #: eight shared key and value heads move the cells with them: the name derived from them is no cell the registry holds
     with pytest.raises(KeyError):
-        groups.check(groups.prefix_decode(groups.PREFIXES, 64, 2048, 8, 16), registry)
+        groups.check(groups.prefix_decode(groups.PREFIXES, 64, 2048, 8, 16)[0], registry)
 
 
 def test_a_pair_is_refused_whose_feature_dimension_or_heads_are_not_the_fsla_slot_count_and_write_heads():
@@ -224,73 +232,3 @@ def test_the_carry_group_times_the_op_the_kernel_over_a_fixed_plan_and_the_plann
     group = groups.GROUPS["carry-alt-k4-256x256-T65536-s6276"]
     assert group.together == (("carry_op",), ("carry",), ("carry_plan",))
     assert "the carry kernel alone over a fixed plan" in group.holds
-
-
-def test_fa4_compares_all_producers_on_the_same_projected_token():
-    first = groups.STANDARD["fa4-producers"]
-    repeat = groups.STANDARD["fa4-repeat"]
-    assert first.jit and repeat.jit and first.breakdown
-    assert first.cells == repeat.cells == ("qkv-L1-dv64-h16",)
-    assert first.together == (tuple(dict(first.flash_arms)),)
-    assert first.together[0] == tuple(reversed(repeat.together[0]))
-    assert {p["producer"] for _, p in first.flash_arms} == {"eager", "packed", "compiled", "compiled_packed"}
-    for _, params in first.flash_arms:
-        assert (params["hidden"], params["context"], params["kv_heads"], params["native"]) == (2048, 4096, 4, 1)
-
-
-def test_the_projected_decode_pairs_cover_each_prefix_in_one_session_per_width():
-    for hidden in groups.HIDDENS:
-        group = groups.STANDARD[f"fa4-pairs-{hidden}"]
-        assert group.together == (tuple(dict(group.flash_arms)),)
-        assert not group.trace
-        assert {p["hidden"] for _, p in group.flash_arms} == {hidden}
-        assert {(p["context"], p["producer"]) for _, p in group.flash_arms} == {
-            (prefix, mode) for prefix in groups.PREFIXES for mode in ("eager", "compiled_packed")}
-
-
-def test_populated_layer_decode_uses_the_same_packed_reference_as_the_sweep():
-    for hidden in groups.HIDDENS:
-        paired = groups.STANDARD[f"decode-paired-{hidden}"]
-        sweep = groups.STANDARD[f"fa4-writes-{hidden}"]
-        expected = tuple((a, p) for a, p in sweep.flash_arms if p["producer"] == "packed")
-        assert not paired.jit and not paired.trace
-        assert paired.flash_arms == expected
-        assert paired.together == (("layer_decode_populated", *(a for a, _ in expected)),)
-        assert len(paired.cells) == len(groups.PREFIXES) + 1
-        assert paired.cells[-1] == "qkv-L1-dv64-h16"
-
-
-def test_decode_precision_and_compile_order_controls():
-    for hidden in groups.HIDDENS:
-        group = groups.STANDARD[f"fa4-fp64-{hidden}"]
-        assert group.jit and not group.trace
-        assert all(params["fp64"] for _, params in group.flash_arms)
-        assert {(p["producer"], p["context"]) for _, p in group.flash_arms} == {
-            (arm, ctx) for ctx in groups.PREFIXES for arm in ("packed", "compiled_packed")}
-    base, wide, fixed = (groups.STANDARD[f"fa4-{kind}"] for kind in ("isolate", "wide-first", "static"))
-    assert sorted(wide.flash_arms) == sorted(base.flash_arms)
-    assert wide.flash_arms[0][1]["hidden"] == 8192
-    assert all(g.breakdown for g in (base, wide, fixed))
-    assert [{k: v for k, v in params.items() if k != "static"} for _, params in fixed.flash_arms] == [
-        params for _, params in base.flash_arms]
-
-
-def test_fixed_decode_reverses_the_same_pairs_and_uses_the_compiled_entries_beside_fsla():
-    for hidden in groups.HIDDENS:
-        sweep = groups.STANDARD[f"fa4-fixed-{hidden}"]
-        auto = groups.STANDARD[f"fa4-fp64-{hidden}"]
-        paired = groups.STANDARD[f"decode-paired-fixed-{hidden}"]
-        assert sweep.jit and paired.jit and not sweep.trace and not paired.trace
-        order = tuple(a for a, _ in sweep.flash_arms)
-        assert sweep.together == (order, order[::-1])
-        fixed = []
-        for (a, p), (old, control) in zip(sweep.flash_arms, auto.flash_arms, strict=True):
-            if p["producer"] == "compiled_packed":
-                assert a != old and p == {**control, "static": 1}
-                fixed.append((a, p))
-            else:
-                assert (a, p) == (old, control)
-        assert len(fixed) == len(groups.PREFIXES)
-        assert paired.flash_arms == tuple(fixed)
-        assert paired.together == (("layer_decode_populated", *(a for a, _ in fixed)),)
-        assert paired.cells == groups.STANDARD[f"decode-paired-{hidden}"].cells

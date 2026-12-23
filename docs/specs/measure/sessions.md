@@ -49,35 +49,16 @@ interleave in one session. It is timed as every entry is, by devtools' stopwatch
 `level` is `op` for attention alone and `layer` with the QKV projection (`hidden`), so a reading pairs it with FSLA's entries of its own level.
 A projected entry draws none of the cell's queries, keys or values (its projection replaces the query and overwrites the cache's tail): it holds its cache, hidden state and weights.
 
-The native FA4 single-token comparison (`fa4-producers`, repeated in reverse declaration order in `fa4-repeat`)
-times one combined QKV projection, the new token's cache writes and causal attention with automatic splits.
-The separate and packed KV layouts each run eager and compiled. Only the producer sees `torch.compile` with
-`fullgraph=True` and `max-autotune-no-cudagraphs`. Its arguments include only the destination slot views of the cache.
-The entry verifies the unchanged prefix, query layout, updated keys and values and attention output before capture.
-The stopwatch captures the full call after warmup. `diag-fa4-producers` traces separate replays to identify kernels.
+The `decode-paired-fixed-<hidden>` groups compare `layer_decode_populated` with native FA4 on one
+new token. Each `flash@sp<hidden>t<prefix>` entry projects QKV together and writes the new K and V
+into a single prebound slot of a packed cache. Only this producer is compiled, with `fullgraph=True`,
+`dynamic=False` and `max-autotune-no-cudagraphs`. The stopwatch captures it and causal FA4 with
+automatic splits in one graph after warmup. Output projection is outside the timed call.
 
-The `fa4-pairs-<hidden>` groups compare eager with compiled packed, and `fa4-writes-<hidden>` compare
-the same two layouts with eager arithmetic. Both check every output against eager with PyTorch's default
-tolerances. The separate `fa4-isolate` diagnostic records the same pass or failure and measures the effect
-of changing only the query and only the KV slot before timing. Its timings are diagnostic only.
-
-The fa4-fp64 groups compare the packed producers to a double-precision calculation on identical stored
-inputs. Before capture, project directly from the BF16 operands in FP64, append the unrounded K and V to
-the promoted prefix, then compute scaled dot products, softmax and the weighted sum in FP64. Record
-squared error, reference energy, peak absolute error and counts of closer and farther elements versus
-eager for each of Q, K, V and the output. BF16 rounding is used only for the separate mismatch count.
-The fa4-wide-first and fa4-static controls respectively reorder the isolation session's shape pairs
-and request fixed shapes from the compiler. Each has a separate CUDA diagnostic group.
-
-Each `fa4-fixed-<hidden>` group compares the same packed eager control with the compiled packed
-producer using `dynamic=False`. Two sessions declare the same ten arms in opposite orders.
-Both check the FP64 errors before capture. The compiled arm records any direct difference from eager
-using the same query and cache isolation checks as the FP64 sweep. The `decode-paired-fixed-<hidden>`
-groups pair those exact compiled entries with `layer_decode_populated`.
-
-Each `decode-paired-<hidden>` group uses the eager packed entries from `fa4-writes-<hidden>` alongside
-`layer_decode_populated`, including the FSLA producer and decode step from populated state. Compare
-only complete, successful entries in one session. The original `decode-prefix` groups retain their eager arms.
+Before capture the entry checks the populated prefix, query layout and new KV slot against the same
+producer run eagerly. It records direct output agreement and FP64 errors for Q, K, V and attention.
+When BF16 query rounding affects the output, the entry checks each query with both cache updates.
+The FP64 reference projects from the promoted operands and includes the unrounded new K and V in attention.
 
 ### Groups and sessions (`groups.py`, `measure/sessions.bzl`)
 
@@ -132,10 +113,10 @@ sweep and its axes, decode against a populated prefix and continued prefill) has
 (`groups.diagnostic`), with the same cells, arms and sessions and `trace = ["cuda"]`, which adds each member's per-kernel
 breakdown from separately traced replays outside the timed ones. Its sessions (`session.diag-<group>.<arms>`) store at their own
 labels, never a standard session's, and it has no memory pass of its own. `//tests/measure:test_sessions` holds every standard
-session to `trace = []`. DECODE AND CONTINUED PREFILL FAN OUT OVER THE HIDDEN WIDTH (1,024, 2,048, 4,096 and 8,192, the prefill
-sweep's): a group each, on the layer cells of its hidden (each its own seed), FA4's projected arms at that hidden; the centre's group
-(2,048) keeps the standard names and also holds what no hidden changes, the decode step and FA4's attention alone; the others
-are `decode-prefix-L4096-L1048576-dv64-hid<hidden>` and `prefill-prefix-c<chunk>-dv64-hid<hidden>`. A group whose entries JIT-compile (`jit`: the compiled FA4 producer and the dense linear-attention reference, whose Triton kernels build
+session to `trace = []`. The decode and continued prefill groups cover hidden widths 1,024, 2,048, 4,096 and 8,192.
+The `decode-prefix` groups time the empty-state layer. At width 2,048 they also compare the carried
+decode step with attention alone. The `prefill-prefix` groups time continued prefill.
+A group whose entries JIT-compile (`jit`: the compiled FA4 producer and the dense linear-attention reference, whose Triton kernels build
 their driver's C when first run) names the pinned interpreter's headers (`python_headers`) on its sessions, which hands
 their actions the graph's compiler and them, never the box's.
 

@@ -176,46 +176,79 @@ def test_a_projected_entrys_cache_input_and_weights_are_the_seeded_draws_in_thei
     assert calls == []
 
 
-def test_the_packed_projection_writes_only_the_new_slot_for_each_batch():
-    from fsla_bench.measure.attention import _check_decode, _project_packed
+def test_packed_projection_writes_only_the_new_slot_for_each_batch():
+    from fsla_bench.measure.attention import _project_packed
 
     generator = torch.Generator().manual_seed(31)
     b, heads, kv_heads, dv = 3, 8, 2, 16
     cache = torch.randn(2, b, kv_heads, 17, dv, generator=generator)
-    key, value = cache.unbind(0)
+    prefix = cache[:, :, :, :-1].clone()
     x = torch.randn(b, 1, 64, generator=generator)
     w = torch.randn(64, (heads + 2 * kv_heads) * dv, generator=generator)
-    slot = cache[:, :, :, -1:]
-    checks = _check_decode(lambda: _project_packed(x, w, slot, heads, kv_heads, dv), lambda q: q.clone(),
-                           key, value, x, w, heads, kv_heads, dv)
-    assert checks.pop("prefix_equal")
-    assert all(checks.pop(f"{name}_close") for name in ("key", "value", "query", "output"))
-    assert not any(checks.values())
+    q = _project_packed(x, w, cache[:, :, :, -1:], heads, kv_heads, dv)
+    query, key, value = (x @ w).split((heads * dv, kv_heads * dv, kv_heads * dv), -1)
+    assert torch.equal(q, query.reshape(b, heads, 1, dv))
+    assert torch.equal(cache[0, :, :, -1], key.reshape(b, kv_heads, dv))
+    assert torch.equal(cache[1, :, :, -1], value.reshape(b, kv_heads, dv))
+    assert torch.equal(cache[:, :, :, :-1], prefix)
 
 
-def test_isolation_keeps_the_direct_output_failure_visible():
-    import pytest
+def test_projected_native_decode_compiles_only_the_packed_producer(monkeypatch):
+    from fsla_devtools.cells.form import Cell
 
-    from fsla_bench.measure.attention import _check_decode, _project
+    from fsla_bench.measure import attention
 
-    key = torch.zeros(1, 1, 3, 2, dtype=torch.bfloat16)
-    value = key.clone()
+    calls = []
+
+    def compile_producer(fn, **options):
+        assert fn is attention._project_packed
+        assert options == {"fullgraph": True, "dynamic": False, "mode": "max-autotune-no-cudagraphs"}
+        calls.append("compile")
+
+        def compiled(x, w, slot, *shape):
+            assert slot.shape == (2, 1, 2, 1, 64)
+            calls.append("project")
+            return fn(x, w, slot, *shape)
+
+        return compiled
+
+    def attend(query, key, value, **options):
+        assert key.shape == value.shape == (1, 17, 2, 64)
+        assert options["causal"] and options["num_splits"] == 0
+        calls.append("attend")
+        return query.clone()
+
+    monkeypatch.setattr(attention, "DEVICE", "cpu")
+    monkeypatch.setattr(torch.cuda, "get_device_name", lambda _: "host")
+    monkeypatch.setattr(torch.nn.attention, "current_flash_attention_impl", lambda: "FA4")
+    monkeypatch.setattr(torch, "compile", compile_producer)
+    monkeypatch.setattr(_fa4._fa4_import_module("flash_attn.cute.interface"), "flash_attn_func", attend)
+    cell = Cell(kind="qkv", seed=0, tokens=1, H=4, dv=64)
+    entry = attention.flash(cell, {"impl": "FA4", "native": 1, "context": 16, "hidden": 32, "kv_heads": 2})
+    assert entry.built["producer"] == "compiled_packed" and entry.built["static"]
+    assert entry.built["checks"]["prefix_equal"] and entry.built["checks"]["output_close"]
+    assert calls.count("compile") == 1
+    calls.clear()
+    entry.launch()
+    assert calls == ["project", "attend"]
+    sequence = Cell(kind="qkv", seed=0, tokens=17, H=4, dv=64)
+    decoded = attention.flash(sequence, {"impl": "FA4", "decode": 1, "hidden": 32, "kv_heads": 2})
+    assert decoded.built["native"] and torch.equal(decoded.launch(), entry.launch())
+
+
+def test_rounding_differences_remain_visible_after_checking_the_cache():
+    from fsla_bench.measure.attention import _check_decode, _project_packed
+
+    cache = torch.zeros(2, 1, 1, 3, 2, dtype=torch.bfloat16)
     x = torch.ones(1, 1, 2, dtype=torch.bfloat16)
     w = torch.ones(2, 6, dtype=torch.bfloat16)
 
     def produce():
-        query = _project(x, w, key[:, :, -1:], value[:, :, -1:], 1, 1, 2)
-        return query + 0.015625
+        return _project_packed(x, w, cache[:, :, :, -1:], 1, 1, 2) + 0.015625
 
-    def attend(query):
-        return query - 2
-
-    args = (produce, attend, key, value, x, w, 1, 1, 2)
-    with pytest.raises(AssertionError, match="output versus eager"):
-        _check_decode(*args)
-    checks = _check_decode(*args, isolate=True)
-    assert not checks["output_close"] and checks["query_only_matches_measured"]
-    assert checks["kv_only_changed"] == 0 and checks["query_only_changed"] == 2
+    checks = _check_decode(produce, lambda q: q - 2, cache, x, w, 1, 1, 2)
+    assert not checks["output_close"]
+    assert checks["fp64"]["query"]["farther"] == 2
 
 
 def test_double_decode_includes_the_new_token_and_shares_kv_within_groups():

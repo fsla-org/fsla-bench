@@ -299,8 +299,8 @@ def prefix_arms(prefixes: tuple[int, ...], hidden: int, kv_heads: int, heads: in
     word = "FA4n" if native else "FA4"
     base = {"impl": "FA4", "kv_heads": kv_heads, **({"native": 1} if native else {})}
     ops = tuple((f"flash@{word},T={t}", {**base, "context": t}) for t in prefixes)
-    layers = tuple((f"flash@{word},T={t},h={hidden}", {**base, "context": t, "hidden": hidden, "heads": heads})
-                   for t in prefixes)
+    layers = tuple((f"flash@sp{hidden}t{t}" if native else f"flash@FA4,T={t},h={hidden}",
+                    {**base, "context": t, "hidden": hidden, "heads": heads}) for t in prefixes)
     return ops, layers
 
 
@@ -313,113 +313,32 @@ PREFILL_SEEDS = {1024: "s7437", 2048: "s7431", 4096: "s7438", 8192: "s7439"}
 CENTRE_HIDDEN = 2048
 
 
-#: The producer name and shape identify an entry across the first comparison and its repeat.
-PRODUCER_CODES = {"eager": "e", "packed": "p", "compiled": "c", "compiled_packed": "cp"}
-
-
-def decode_producers(name: str, hidden: int, prefixes: tuple[int, ...], modes: tuple[str, ...], *,
-                     breakdown: bool = False) -> Group:
-    """One native FA4 token including its combined projection and new KV writes, interleaved by producer."""
-    arms = tuple((f"flash@{PRODUCER_CODES[mode]}{hidden}t{prefix}",
-                  {"impl": "FA4", "native": 1, "heads": 16, "kv_heads": 4, "context": prefix,
-                   "hidden": hidden, "producer": mode})
-                 for prefix in prefixes for mode in modes)
-    return Group(name, f"FA4 decode from hidden width {hidden}, one token after each prefix in {prefixes}, "
-                 "16 query heads over four KV heads, BF16, width 64, including projection and cache writes",
-                 (), ("qkv-L1-dv64-h16",), (tuple(a for a, _ in arms),), flash_arms=arms, heads=16,
-                 breakdown=breakdown, jit=any(m.startswith("compiled") for m in modes))
-
-
-def decode_precision(hidden: int, prefixes: tuple[int, ...]) -> Group:
-    """Packed eager and compiled on the same stored draws, measured against the unrounded FP64 step."""
-    base = decode_producers(f"fa4-fp64-{hidden}", hidden, prefixes, ("packed", "compiled_packed"))
-    arms = tuple((name.replace("@", "@d"), {**params, "fp64": 1, "isolate": int(params["producer"] == "compiled_packed")})
-                 for name, params in base.flash_arms)
-    return dataclasses.replace(base, flash_arms=arms, together=(tuple(a for a, _ in arms),))
-
-
-def fixed_decode(hidden: int, prefixes: tuple[int, ...]) -> Group:
-    """Repeat the same packed pair in reverse setup order, with fixed shapes on the compiled arm."""
-    base = decode_precision(hidden, prefixes)
-    arms = tuple((name.replace("@dcp", "@sp"), {**params, "static": 1})
-                 if params["producer"] == "compiled_packed" else (name, params)
-                 for name, params in base.flash_arms)
-    order = tuple(name for name, _ in arms)
-    return dataclasses.replace(base, name=f"fa4-fixed-{hidden}", holds=f"{base.holds}, fixed-shape compilation",
-                               flash_arms=arms, together=(order, order[::-1]))
-
-
-def decode_isolation() -> Group:
-    """Repeat the short-prefix cases with query-only and cache-only substitutions before timing."""
-    arms = []
-    for hidden, prefixes in ((4096, (4096, 16384)), (8192, (4096,))):
-        pair = decode_producers("isolation", hidden, prefixes, ("eager", "compiled_packed"))
-        for name, params in pair.flash_arms:
-            if params["producer"] == "compiled_packed":
-                name, params = name.replace("@cp", "@iso"), {**params, "isolate": 1}
-            arms.append((name, params))
-    return Group("fa4-isolate", "diagnostic attribution of projected FA4 output differences at short prefixes",
-                 (), ("qkv-L1-dv64-h16",), (tuple(a for a, _ in arms),), flash_arms=tuple(arms),
-                 heads=16, jit=True, breakdown=True)
-
-
-def decode_specialization(*, static: bool) -> Group:
-    """Keep the isolation cells and change only compile specialization or the order of the shape pairs."""
-    base = decode_isolation()
-    if static:
-        arms = tuple((name.replace("@iso", "@fix"), {**p, "static": 1}) if p.get("isolate") else (name, p)
-                     for name, p in base.flash_arms)
-    else:
-        arms = tuple(sorted(base.flash_arms, key=lambda a: -a[1]["hidden"]))
-    return dataclasses.replace(base, name="fa4-static" if static else "fa4-wide-first",
-                               flash_arms=arms, together=(tuple(a for a, _ in arms),))
-
-
-def prefix_decode(prefixes: tuple[int, ...], dv: int, hidden: int, kv_heads: int, heads: int) -> Group:
-    """DECODE AGAINST A POPULATED PREFIX at each prefix of `prefixes`, at the hidden width `hidden`: one new token, `heads`
-    query heads of `kv_heads` shared key and value heads, value width `dv`, bf16. FSLA's layer cells (the centre's four write
-    heads of four read terms at depth four, that hidden: each hidden its own cells and seed) prefill the prefix, then decode a
-    token from the state it leaves, restored between calls (`layer_decode_populated`; its state's bytes beside the time)
-    and, in a session of its own, from the empty state (`layer_decode`). FA4's decode is its own path (`native`) over the
-    cache of the prefix, its new token's key and value written into the cache and its cache's bytes recorded, with the
-    token's QKV projection from `hidden` (against the layer). The centre hidden's group also holds what no hidden changes,
-    the op level: the decode step on the decode cells' carried state beside FA4's attention alone. FSLA's state is the
-    routing's size at every prefix."""
-    ops, layers = prefix_arms(prefixes, hidden, kv_heads, heads, native=True)
-    centre = hidden == CENTRE_HIDDEN
-    terms, shape = heads // kv_heads, f"{terms_word(heads // kv_heads)}-h{kv_heads}"
+def prefix_decode(prefixes: tuple[int, ...], dv: int, hidden: int, kv_heads: int, heads: int) -> tuple[Group, Group]:
+    """Group the populated layer with projected FA4. The separate empty-state and attention-only
+    sessions share no compiled producer. Only the centre width needs the attention-only session."""
+    ops, projected = prefix_arms(prefixes, hidden, kv_heads, heads, native=True)
+    terms = heads // kv_heads
+    shape = f"{terms_word(terms)}-h{kv_heads}"
     cells = tuple(f"layer-alt-entmax1.5-16x16x16x16-T{t}{shape}-g4-dec1-{DECODE_SEEDS[hidden]}" for t in prefixes)
-    where = "" if centre else f" at hidden {hidden}"
-    return Group("decode-prefix-L4096-L1048576-dv64" + ("" if centre else f"-hid{hidden}"),
-                 f"decode of one token against a populated prefix of {', '.join(map(str, prefixes))} tokens, value width "
-                 f"{dv}, bf16, {heads} query heads over {kv_heads} shared key and value heads{where}: FSLA's layer from the "
-                 f"state its prefill leaves and from an empty one, "
-                 + ("its decode step at the centre's format, FA4's own decode path alone and with the token's QKV "
-                    "projection" if centre else "FA4's own decode path with the token's QKV projection")
-                 + f" from hidden {hidden}",
-                 (), (*cells, *((f"decode-alt-k2-16x16x16x16{shape.replace('-h', '-carried-h')}-s7433",
-                                 f"decode-dense-16x16x16x16{shape.replace('-h', '-carried-h')}-s7433") if centre else ()),
-                      f"qkv-L1-dv{dv}-h{heads}"),
-                 (("layer_decode_populated", *(a for a, _ in layers)), *((("decode_step", *(a for a, _ in ops)),) if centre
-                                                                        else ()),
-                  ("layer_decode",)), None, (*(ops if centre else ()), *layers), heads=1, breakdown=True,
-                 layers=((hidden, kv_heads, terms),))
+    layers = ((hidden, kv_heads, terms),)
+    qkv = f"qkv-L1-dv{dv}-h{heads}"
+    paired = Group(f"decode-paired-fixed-{hidden}",
+                   f"FSLA decode from populated state beside native FA4 with compiled packed KV writes, hidden {hidden}",
+                   (), (*cells, qkv), (("layer_decode_populated", *(a for a, _ in projected)),),
+                   flash_arms=projected, layers=layers, heads=heads, jit=True)
 
-
-def paired_decode(prefixes: tuple[int, ...], hidden: int, *, fixed: bool = False) -> Group:
-    """The complete layer comparison from a populated state, distinct from the original eager sessions."""
-    if fixed:
-        sweep = fixed_decode(hidden, prefixes)
-        arms = tuple((a, p) for a, p in sweep.flash_arms if p["producer"] == "compiled_packed")
-        reference = dataclasses.replace(sweep, name=f"decode-paired-fixed-{hidden}", flash_arms=arms,
-                                        together=(tuple(a for a, _ in arms),))
-    else:
-        reference = decode_producers(f"decode-paired-{hidden}", hidden, prefixes, ("packed",))
-    layer = prefix_decode(prefixes, 64, hidden, 4, 16)
-    cells = tuple(cell for cell in layer.cells if cell.startswith("layer-"))
-    return dataclasses.replace(reference, holds=f"FSLA populated layer decode beside {reference.holds}",
-                               cells=(*cells, *reference.cells), layers=layer.layers,
-                               together=(("layer_decode_populated", *reference.together[0]),))
+    centre = hidden == CENTRE_HIDDEN
+    other_cells = cells
+    sessions = (("layer_decode",),)
+    if centre:
+        carried = f"{terms_word(terms)}-carried-h{kv_heads}-s7433"
+        other_cells += (f"decode-alt-k2-16x16x16x16{carried}", f"decode-dense-16x16x16x16{carried}", qkv)
+        sessions = (("decode_step", *(a for a, _ in ops)), *sessions)
+    other = Group("decode-prefix-L4096-L1048576-dv64" + ("" if centre else f"-hid{hidden}"),
+                  f"FSLA layer decode from empty state at hidden {hidden}"
+                  + (" and its carried decode step beside FA4 attention alone" if centre else ""),
+                  (), other_cells, sessions, flash_arms=ops if centre else (), layers=layers, breakdown=True)
+    return paired, other
 
 
 def prefix_prefill(chunk: int, prefixes: tuple[int, ...], dv: int, hidden: int, kv_heads: int, heads: int) -> Group:
@@ -607,18 +526,7 @@ STANDARD = {g.name: g for g in (
     sweep(65536, 64, (1024, 2048, 4096, 8192), 4, (1, 4, 16), (65536, 4096, 256, 64), SWEEP_CELLS, 2048),
     *sweep_axes(),
     *paired_groups(),
-    decode_producers("fa4-producers", CENTRE_HIDDEN, (PREFIXES[0],), tuple(PRODUCER_CODES), breakdown=True),
-    decode_producers("fa4-repeat", CENTRE_HIDDEN, (PREFIXES[0],), tuple(reversed(PRODUCER_CODES))),
-    *(decode_producers(f"fa4-pairs-{h}", h, PREFIXES, ("eager", "compiled_packed")) for h in HIDDENS),
-    decode_isolation(),
-    decode_specialization(static=False),
-    decode_specialization(static=True),
-    *(decode_precision(h, PREFIXES) for h in HIDDENS),
-    *(decode_producers(f"fa4-writes-{h}", h, PREFIXES, ("eager", "packed")) for h in HIDDENS),
-    *(fixed_decode(h, PREFIXES) for h in HIDDENS),
-    *(paired_decode(PREFIXES, h, fixed=True) for h in HIDDENS),
-    *(paired_decode(PREFIXES, h) for h in HIDDENS),
-    *(prefix_decode(PREFIXES, 64, h, 4, 16) for h in HIDDENS),
+    *(group for h in HIDDENS for group in prefix_decode(PREFIXES, 64, h, 4, 16)),
     *(prefix_prefill(c, PREFIXES, 64, h, 4, 16) for c in (1024, 4096) for h in HIDDENS),
 )}
 
