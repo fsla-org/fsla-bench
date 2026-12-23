@@ -69,6 +69,12 @@ eager for each of Q, K, V and the output. BF16 rounding is used only for the sep
 The fa4-wide-first and fa4-static controls respectively reorder the isolation session's shape pairs
 and request fixed shapes from the compiler. Each has a separate CUDA diagnostic group.
 
+Each `fa4-fixed-<hidden>` group compares the same packed eager control with the compiled packed
+producer using `dynamic=False`. Two sessions declare the same ten arms in opposite orders.
+Both check the FP64 errors before capture. The compiled arm records any direct difference from eager
+using the same query and cache isolation checks as the FP64 sweep. The `decode-paired-fixed-<hidden>`
+groups pair those exact compiled entries with `layer_decode_populated`.
+
 Each `decode-paired-<hidden>` group uses the eager packed entries from `fa4-writes-<hidden>` alongside
 `layer_decode_populated`, including the FSLA producer and decode step from populated state. Compare
 only complete, successful entries in one session. The original `decode-prefix` groups retain their eager arms.

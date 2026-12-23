@@ -273,3 +273,24 @@ def test_decode_precision_and_compile_order_controls():
     assert all(g.breakdown for g in (base, wide, fixed))
     assert [{k: v for k, v in params.items() if k != "static"} for _, params in fixed.flash_arms] == [
         params for _, params in base.flash_arms]
+
+
+def test_fixed_decode_reverses_the_same_pairs_and_uses_the_compiled_entries_beside_fsla():
+    for hidden in groups.HIDDENS:
+        sweep = groups.STANDARD[f"fa4-fixed-{hidden}"]
+        auto = groups.STANDARD[f"fa4-fp64-{hidden}"]
+        paired = groups.STANDARD[f"decode-paired-fixed-{hidden}"]
+        assert sweep.jit and paired.jit and not sweep.trace and not paired.trace
+        order = tuple(a for a, _ in sweep.flash_arms)
+        assert sweep.together == (order, order[::-1])
+        fixed = []
+        for (a, p), (old, control) in zip(sweep.flash_arms, auto.flash_arms, strict=True):
+            if p["producer"] == "compiled_packed":
+                assert a != old and p == {**control, "static": 1}
+                fixed.append((a, p))
+            else:
+                assert (a, p) == (old, control)
+        assert len(fixed) == len(groups.PREFIXES)
+        assert paired.flash_arms == tuple(fixed)
+        assert paired.together == (("layer_decode_populated", *(a for a, _ in fixed)),)
+        assert paired.cells == groups.STANDARD[f"decode-paired-{hidden}"].cells

@@ -338,6 +338,17 @@ def decode_precision(hidden: int, prefixes: tuple[int, ...]) -> Group:
     return dataclasses.replace(base, flash_arms=arms, together=(tuple(a for a, _ in arms),))
 
 
+def fixed_decode(hidden: int, prefixes: tuple[int, ...]) -> Group:
+    """Repeat the same packed pair in reverse setup order, with fixed shapes on the compiled arm."""
+    base = decode_precision(hidden, prefixes)
+    arms = tuple((name.replace("@dcp", "@sp"), {**params, "static": 1})
+                 if params["producer"] == "compiled_packed" else (name, params)
+                 for name, params in base.flash_arms)
+    order = tuple(name for name, _ in arms)
+    return dataclasses.replace(base, name=f"fa4-fixed-{hidden}", holds=f"{base.holds}, fixed-shape compilation",
+                               flash_arms=arms, together=(order, order[::-1]))
+
+
 def decode_isolation() -> Group:
     """Repeat the short-prefix cases with query-only and cache-only substitutions before timing."""
     arms = []
@@ -395,9 +406,15 @@ def prefix_decode(prefixes: tuple[int, ...], dv: int, hidden: int, kv_heads: int
                  layers=((hidden, kv_heads, terms),))
 
 
-def paired_decode(prefixes: tuple[int, ...], hidden: int) -> Group:
+def paired_decode(prefixes: tuple[int, ...], hidden: int, *, fixed: bool = False) -> Group:
     """The complete layer comparison from a populated state, distinct from the original eager sessions."""
-    reference = decode_producers(f"decode-paired-{hidden}", hidden, prefixes, ("packed",))
+    if fixed:
+        sweep = fixed_decode(hidden, prefixes)
+        arms = tuple((a, p) for a, p in sweep.flash_arms if p["producer"] == "compiled_packed")
+        reference = dataclasses.replace(sweep, name=f"decode-paired-fixed-{hidden}", flash_arms=arms,
+                                        together=(tuple(a for a, _ in arms),))
+    else:
+        reference = decode_producers(f"decode-paired-{hidden}", hidden, prefixes, ("packed",))
     layer = prefix_decode(prefixes, 64, hidden, 4, 16)
     cells = tuple(cell for cell in layer.cells if cell.startswith("layer-"))
     return dataclasses.replace(reference, holds=f"FSLA populated layer decode beside {reference.holds}",
@@ -598,6 +615,8 @@ STANDARD = {g.name: g for g in (
     decode_specialization(static=True),
     *(decode_precision(h, PREFIXES) for h in HIDDENS),
     *(decode_producers(f"fa4-writes-{h}", h, PREFIXES, ("eager", "packed")) for h in HIDDENS),
+    *(fixed_decode(h, PREFIXES) for h in HIDDENS),
+    *(paired_decode(PREFIXES, h, fixed=True) for h in HIDDENS),
     *(paired_decode(PREFIXES, h) for h in HIDDENS),
     *(prefix_decode(PREFIXES, 64, h, 4, 16) for h in HIDDENS),
     *(prefix_prefill(c, PREFIXES, 64, h, 4, 16) for c in (1024, 4096) for h in HIDDENS),
