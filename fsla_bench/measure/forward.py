@@ -1,0 +1,276 @@
+"""Requested forward comparisons and the reader for one stored session at a time.
+
+Run with --manifest to list the requests. With a session record, read its sibling output and a JSON list of
+validation records. No validation records means diagnostic coverage only. Never choose a different run on a miss.
+"""
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import json
+import math
+from pathlib import Path
+
+from fsla_devtools.cells import cell
+from fsla_devtools.results import verdict
+from fsla_devtools.timing.session import pooled
+from fsla_devtools.timing.stopwatch import protocol
+
+from .groups import STANDARD
+
+
+def _request(group, arms, name, ref, kind, scope):
+    spec = cell(name)
+    p, c = (spec.tokens, 1) if spec.decode_steps else (spec.context, spec.tokens)
+    left = f"@candidate//:{arms[0]}_{name}"
+    right = (f"@candidate//:{arms[0]}_{ref}" if kind == "routing" else
+             f"//measure:{ref.replace('@', '.')}.{group.cells[-1]}")
+    return {"target": "//measure:session." + group.name + "." + "+".join(arms),
+            "memory_target": "//measure:memory." + group.name, "group": group.name,
+            "family": kind, "left": left, "right": right, "cell": name,
+            "reference_cell": ref if kind == "routing" else group.cells[-1],
+            "scope": scope, "context": p, "tokens": c, "hidden": spec.hidden_size, "batch": spec.B,
+            "heads": spec.H, "terms": spec.group, "slots": spec.routing.N, "d_v": spec.dv,
+            "retained": bool(p or arms[0].endswith("_stateful"))}
+
+
+def requests():
+    """The candidate roster and central cells determine the expected pairs independently of successful runs."""
+    for group in STANDARD.values():
+        if not (group.forward or group.name.startswith("decode-paired-fixed-")):
+            continue
+        arms, = group.together
+        refs = group.flash_arms or group.linear_arms
+        scope = refs[0][1].get("scope", "projected")
+        for name in group.cells[:-1]:
+            spec = cell(name)
+            p = spec.tokens if spec.decode_steps else spec.context
+            for ref, params in refs:
+                if params.get("context", 0) == p:
+                    yield _request(group, arms, name, ref, "fa4" if group.flash_arms else "fla", scope)
+        if len(group.cells) == 3 and group.cells[1].startswith("layer-dense-"):
+            yield _request(group, arms, group.cells[0], group.cells[1], "routing", scope)
+
+
+def _standard(record, output):
+    semantics = record["semantics"]
+    devices = output.get("machine", {}).get("devices", [])
+    return (record["run"] == output["run"] and semantics.get("session") == output["session"]
+            and record["label"].endswith(output["session"])
+            and semantics.get("timer") == protocol() and semantics.get("clock") == "unlocked"
+            and semantics.get("trace") == output.get("trace") == []
+            and output.get("clock", {}).get("locked") is False
+            and semantics.get("rounds") == 8 and semantics.get("reps") == output.get("reps") == 11
+            and semantics.get("processes_per_bundle") == output.get("processes_per_bundle") == 2
+            and semantics.get("stopping") == "stdrel"
+            and len(devices) == 1 and "B200" in devices[0].get("name", ""))
+
+
+def _matches(req, side, built):
+    scope = req["scope"]
+    if any(built.get(k) != req[k] for k in ("batch", "tokens", "context", "scope", "d_v", "retained")):
+        return False
+    if built.get("dtype") not in ("bf16", "bfloat16") or built.get("causal") is not True:
+        return False
+    if built.get("output_projection") != (scope == "full") or not built.get("backend"):
+        return False
+    if scope != "op" and built.get("hidden") != req["hidden"]:
+        return False
+    lengths = built.get("segments")
+    if not lengths or any(type(n) is not int or n <= 0 for n in lengths) or sum(lengths) != req["tokens"]:
+        return False
+    if scope == "op" and len(lengths) != 1:
+        return False
+    if side == "left" or req["family"] == "routing":
+        spec = cell(req["cell" if side == "left" else "reference_cell"])
+        routing = json.loads(json.dumps(dataclasses.asdict(spec.routing)))
+        return (all(built.get(k) == req[k] for k in ("heads", "terms", "slots", "hidden"))
+                and built.get("routing") == routing and built.get("seed") == spec.seed and built.get("gain") == spec.gain
+                and built["backend"] == ("decode" if spec.decode_steps else "prefill")
+                and (not req["context"] or built.get("prefix_source") == "production"))
+    if req["family"] == "fla":
+        arm, = STANDARD[req["group"]].linear_arms
+        size = arm[1]["segment"] or req["tokens"]
+        return (built.get("library") == "fla" and built.get("heads") == req["heads"]
+                and built.get("d_k") == req["slots"]
+                and built.get("normalize") is True and built.get("feature_map") == "elu+1"
+                and lengths == [min(size, req["tokens"] - i) for i in range(0, req["tokens"], size)])
+    end = req["context"] + req["tokens"]
+    return (built.get("implementation") == "FA4" and built.get("native") is True and built.get("num_splits") == 0
+            and built.get("heads") == req["heads"] * req["terms"] and built.get("kv_heads") == req["heads"]
+            and built.get("tail") == ([req["context"], end] if req["retained"] else None)
+            and built.get("state_bytes") == (4 * req["batch"] * req["heads"] * end * req["d_v"] if req["retained"] else 0)
+            and (scope == "op" or req["tokens"] != 1 or
+                 (built.get("producer") == "compiled_packed" and built.get("static") is True)))
+
+
+def _evidence(member, digest, evidence):
+    """Validation is reusable across sessions of the same bundle, owner and realized execution path."""
+    built = member["built"]
+    path = {k: built[k] for k in ("scope", "backend", "segments", "dtype", "retained", "context", "tokens")}
+    matches = [e for e in evidence if e.get("owner") == member["owner"] and e.get("digest") == digest
+               and e.get("path") == path]
+    if not digest or len(matches) != 1:
+        return "unverified"
+    e, = matches
+    if e.get("status") == "failed":
+        return "numerical failure"
+    if e.get("status") != "passed" or not all(e.get(k) for k in (
+            "target", "run", "artifact", "oracle_revision", "rule", "cases", "errors")):
+        return "unverified"
+    if e.get("coverage") == "representative" and not (e.get("reason") and e.get("size_checks")):
+        return "unverified"
+    if e.get("coverage") not in ("exact", "representative"):
+        return "unverified"
+    required = {"output"}
+    if built["backend"] == "flash" and built["retained"]:
+        required.update(("k", "v"))
+    if built.get("library") == "fla" and built["retained"]:
+        required.update(("numerator", "running_keys"))
+    if built.get("library") == "fla" and len(built["segments"]) > 1:
+        required.update(f"long-{case}.{part}" for case in ("controlled", "seeded") for part in
+                        ("output", "late", "numerator", "running_keys", "next_output", "next_numerator", "next_running_keys"))
+    if member["owner"].startswith("@candidate") and built["retained"]:
+        required.add("state")
+    if not isinstance(e["errors"], dict) or not required.issubset(e["errors"]):
+        return "unverified"
+    if e.get("exact_checks") is not True:
+        return "numerical failure"
+    for error in e["errors"].values():
+        if error.get("nonfinite") != 0 or error.get("passed") is not True:
+            return "numerical failure"
+        for field in ("max_abs", "reference_sq", "error_sq"):
+            value = error.get(field)
+            if not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+                return "unverified"
+        if error["reference_sq"] == 0 and error["error_sq"] != 0:
+            return "numerical failure"
+    if built.get("oracle") and e["target"] != built["oracle"]["target"]:
+        return "unverified"
+    return e
+
+
+def _read(req, side, output, evidence, standard):
+    owner = req[side]
+    matches = [m for m in output["members"] if m["owner"] == owner]
+    if len(matches) != 1:
+        return {"status": "ambiguous match" if matches else "missing match", "owner": owner}
+    m, = matches
+    result = {"id": m["id"], "owner": owner, "cell": m["cell"], "status": m["status"]}
+    if m["status"] != "ok":
+        error = str(m.get("error") or "")
+        kinds = ("estimated_infeasible", "indexing_risk", "session_memory_pressure", "numerical_failure",
+                 "KernelNotBuilt", "OutOfMemoryError", "illegal memory access")
+        return dict(result, error=error, failure=next((key for key in kinds if key in error), "member failure"))
+    if not standard:
+        return dict(result, status="wrong protocol")
+    if m.get("settled") is not True:
+        return dict(result, status="unsettled")
+    name = req["cell" if side == "left" else "reference_cell"]
+    if m["cell"] != name or not _matches(req, side, m["built"]):
+        return dict(result, status="workload mismatch")
+    digest = output["bundles"][owner]["digest"]
+    result.update(digest=digest, built=m["built"])
+    validation = _evidence(m, digest, evidence)
+    if isinstance(validation, str):
+        return dict(result, status=validation)
+    samples = [s for s in output["samples"] if s["member"] == m["id"]]
+    if not samples or any(not math.isfinite(s["gpu_ms"]) or s["gpu_ms"] <= 0 for s in samples):
+        return dict(result, status="invalid samples")
+    pool = m["pooled"]
+    actual = pooled(samples, 2)
+    if any(pool.get(k) != actual[k] for k in ("gpu_ms", "gpu_iqr_ms")):
+        return dict(result, status="inconsistent samples")
+    result.update(validation=validation, gpu_ms=pool["gpu_ms"], gpu_iqr_ms=pool["gpu_iqr_ms"],
+                  calls=pool.get("calls"), processes=pool.get("processes"), spread_ms=pool.get("spread_ms"),
+                  sm_ghz=pool.get("sm_ghz"))
+    if (any(pool.get(k) != actual[k] for k in ("calls", "processes", "spread_ms"))
+            or min(actual["calls"]) <= 0 or sum(actual["calls"]) != len(samples)
+            or actual["spread_ms"] is None or not math.isfinite(actual["spread_ms"])):
+        return dict(result, status="missing process evidence")
+    return result
+
+
+def compare(req, record, output, evidence):
+    """One explicit request, with separate member eligibility even when a peer failed or the session timed out."""
+    if output["session"] != req["target"]:
+        raise ValueError("requested target and stored session differ")
+    standard = _standard(record, output)
+    left, right = (_read(req, s, output, evidence, standard) for s in ("left", "right"))
+    row = {"request": req, "run": record["run"], "exit": output.get("exit"), "restarts": output.get("restarts", []),
+           "left": left, "right": right, "ratio": None}
+    for member in (left, right):
+        if member["status"] != "ok":
+            return dict(row, status=member["status"])
+    if req["family"] == "routing" and (left["digest"] != right["digest"] or any(
+            left["built"].get(k) != right["built"].get(k) for k in ("seed", "gain", "segments"))):
+        return dict(row, status="routing mismatch")
+    rounds = [{}, {}]
+    for sample in output["samples"]:
+        for i, member in enumerate((left, right)):
+            if sample["member"] == member["id"]:
+                rounds[i].setdefault(sample["round"], []).append(sample["gpu_ms"])
+    if len(rounds[0]) < verdict.MIN_ROUNDS or rounds[0].keys() != rounds[1].keys():
+        return dict(row, status="insufficient matching rounds")
+    row["rounds"] = sorted(rounds[0])
+    stats = verdict.session(*[[r[key] for key in row["rounds"]] for r in rounds],
+                            spread_ms=max(left["spread_ms"], right["spread_ms"]))
+    if not stats["resolved"] or stats["within_spread"]:
+        return dict(row, status="within spread" if stats["within_spread"] else "unresolved")
+    return dict(row, status="ok", ratio=stats["ratio"], ratio_iqr=stats["ratio_iqr"])
+
+
+def attach_memory(row, memory):
+    """Join an explicitly selected memory pass. Never borrow another shape, scope, or checkout's allocation."""
+    if memory["session"] != row["request"]["memory_target"]:
+        raise ValueError("wrong memory target")
+    for side in ("left", "right"):
+        member = row[side]
+        owner = member["owner"]
+        matches = [m for m in memory["rows"] if m["owner"] == owner and m["cell"] == member.get("cell")]
+        if len(matches) != 1 or memory["bundles"].get(owner, {}).get("digest") != member.get("digest"):
+            member["memory"] = {"status": "unmatched"}
+            continue
+        measurement, = matches
+        if measurement["status"] == "ok" and not _matches(row["request"], side, measurement["built"]):
+            raise ValueError("memory pass measured a different workload")
+        member["memory"] = {"run": memory["run"], **measurement}
+    return row
+
+
+def _load(path):
+    record = json.loads(path.read_text())
+    if not record.get("output"):
+        raise ValueError(f"{path} has no session output")
+    output = json.loads((path.parent / record["output"]).read_text())
+    if record["run"] != output["run"] or record["semantics"]["session"] != output["session"]:
+        raise ValueError("record and output selectors differ")
+    return record, output
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--manifest", action="store_true")
+    parser.add_argument("--evidence", type=Path)
+    parser.add_argument("--memory", type=Path)
+    parser.add_argument("record", type=Path, nargs="?")
+    args = parser.parse_args()
+    if args.manifest:
+        rows = list(requests())
+    else:
+        if not args.record:
+            parser.error("supply a stored session record or --manifest")
+        record, output = _load(args.record)
+        evidence = json.loads(args.evidence.read_text()) if args.evidence else []
+        rows = [compare(r, record, output, evidence) for r in requests() if r["target"] == output["session"]]
+        if args.memory:
+            _, memory = _load(args.memory)
+            for row in rows:
+                attach_memory(row, memory)
+        if not rows:
+            parser.error("session is outside the forward manifest")
+    print(json.dumps(rows, indent=2, allow_nan=False))
+
+
+if __name__ == "__main__":
+    main()

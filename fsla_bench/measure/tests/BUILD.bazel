@@ -85,6 +85,62 @@ pytest_tier(
     tests = ["fsla_bench/measure/tests/test_groups.py"],
 )
 
+pytest_tier(
+    name = "test_forward",
+    visibility = ["//:__pkg__"],
+    size = "small",
+    tier = "unit",
+    candidate = False,
+    data = [
+        "//:pyproject.toml",
+        "//fsla_bench:__init__.py",
+        "//fsla_bench/measure:__init__.py",
+        "//fsla_bench/measure:forward.py",
+        "//fsla_bench/measure:groups.py",
+        "//fsla_bench/measure/tests:__init__.py",
+        "//fsla_bench/measure/tests:test_forward.py",
+    ],
+    tests = ["fsla_bench/measure/tests/test_forward.py"],
+)
+
+pytest_tier(
+    name = "test_forward_attention",
+    visibility = ["//:__pkg__"],
+    size = "small",
+    tier = "unit",
+    candidate = False,
+    data = [
+        "//:pyproject.toml",
+        "//fsla_bench:__init__.py",
+        "//fsla_bench/measure:__init__.py",
+        "//fsla_bench/measure:attention.py",
+        "//fsla_bench/measure/tests:__init__.py",
+        "//fsla_bench/measure/tests:test_forward_attention.py",
+    ],
+    marks = "not kernel",
+    tests = ["fsla_bench/measure/tests/test_forward_attention.py"],
+)
+
+pytest_tier(
+    name = "test_forward_attention_kernel",
+    visibility = ["//:__pkg__"],
+    size = "medium",
+    tier = "integration",
+    candidate = False,
+    data = [
+        "//:pyproject.toml",
+        "//fsla_bench:__init__.py",
+        "//fsla_bench/measure:__init__.py",
+        "//fsla_bench/measure:attention.py",
+        "//fsla_bench/measure/tests:__init__.py",
+        "//fsla_bench/measure/tests:test_forward_attention.py",
+    ],
+    marks = "kernel",
+    needs = ["sm_100a"],
+    python_headers = "@python_3_11_x86_64-unknown-linux-gnu//:python_headers",
+    tests = ["fsla_bench/measure/tests/test_forward_attention.py"],
+)
+
 #: this package's part of the tree the checks read
 tree_part(
     name = "tracked",

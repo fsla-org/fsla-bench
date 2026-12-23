@@ -13,9 +13,8 @@ stopwatch's window (its `reset`): entries of two implementations interleave in o
 entry's. The backend is forced, so torch refuses a call flash cannot take rather than timing its math or memory-
 efficient backend; building the entry makes one call, so that refusal is recorded as the entry's failure before anything
 is timed. Each sample is one call under devtools' stopwatch, which captures the entry's `launch` itself into a CUDA graph and
-replays it (its GPU time, and the kernels' breakdown where the session traces); a call carries no
-state. What the entry reports records torch's version and the active
-implementation, so a number cites its reference.
+replays it (its GPU time, and the kernels' breakdown where the session traces). The entry records torch's version and the
+active implementation.
 
 THE INCREMENTAL CELL: with parameter `context` = T the cell's tokens are c
 NEW tokens after T already absorbed -- their queries attend over a KV cache of T + c keys, bottom-right causal (each new
@@ -63,7 +62,7 @@ from __future__ import annotations
 #: absent), whether the call decodes the cell's last token alone (`decode`, 1), and the key and value heads (`kv_heads`,
 #: grouped-query attention: the heads' divisor; the heads when 0), and whether the call goes through FA4's own interface
 #: with its automatic key splits (`native`, 1: FA4's decode path for one query token)
-PARAMS = ("context", "hidden", "heads", "impl", "decode", "kv_heads", "native")
+PARAMS = ("context", "hidden", "heads", "impl", "decode", "kv_heads", "native", "scope", "retain", "segment")
 DEVICE = "cuda"
 COMPILE_MODE = "max-autotune-no-cudagraphs"
 
@@ -148,7 +147,10 @@ def _check_decode(produce, attend, cache, x, w, heads, kv_heads, dv):
     return {"prefix_equal": True, "output_close": output_close, "fp64": errors}
 
 
-def flash(cell, params):
+def flash(cell, params, *, validate=None):
+    """Explicit scopes time the append, use direct stateless operands and optionally include the output map.
+    A validation callback can inspect the real callable and its operands outside timing, in a separate test.
+    """
     import torch
     import torch.nn.functional as F
     from fsla_devtools.cells.form import DTYPES
@@ -206,7 +208,21 @@ def flash(cell, params):
     c, dv, b = cell.tokens, cell.dv, cell.B
     if decode:
         c, context = 1, cell.tokens - 1
-    projected_decode = bool(impl == "FA4" and hidden and c == 1 and (native or decode or context))
+    scope = params.get("scope")
+    retain = int(params.get("retain", 0))
+    segment = int(params.get("segment", 0))
+    if scope is not None:
+        if scope not in ("op", "projected", "full") or (scope == "op") != (hidden == 0):
+            raise ValueError("scope needs ready operands for op or hidden inputs for projected/full")
+        if not native or decode or not cell.causal or retain not in (0, 1) or (context and not retain):
+            raise ValueError("explicit scope requires native causal FA4, explicit context and retention for a prefix")
+        if segment and (segment < 1 or segment >= c or not hidden):
+            raise ValueError("only projected/full calls can split the input into shorter segments")
+    elif "retain" in params or "segment" in params:
+        raise ValueError("retain and segment require an explicit scope")
+    append = scope == "op" and bool(retain)
+    direct = scope is not None and not retain and not segment
+    projected_decode = bool(impl == "FA4" and hidden and c == 1 and not direct and (native or decode or context))
     native = native or projected_decode
     dtype = cell.torch_dtype
     #: A PROJECTED ENTRY (`hidden`) draws no QKV: the projection replaces its query and overwrites the cache's tail, so the
@@ -218,7 +234,14 @@ def flash(cell, params):
     def draw(*shape, scale=1.0):
         return (torch.randn(*shape, device=DEVICE, dtype=torch.float32, generator=generator) * scale).to(dtype)
 
-    if not hidden and (decode or not context):
+    tail_k = tail_v = x = w = out_weight = None
+    if append:
+        tail_k, tail_v = (t[:, :kv_heads].clone(memory_format=torch.contiguous_format) for t in (k, v))
+        cache_k = draw(b, kv_heads, context + c, dv)
+        cache_v = draw(b, kv_heads, context + c, dv)
+    elif direct and hidden:
+        cache_k = cache_v = None
+    elif not hidden and (decode or not context):
         if decode:
             q = q[:, :, -1:].contiguous()
         #: A one-batch head slice may already be contiguous while retaining every discarded head.
@@ -240,15 +263,18 @@ def flash(cell, params):
         x = draw(b, c, hidden)
         w = draw(hidden, (heads + 2 * kv_heads) * dv, scale=hidden ** -0.5)
 
+        if scope == "full":
+            out_weight = draw(hidden, heads * dv, scale=(heads * dv) ** -0.5)
+
     #: the chunk over the cache: torch's own flash op, whose `is_causal` is bottom-right -- the op torch's
     #: `causal_lower_right` dispatches to, called directly because that bias is a tensor subclass whose construction
     #: allocates an uninitialized c x (T + c) host tensor (36 GB at T = 1M, c = 16K)
-    def attend(query):
+    def attend(query, keys=cache_k, values=cache_v):
         if native:
             from flash_attn.cute.interface import flash_attn_func
 
             with torch.no_grad():
-                out = flash_attn_func(query.transpose(1, 2), cache_k.transpose(1, 2), cache_v.transpose(1, 2),
+                out = flash_attn_func(query.transpose(1, 2), keys.transpose(1, 2), values.transpose(1, 2),
                                       softmax_scale=dv ** -0.5, causal=cell.causal, num_splits=0)
             return (out[0] if isinstance(out, tuple) else out).transpose(1, 2)
         with torch.no_grad(), sdpa_kernel(SDPBackend.FLASH_ATTENTION):
@@ -266,26 +292,46 @@ def flash(cell, params):
             query = project(x, w, slot, heads, kv_heads, dv)
             #: Inductor can preserve the combined width as a singleton stride. Give FA4
             #: exactly the eager strides on the one-token view, without a copy.
+            if b > 1:
+                return query.view(b, heads, 1, dv)
             return query.view(b, 1, heads, dv).transpose(1, 2)
 
+    def projected(start, end):
+        qkv = torch.matmul(x[:, start:end], w)
+        new_q, new_k, new_v = (part.view(b, end - start, n, dv).transpose(1, 2) for part, n in
+                              zip(qkv.split((heads * dv, kv_heads * dv, kv_heads * dv), dim=-1),
+                                  (heads, kv_heads, kv_heads), strict=True))
+        if direct:
+            return attend(new_q, new_k, new_v)
+        stop = context + end
+        cache_k[:, :, context + start:stop] = new_k
+        cache_v[:, :, context + start:stop] = new_v
+        return attend(new_q.contiguous(), cache_k[:, :, :stop], cache_v[:, :, :stop])
+
     def launch():
-        if not hidden:
-            return attend(q)
         with torch.no_grad():
+            if not hidden:
+                if append:
+                    cache_k[:, :, context:].copy_(tail_k)
+                    cache_v[:, :, context:].copy_(tail_v)
+                return attend(q)
             if projected_decode:
-                return attend(produce())
-            qkv = torch.matmul(x, w)
-            new_q, new_k, new_v = (part.view(b, c, n, dv).transpose(1, 2) for part, n in
-                                   zip(qkv.split((heads * dv, kv_heads * dv, kv_heads * dv), dim=-1),
-                                       (heads, kv_heads, kv_heads), strict=True))
-            cache_k[:, :, context:] = new_k
-            cache_v[:, :, context:] = new_v
-            return attend(new_q.contiguous())
+                vectors = attend(produce())
+            elif segment:
+                vectors = torch.cat([projected(i, min(i + segment, c)) for i in range(0, c, segment)], dim=2)
+            else:
+                vectors = projected(0, c)
+            if out_weight is None:
+                return vectors
+            joined = vectors.transpose(1, 2).reshape(b, c, heads * dv)
+            return F.linear(joined, out_weight)
 
     use()
     if projected_decode:
         with torch.no_grad():
             checks = _check_decode(produce, attend, cache, x, w, heads, kv_heads, dv)
+    if validate is not None:
+        validate(launch, context, heads, kv_heads, dv, (cache_k, cache_v), (q, tail_k, tail_v), (x, w, out_weight))
     launch()
 
     #: THE ENTRY'S LEVEL (Blake, 2026-12-14): attention alone prices the op, attention with its QKV projection (`hidden`) the
@@ -303,5 +349,24 @@ def flash(cell, params):
              "device": torch.cuda.get_device_name(0)}
     if projected_decode:
         built.update(producer="compiled_packed", packed=True, compile_mode=COMPILE_MODE, static=True, checks=checks)
+    if scope is not None or projected_decode:
+        retained = bool(retain) if scope else True
+        lengths = [min(segment, c - i) for i in range(0, c, segment)] if segment else [c]
+        built.update(scope=scope or "projected", retained=retained, seed=cell.seed, draw_seed=cell.seed + 1,
+                     input_projection=bool(hidden), output_width=hidden if out_weight is not None else heads * dv,
+                     fixture_bytes={"weights": sum(t.nbytes for t in (w, out_weight) if t is not None),
+                                    "inputs": sum(t.nbytes for t in (q, tail_k, tail_v, x) if t is not None)
+                                    + (cache_k.nbytes + cache_v.nbytes if direct and not hidden else 0),
+                                    "temporary_kv": built["cache_bytes"] if segment and not retained else 0,
+                                    "snapshot": 0},
+                     prefix_source="drawn" if context else "empty" if retained else "none",
+                     tail=[context, context + c] if retained else None, num_splits=0,
+                     output_projection=out_weight is not None, segments=lengths, segment_count=len(lengths),
+                     head_blocks=[[0, kv_heads]], split_owner="caller" if segment else "none",
+                     state_bytes=built["cache_bytes"] if retained else 0, decode=c == 1 and retained,
+                     workload=("decode" if c == 1 and retained else "continued" if context
+                               else "retaining" if retained else "stateless"))
+        if direct:
+            built["cache_bytes"] = 0
     return Timed(launch=launch, built=built, reset=use)
 

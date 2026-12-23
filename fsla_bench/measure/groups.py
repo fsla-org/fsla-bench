@@ -109,6 +109,7 @@ class Group:
     #: THE GEOMETRY OF ITS FSLA LAYER CELLS as the group states it: each `(hidden width, write heads, read terms)` its layer
     #: cells may carry. `check` reads the registry's own fields and refuses a cell, or a baseline arm, that differs
     layers: tuple[tuple[int, int, int], ...] = ()
+    forward: bool = False  # every listed layer cell must be exported for each FSLA arm
 
 
 #: FSLA's arms an attention group times, EACH IN ITS OWN SESSION beside `flash`: a session holds every member set up at
@@ -476,7 +477,69 @@ def sweep_axes() -> tuple[Group, ...]:
 #: THE DECODE PREFIXES of the paper's sweep: the tokens a state or a KV cache holds when a new token or a chunk arrives
 PREFIXES = (4096, 16384, 65536, 262144, 1048576)
 
+
+def _forward_flash(name, cells, tokens, hidden, terms=4, *, retain=False, prefixes=(), pilot=False):
+    """Each scope is its own group so memory passes only construct the requested implementations."""
+    decode = tokens == 1
+    if decode:
+        subjects = ("decode_public_populated", "layer_decode_populated", "forward_decode_populated")
+    elif prefixes:
+        subjects = ("layer_op_continued", "layer_prefill_continued", "forward_prefill_continued")
+    elif retain:
+        subjects = ("layer_op_stateful", "layer_prefill_stateful", "forward_prefill_stateful")
+    else:
+        subjects = ("layer_op", "layer_prefill", "forward_prefill")
+    for scope, subject in zip(("op", "projected", "full"), subjects, strict=True):
+        if decode and scope == "projected" and not pilot:
+            continue  # decode-paired-fixed already declares this exact session
+        arms = []
+        for p in prefixes or (0,):
+            width = hidden if scope != "op" else 0
+            label = f"flash@f{scope[0]}{width}r{int(retain)}t{p}"
+            params = {"impl": "FA4", "native": 1, "scope": scope, "context": p, "kv_heads": 4,
+                      "hidden": width, "retain": int(retain)}
+            arms.append((label, params))
+        yield Group(f"{name}-{scope}-{hidden}", f"Native causal FA4 and FSLA {scope}, C={tokens}, retention={retain}",
+                    () if decode else ("tokens", "dv"), (*cells, f"qkv-L{tokens}-dv64-h{4 * terms}"),
+                    ((subject, *dict(arms)),), flash_arms=tuple(arms), layers=((hidden, 4, terms),),
+                    heads=4, jit=True, forward=True)
+
+
+def forward_groups():
+    """Requested paper calls use their own labels. Keep fallback sessions separate from whole calls."""
+    for hidden in HIDDENS:
+        decode, _ = prefix_decode(PREFIXES, 64, hidden, 4, 16)
+        yield from _forward_flash("decode", decode.cells[:-1], 1, hidden, retain=True, prefixes=PREFIXES)
+        if hidden == CENTRE_HIDDEN:
+            yield from _forward_flash("pilot", decode.cells[:1], 1, hidden, retain=True, prefixes=PREFIXES[:1], pilot=True)
+            for chunk in (1024, 4096):
+                continuation = prefix_prefill(chunk, PREFIXES, 64, hidden, 4, 16)
+                yield from _forward_flash(f"continue-{chunk}", continuation.cells[:-1], chunk, hidden,
+                                          retain=True, prefixes=PREFIXES)
+
+    for tokens in (4096, 8192, 16384, 32768, 65536, 131072, 262144):
+        cells = (CENTRE, CENTRE_DENSE) if tokens == 65536 else (length_cell(tokens),)
+        for retain in (False, True):
+            yield from _forward_flash(f"prompt-{tokens}-r{int(retain)}", cells, tokens, CENTRE_HIDDEN, retain=retain)
+    for i, cell in enumerate(SWEEP_CELLS[1:-1], 1):
+        width = {1: 1024, 2: 4096, 3: 8192}.get(i, CENTRE_HIDDEN)
+        yield from _forward_flash(f"geometry-{i}", (cell,), 65536, width, {6: 1, 7: 16}.get(i, 4))
+
+    for i, slots in enumerate((65536, 256, 4096, 1048576)):
+        sparse, dense = STATE_CELLS[2 * i:2 * i + 2]
+        for scope, subject in (("op", "layer_op"), ("projected", "layer_prefill"), ("full", "forward_prefill")):
+            plans = (0, 1024) if slots >= 65536 and scope != "op" else (0,)
+            for segment in plans:
+                arm = f"linear@{scope}_d2048_n{slots}_s{segment}"
+                params = {"dk": slots, "hidden": CENTRE_HIDDEN, "scope": scope, "segment": segment, "retain": 0}
+                yield Group(f"state-{slots}-{scope}-s{segment}", f"FSLA routing pair and normalized FLA, dk={slots}",
+                            ("tokens", "dv"), (sparse, dense, "qkv-L65536-dv64-h4"), ((subject, arm),),
+                            slots, heads=4, linear_arms=((arm, params),), layers=((CENTRE_HIDDEN, 4, 4),),
+                            jit=True, forward=True)
+
+
 STANDARD = {g.name: g for g in (
+    *forward_groups(),
     attention(16, 256, 64, ("carry-dead-16x16-T16-carried-s12256", "carry-deposit-16x16-T16-s5783")),
     attention(32, 256, 64, ("carry-dense-16x16-T32-s38382",)),
     attention(64, 256, 64, ("carry-alt-k4-16x16-T64-s45259",)),

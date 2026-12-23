@@ -117,7 +117,11 @@ def _members(group, arms):
         taken = [_fact(c) for c in _timed(CANDIDATE, arm)]
         if not taken:
             fail("group %s times %s, which the candidate exports no entry of" % (group["name"], arm))
-        expected = [c for c in group["cells"] if CELLS[c]["kind"] != "qkv" and _fact(c) in taken]
+        if group["forward"] or arm == "layer_decode_populated":
+            # All layer cells are requested independently of which classes the candidate happens to export.
+            expected = [c for c in group["cells"] if CELLS[c]["kind"] == "layer"]
+        else:
+            expected = [c for c in group["cells"] if CELLS[c]["kind"] != "qkv" and _fact(c) in taken]
         for bundle, entries in BUNDLES.items():
             members += _fsla_members(group, bundle, entries, arm, expected)
     return members

@@ -1,0 +1,159 @@
+"""FA4 causal GQA and append, from the stored operands through each measured boundary."""
+from __future__ import annotations
+
+import json
+import os
+from functools import partial
+from pathlib import Path
+
+import pytest
+import torch
+from fsla_devtools.cells.form import Cell
+
+from fsla_bench.measure import attention
+
+
+def _oracle(query, keys, values, prefix, rows):
+    """Work one KV head at a time. The attention implementation never supplies the mask or the group mapping."""
+    batch, heads, _, dv = query.shape
+    group = heads // keys.shape[1]
+    output = query.new_empty(batch, heads, len(rows), dv, dtype=torch.float64)
+    for h in range(keys.shape[1]):
+        for i, r in enumerate(rows):
+            stop = prefix + r + 1
+            target = slice(h * group, (h + 1) * group)
+            q = query[:, target, r].double()
+            logits = (q @ keys[:, h, :stop].double().transpose(-1, -2)) * (dv ** -0.5)
+            output[:, target, i] = logits.softmax(-1) @ values[:, h, :stop].double()
+    return output
+
+
+def _grade(actual, reference):
+    """Provisional BF16 screen per component. Keep max error visible, including around cancellation zeros."""
+    delta = actual.double() - reference
+    assert torch.isfinite(delta).all()
+    assert actual.shape == reference.shape
+    passed = bool(delta.norm() <= 0.01 * reference.norm())  # zero requires an exact zero
+    return {"passed": passed, "max_abs": delta.abs().max().item(), "error_sq": delta.square().sum().item(),
+            "reference_sq": reference.square().sum().item(), "nonfinite": 0}
+
+
+def _validate(launch, prefix, heads, kv_heads, dv, cache, operands, weights, *, report, rows=None):
+    q, k, v = operands
+    x, w, output = weights
+    if x is not None:
+        b, count, _ = x.shape
+        packed = x.double() @ w.double()
+        q, k, v = (z.reshape(b, count, -1, dv).transpose(1, 2) for z in
+                   packed.split((heads * dv, kv_heads * dv, kv_heads * dv), dim=-1))
+    elif k is None:
+        k, v = cache
+    b, _, count, _ = q.shape
+    rows = list(range(count)) if rows is None else rows
+    writes = cache[0] is not None and (x is not None or operands[1] is not None)
+    if writes:
+        old = [z[:, :, :prefix].clone() for z in cache]
+        for z in cache:
+            z[:, :, prefix:].fill_(float("nan"))
+    if q.is_cuda:
+        launch()
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph, stream=torch.cuda.current_stream()):
+            result = launch()
+        if writes:
+            for z in cache:
+                z[:, :, prefix:].fill_(float("nan"))
+        graph.replay()
+    else:
+        result = launch()
+    if writes:
+        for name, z, before, target in zip(("k", "v"), cache, old, (k, v), strict=True):
+            assert torch.equal(z[:, :, :prefix], before)
+            report[name] = _grade(z[:, :, prefix:], target.double())
+        k, v = (torch.cat((before.double(), z.double()), dim=2) for before, z in zip(old, (k, v), strict=True))
+    reference = _oracle(q, k, v, prefix, rows)
+    if output is not None:
+        reference = reference.transpose(1, 2).reshape(b, len(rows), heads * dv) @ output.double().T
+        report["output"] = _grade(result[:, rows], reference)
+    else:
+        report["output"] = _grade(result[:, :, rows], reference)
+
+
+def _exercise(scope, context, count, retain, segment, device):
+    cell = Cell(kind="qkv", seed=11, tokens=count, H=4, dv=64, B=2)
+    report = {}
+    params = {"scope": scope, "context": context, "impl": "FA4", "native": 1, "kv_heads": 2, "retain": retain,
+              "segment": segment, "hidden": 0 if scope == "op" else 32}
+    entry = attention.flash(cell, params, validate=partial(_validate, report=report))
+    assert "output" in report and ("k" in report) == bool(retain or segment)
+    built = entry.built
+    assert built["output_projection"] == (scope == "full")
+    assert built["retained"] == bool(retain)
+    assert built["state_bytes"] == (2 * 2 * 2 * (context + count) * 64 * 2 if retain else 0)
+    assert built["segments"] == ([3, 3, 1] if segment else [count])
+    assert built["decode"] == (count == 1 and bool(retain))
+    assert entry.launch().device.type == device
+    ok = all(m["passed"] for m in report.values())
+    if device == "cuda":
+        path = Path(os.environ["TEST_UNDECLARED_OUTPUTS_DIR"]) / f"fa4-{scope}-{context}-{count}-{retain}-{segment}.json"
+        record = {"status": "passed" if ok else "failed", "rule": {"relative_l2": 0.01, "zero_norm": "exact"},
+                  "errors": report, "built": built, "exact_checks": True}
+        path.write_text(json.dumps(record, allow_nan=False, sort_keys=True) + "\n")
+    assert ok, report
+    return report
+
+
+def _cpu(monkeypatch):
+    import fsla_devtools.cells.qkv as qkv
+    from torch.nn.attention import _fa4
+
+    realize = qkv.realize
+    monkeypatch.setattr(qkv, "realize", lambda c: realize(c, device="cpu"))
+    monkeypatch.setattr(attention, "DEVICE", "cpu")
+    monkeypatch.setattr(torch.cuda, "get_device_name", lambda _: "host")
+    monkeypatch.setattr(torch.nn.attention, "current_flash_attention_impl", lambda: "FA4")
+    monkeypatch.setattr(torch, "compile", lambda fn, **kwargs: fn)
+
+    def attend(q, k, v, *, softmax_scale, causal, num_splits):
+        assert causal and num_splits == 0
+        stop = k.shape[1]
+        mask = torch.ones(q.shape[1], stop, dtype=torch.bool).tril(stop - q.shape[1])
+        o = torch.nn.functional.scaled_dot_product_attention(
+            q.transpose(1, 2).float(), k.transpose(1, 2).float(), v.transpose(1, 2).float(),
+            attn_mask=mask, scale=softmax_scale, enable_gqa=True)
+        return o.transpose(1, 2).to(q.dtype)
+
+    monkeypatch.setattr(_fa4._fa4_import_module("flash_attn.cute.interface"), "flash_attn_func", attend)
+
+
+@pytest.mark.parametrize("scope", ["op", "projected", "full"])
+@pytest.mark.parametrize("case", [(0, 7, 0), (0, 7, 1), (5, 7, 1), (5, 1, 1)])
+def test_causal_boundaries(monkeypatch, scope, case):
+    _cpu(monkeypatch)
+    _exercise(scope, *case, 0, "cpu")
+
+
+@pytest.mark.parametrize("scope", ["projected", "full"])
+def test_segment_tail(monkeypatch, scope):
+    _cpu(monkeypatch)
+    _exercise(scope, 5, 7, 1, 3, "cpu")
+
+
+def test_finite_wrong_output_and_nonfinite_output_fail():
+    assert not _grade(torch.zeros(4), torch.ones(4, dtype=torch.float64))["passed"]
+    assert not _grade(torch.ones(4), torch.zeros(4, dtype=torch.float64))["passed"]
+    with pytest.raises(AssertionError):
+        _grade(torch.full((4,), float("inf")), torch.ones(4, dtype=torch.float64))
+
+
+@pytest.mark.kernel
+@pytest.mark.parametrize("scope", ["op", "projected", "full"])
+def test_b200(scope):
+    stream = torch.cuda.Stream()
+    stream.wait_stream(torch.cuda.current_stream())
+    with torch.cuda.stream(stream):
+        for case in [(0, 7, 0), (0, 7, 1), (5, 7, 1), (4096, 1, 1)]:
+            _exercise(scope, *case, 0, "cuda")
+        if scope != "op":
+            _exercise(scope, 5, 7, 1, 3, "cuda")
+    stream.synchronize()

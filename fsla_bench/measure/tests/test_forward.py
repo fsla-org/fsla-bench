@@ -1,0 +1,146 @@
+"""Paper pairing, validation and two-process evidence on stored-session shaped host data."""
+from __future__ import annotations
+
+import dataclasses
+import json
+import unittest
+
+from fsla_devtools.cells import cell
+from fsla_devtools.timing.session import noise_history, pooled, settled
+from fsla_devtools.timing.stopwatch import protocol
+
+from fsla_bench.measure.forward import attach_memory, compare, requests
+from fsla_bench.measure.groups import STANDARD
+
+
+def _session(group="pilot-full-2048", family="fa4", *, lost=(), skipped=()):
+    req = next(r for r in requests() if r["group"] == group and r["family"] == family)
+    common = {"session": req["target"], "reps": 11, "processes_per_bundle": 2, "trace": []}
+    record = {"run": "a", "label": "@fsla_bench" + req["target"],
+              "semantics": dict(common, timer=protocol(), clock="unlocked", rounds=8, stopping="stdrel")}
+    output = dict(common, run="a", machine={"devices": [{"name": "NVIDIA B200"}]}, clock={"locked": False},
+                  samples=[], members=[], bundles={}, exit="timeout")
+    evidence = []
+    for i, side in enumerate(("left", "right")):
+        owner = req[side]
+        name = req["cell" if not i else "reference_cell"]
+        spec = cell(name)
+        b = {k: req[k] for k in ("tokens", "context", "hidden", "scope", "batch", "retained", "d_v", "heads")}
+        b.update(dtype="bf16", causal=True, segments=[req["tokens"]], output_projection=req["scope"] == "full")
+        if not i or family == "routing":
+            b.update(backend="decode" if spec.decode_steps else "prefill", seed=spec.seed, gain=spec.gain,
+                     routing=json.loads(json.dumps(dataclasses.asdict(spec.routing))), prefix_source="production",
+                     terms=spec.group, slots=spec.routing.N)
+        elif family == "fa4":
+            b.update(backend="flash", native=True, implementation="FA4", num_splits=0, heads=16, kv_heads=4,
+                     tail=[4096, 4097], state_bytes=4097 * 1024, producer="compiled_packed", static=True)
+        else:
+            b.update(backend="chunk_linear_attn", library="fla", d_k=req["slots"], normalize=True, feature_map="elu+1")
+            if group.endswith("-s1024"):
+                b.update(segments=[1024] * 64)
+        output["bundles"][owner] = {"digest": "sha"}
+        samples = [{"member": side, "process": (r + j) % 2, "round": r, "rep": j,
+                    "gpu_ms": 1.0 + i + 0.00001 * (r % 3)}
+                   for r in range(100) for j in range(11)
+                   if (side not in lost or (r + j) % 2 == 0) and (side, r) not in skipped]
+        output["samples"].extend(samples)
+        assert settled([s["gpu_ms"] for s in samples], noise_history(samples))
+        output["members"].append({"id": side, "owner": owner, "cell": name, "status": "ok", "built": b,
+                                  "pooled": pooled(samples, 2), "settled": True})
+        path = {k: b[k] for k in ("scope", "backend", "segments", "dtype", "retained", "context", "tokens")}
+        evidence.append({"status": "passed", "digest": "sha", "owner": owner, "path": path, "target": "test",
+                         "oracle_revision": "oracle1", "rule": "fixture", "cases": [name], "exact_checks": True,
+                         "errors": {k: {"passed": True, "nonfinite": 0, "max_abs": 0, "error_sq": 0, "reference_sq": 1}
+                                    for k in ("output", "state", "k", "v")},
+                         "coverage": "exact",
+                         "artifact": "test.json", "run": "validation"})
+    return req, record, output, evidence
+
+
+class Forward(unittest.TestCase):
+    def test_manifest(self):
+        pairs = list(requests())
+        for r in pairs:
+            self.assertLessEqual(len(r["target"].split(":")[1] + ".program.sh.repo_mapping"), 255)
+            group = STANDARD[r["group"]]
+            self.assertIn(r["cell"], group.cells)
+            self.assertIn(r["reference_cell"], group.cells)
+        self.assertEqual({r["scope"] for r in pairs if r["group"].startswith("pilot-")}, {"op", "projected", "full"})
+        self.assertEqual({r["slots"] for r in pairs if r["family"] == "routing"}, {256, 4096, 65536, 1048576})
+        self.assertEqual(len({(r["target"], r["left"], r["right"]) for r in pairs}), len(pairs))
+
+    def test_zero_spread_and_unrelated_timeout(self):
+        req, record, output, evidence = _session()
+        output["members"].append({"owner": "@baseline//:other", "status": "failed"})
+        row = compare(req, record, output, evidence)
+        self.assertEqual(row["status"], "ok")
+        self.assertEqual(row["left"]["spread_ms"], 0.0)
+        self.assertAlmostEqual(row["ratio"], 0.50, places=4)
+        self.assertEqual(row["exit"], "timeout")
+
+    def test_one_process_settles_but_cannot_publish_a_ratio(self):
+        for sides in (("left",), ("right",), ("left", "right")):
+            row = compare(*_session(lost=sides))
+            self.assertIsNone(row["ratio"])
+            self.assertEqual(row["status"], "missing process evidence")
+            self.assertEqual(row[sides[0]]["calls"], [550, 0])
+            self.assertGreater(row["left"]["gpu_ms"], 0)
+        for spread in (None, float("nan")):
+            args = _session()
+            args[2]["members"][1]["pooled"]["spread_ms"] = spread
+            self.assertIsNone(compare(*args)["ratio"])
+
+    def test_pairing(self):
+        self.assertIsNone(compare(*_session(skipped=(("left", 34), ("right", 49))))["ratio"])
+        for key, value in (("context", 42), ("scope", "op"), ("kv_heads", 1), ("retained", False), ("native", False)):
+            args = _session()
+            args[2]["members"][1]["built"][key] = value
+            self.assertEqual(compare(*args)["status"], "workload mismatch")
+        args = _session()
+        args[2]["members"].append(args[2]["members"][1])
+        self.assertEqual(compare(*args)["status"], "ambiguous match")
+        args[2]["members"].pop()
+        args[2]["trace"] = ["cuda"]
+        self.assertEqual(compare(*args)["status"], "wrong protocol")
+
+    def test_oracle_eligibility_is_per_member(self):
+        args = _session()
+        evidence = args[-1]
+        for patch in ({"status": "failed"}, {"coverage": "representative"}, {"digest": "old"}, {"path": {}},
+                      {"errors": {"state": {"passed": False, "nonfinite": 0}}}):
+            row = compare(*args[:3], [evidence[0], dict(evidence[1], **patch)])
+            self.assertNotIn("gpu_ms", row["right"])
+            self.assertIn("gpu_ms", row["left"])
+            self.assertIsNone(row["ratio"])
+        self.assertIsNone(compare(*args[:3], evidence[:1])["ratio"])
+        evidence[1].update(coverage="representative", reason="large cache", size_checks=["long-prefix"])
+        self.assertIsNotNone(compare(*args)["ratio"])
+
+    def test_memory_is_an_independent_pass_at_the_same_scope(self):
+        req, record, output, evidence = _session()
+        row = compare(req, record, output, evidence)
+        memory = {"session": req["memory_target"], "rows": output["members"], "run": "mem", "bundles": output["bundles"]}
+        self.assertEqual(attach_memory(row, memory)["left"]["memory"]["run"], "mem")
+        memory["bundles"][req["left"]]["digest"] = "other"
+        self.assertEqual(attach_memory(row, memory)["left"]["memory"]["status"], "unmatched")
+        with self.assertRaises(ValueError):
+            attach_memory(row, dict(memory, session="different"))
+
+    def test_fla_fallback_requires_both_long_checks(self):
+        args = _session("state-65536-full-s1024", "fla")
+        self.assertEqual(compare(*args)["status"], "unverified")
+        errors = args[3][1]["errors"]
+        for case in ("controlled", "seeded"):
+            for part in ("output", "late", "numerator", "running_keys", "next_output", "next_numerator", "next_running_keys"):
+                errors[f"long-{case}.{part}"] = errors["output"].copy()
+        self.assertEqual(compare(*args)["status"], "ok")
+        errors["long-controlled.running_keys"]["passed"] = False
+        self.assertEqual(compare(*args)["status"], "numerical failure")
+
+    def test_routing_pair_survives_fla_failure(self):
+        args = _session("state-256-full-s0", "routing")
+        args[2]["members"].append({"owner": "//measure:linear.failed", "status": "failed"})
+        self.assertEqual(compare(*args)["status"], "ok")
+        args[2]["members"][1]["built"]["seed"] += 1
+        self.assertIsNone(compare(*args)["ratio"])
+        self.assertEqual(compare(*_session("state-256-full-s0", "fla"))["status"], "ok")

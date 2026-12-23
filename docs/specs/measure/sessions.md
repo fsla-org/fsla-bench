@@ -97,6 +97,48 @@ producer run eagerly. It records direct output agreement and FP64 errors for Q, 
 When BF16 query rounding affects the output, the entry checks each query with both cache updates.
 The FP64 reference projects from the promoted operands and includes the unrounded new K and V in attention.
 
+### Forward comparisons
+
+Each paper group declares its timed boundary. `pilot-{op,projected,full}-2048` appends one token to
+4,096 positions. The other groups cover decode prefixes, continued prompts, fresh and retaining prompts,
+state widths and layer geometry. The original `decode-paired-fixed` groups supply projected decode.
+Every FSLA layer cell requested by these groups must exist in the candidate exports. The older revision can
+contribute a subset. The manifest enumerates registered cells only. Do not infer support for a missing cell.
+
+An explicit FA4 `scope` uses the native causal call with automatic splits. `op` starts from ready Q, K and V.
+For a retaining call the new K and V enter the cache inside timing. The existing attention-only control
+continues to start with that write complete. `projected` includes the QKV projection and `full` also restores
+token-major head order and applies one bias-free output map. A stateless call consumes the projection directly.
+A caller split, when supplied, cuts hidden inputs before projection and charges every chunk's cache update,
+attention over its visible prefix and output assembly. A sample overwrites the entire tail before reading it.
+The independent FP64 test uses explicit GQA head groups and causal slices. The device target
+`test_forward_attention_kernel` checks graph replay, cache and output with a provisional 1% relative L2
+screen per component and exact zero for zero norm. A host substitute exercises the same boundaries.
+
+Read a stored session with the checkout and its matching fsla-devtools on the Python path.
+
+```sh
+python -m fsla_bench.measure.forward --manifest
+python -m fsla_bench.measure.forward "$record" --memory "$memory_record" --evidence "$evidence"
+```
+
+The session and optional memory arguments name the store's run JSON files. Their output paths resolve beside
+those records. Match exactly one owner and cell per side from the same run. Check the actual workload, backend,
+unlocked B200, untraced protocol and state policy. Each member needs an independent passing validation.
+Keep the raw records immutable. Only pairs with accepted calls in both processes on both sides, matching
+rounds, a resolved timer and a difference outside process spread receive a ratio. Divide FSLA by the reference
+within each round and report the median and IQR of those ratios. A routing comparison divides alternating by
+dense FSLA directly. A failed FLA member leaves that comparison intact.
+
+The evidence file is a JSON list of reviewed validation records. Match `owner` and the bundle `digest` to the
+timing output. `path` holds the member's `scope`, `backend`, `segments`, `dtype`, `retained`, `context` and `tokens`.
+Supply `target`, `run`, `artifact`, `oracle_revision`, `rule`, `cases`, `exact_checks` and `status`. Coverage is
+`exact` or `representative`. The latter needs `reason` and `size_checks`. Each component of `errors` supplies
+`passed`, `nonfinite`, `max_abs`, `error_sq` and `reference_sq`. Cover output, retained state, and FA4 K/V
+writes as applicable. Segmented FLA requires both long diagnostics. Test artifacts supply observations.
+The reviewer must verify each artifact and the applicability of its rule before marking the record `passed`.
+Without evidence the reader only reports diagnostic status. The reader never infers validation from setup success.
+
 ### Groups and sessions (`groups.py`, `measure/sessions.bzl`)
 
 A GROUP is a selection of central cells and its relation, as code: what it holds (`L1024-N65536-dv64`: 1024 tokens,
