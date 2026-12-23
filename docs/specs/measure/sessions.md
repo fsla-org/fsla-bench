@@ -61,6 +61,10 @@ the same two layouts with eager arithmetic. Both check every output against eage
 tolerances. The separate `fa4-isolate` diagnostic records the same pass or failure and measures the effect
 of changing only the query and only the KV slot before timing. Its timings are diagnostic only.
 
+Each `decode-paired-<hidden>` group uses the eager packed entries from `fa4-writes-<hidden>` alongside
+`layer_decode_populated`, including the FSLA producer and decode step from populated state. Compare
+only complete, successful entries in one session. The original `decode-prefix` groups retain their eager arms.
+
 ### Groups and sessions (`groups.py`, `measure/sessions.bzl`)
 
 A GROUP is a selection of central cells and its relation, as code: what it holds (`L1024-N65536-dv64`: 1024 tokens,
@@ -117,7 +121,7 @@ labels, never a standard session's, and it has no memory pass of its own. `//tes
 session to `trace = []`. DECODE AND CONTINUED PREFILL FAN OUT OVER THE HIDDEN WIDTH (1,024, 2,048, 4,096 and 8,192, the prefill
 sweep's): a group each, on the layer cells of its hidden (each its own seed), FA4's projected arms at that hidden; the centre's group
 (2,048) keeps the standard names and also holds what no hidden changes, the decode step and FA4's attention alone; the others
-are `decode-prefix-L4096-L1048576-dv64-hid<hidden>` and `prefill-prefix-c<chunk>-dv64-hid<hidden>`. A group whose entries JIT-compile (`jit`: the dense linear-attention reference, whose Triton kernels build
+are `decode-prefix-L4096-L1048576-dv64-hid<hidden>` and `prefill-prefix-c<chunk>-dv64-hid<hidden>`. A group whose entries JIT-compile (`jit`: the compiled FA4 producer and the dense linear-attention reference, whose Triton kernels build
 their driver's C when first run) names the pinned interpreter's headers (`python_headers`) on its sessions, which hands
 their actions the graph's compiler and them, never the box's.
 

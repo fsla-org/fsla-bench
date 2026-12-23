@@ -299,6 +299,7 @@ def flash(cell, params):
              "cache_bytes": 2 * b * kv_heads * (context + c) * dv * dtype.itemsize,
              "device": torch.cuda.get_device_name(0)}
     if mode is not None:
-        built.update(producer=mode, packed=packed, isolate=isolate, compile_mode=COMPILE_MODE if compiled else None, checks=checks)
+        built.update(producer=mode, packed=packed, isolate=isolate, compile_mode=COMPILE_MODE if compiled else None,
+                     checks=checks)
     return Timed(launch=launch, built=built, reset=use)
 

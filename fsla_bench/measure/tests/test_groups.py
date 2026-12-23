@@ -246,3 +246,15 @@ def test_the_projected_decode_pairs_cover_each_prefix_in_one_session_per_width()
         assert {p["hidden"] for _, p in group.flash_arms} == {hidden}
         assert {(p["context"], p["producer"]) for _, p in group.flash_arms} == {
             (prefix, mode) for prefix in groups.PREFIXES for mode in ("eager", "compiled_packed")}
+
+
+def test_populated_layer_decode_uses_the_same_packed_reference_as_the_sweep():
+    for hidden in groups.HIDDENS:
+        paired = groups.STANDARD[f"decode-paired-{hidden}"]
+        sweep = groups.STANDARD[f"fa4-writes-{hidden}"]
+        expected = tuple((a, p) for a, p in sweep.flash_arms if p["producer"] == "packed")
+        assert not paired.jit and not paired.trace
+        assert paired.flash_arms == expected
+        assert paired.together == (("layer_decode_populated", *(a for a, _ in expected)),)
+        assert len(paired.cells) == len(groups.PREFIXES) + 1
+        assert paired.cells[-1] == "qkv-L1-dv64-h16"

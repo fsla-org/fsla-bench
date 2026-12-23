@@ -191,3 +191,28 @@ def test_the_packed_projection_writes_only_the_new_slot_for_each_batch():
     assert checks.pop("prefix_equal")
     assert all(checks.pop(f"{name}_close") for name in ("key", "value", "query", "output"))
     assert not any(checks.values())
+
+
+def test_isolation_keeps_the_direct_output_failure_visible():
+    import pytest
+
+    from fsla_bench.measure.attention import _check_decode, _project
+
+    key = torch.zeros(1, 1, 3, 2, dtype=torch.bfloat16)
+    value = key.clone()
+    x = torch.ones(1, 1, 2, dtype=torch.bfloat16)
+    w = torch.ones(2, 6, dtype=torch.bfloat16)
+
+    def produce():
+        query = _project(x, w, key[:, :, -1:], value[:, :, -1:], 1, 1, 2)
+        return query + 0.015625
+
+    def attend(query):
+        return query - 2
+
+    args = (produce, attend, key, value, x, w, 1, 1, 2)
+    with pytest.raises(AssertionError, match="output versus eager"):
+        _check_decode(*args)
+    checks = _check_decode(*args, isolate=True)
+    assert not checks["output_close"] and checks["query_only_matches_measured"]
+    assert checks["kv_only_changed"] == 0 and checks["query_only_changed"] == 2

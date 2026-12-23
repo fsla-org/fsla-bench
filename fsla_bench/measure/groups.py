@@ -374,6 +374,16 @@ def prefix_decode(prefixes: tuple[int, ...], dv: int, hidden: int, kv_heads: int
                  layers=((hidden, kv_heads, terms),))
 
 
+def paired_decode(prefixes: tuple[int, ...], hidden: int) -> Group:
+    """The complete layer comparison from a populated state, distinct from the original eager sessions."""
+    reference = decode_producers(f"decode-paired-{hidden}", hidden, prefixes, ("packed",))
+    layer = prefix_decode(prefixes, 64, hidden, 4, 16)
+    cells = tuple(cell for cell in layer.cells if cell.startswith("layer-"))
+    return dataclasses.replace(reference, holds=f"FSLA populated layer decode beside {reference.holds}",
+                               cells=(*cells, *reference.cells), layers=layer.layers,
+                               together=(("layer_decode_populated", *reference.together[0]),))
+
+
 def prefix_prefill(chunk: int, prefixes: tuple[int, ...], dv: int, hidden: int, kv_heads: int, heads: int) -> Group:
     """CONTINUED PREFILL: `chunk` new tokens appended to each prefix of `prefixes`, at the hidden width `hidden`. FSLA's
     layer cells (each hidden its own cells and seed) prefill the prefix untimed, and the call is the layer's prefill of the
@@ -564,6 +574,7 @@ STANDARD = {g.name: g for g in (
     *(decode_producers(f"fa4-pairs-{h}", h, PREFIXES, ("eager", "compiled_packed")) for h in HIDDENS),
     decode_isolation(),
     *(decode_producers(f"fa4-writes-{h}", h, PREFIXES, ("eager", "packed")) for h in HIDDENS),
+    *(paired_decode(PREFIXES, h) for h in HIDDENS),
     *(prefix_decode(PREFIXES, 64, h, 4, 16) for h in HIDDENS),
     *(prefix_prefill(c, PREFIXES, 64, h, 4, 16) for c in (1024, 4096) for h in HIDDENS),
 )}
