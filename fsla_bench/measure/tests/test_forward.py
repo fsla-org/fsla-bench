@@ -4,11 +4,13 @@ from __future__ import annotations
 import dataclasses
 import json
 import unittest
+from unittest.mock import patch
 
 from fsla_devtools.cells import cell
 from fsla_devtools.timing.session import noise_history, pooled, settled
 from fsla_devtools.timing.stopwatch import protocol
 
+from fsla_bench.measure import forward
 from fsla_bench.measure.forward import attach_memory, compare, requests
 from fsla_bench.measure.groups import STANDARD
 
@@ -116,9 +118,9 @@ class Forward(unittest.TestCase):
     def test_oracle_eligibility_is_per_member(self):
         args = _session()
         evidence = args[-1]
-        for patch in ({"status": "failed"}, {"coverage": "representative"}, {"digest": "old"}, {"path": {}},
+        for change in ({"status": "failed"}, {"coverage": "representative"}, {"digest": "old"}, {"path": {}},
                       {"errors": {"state": {"passed": False, "nonfinite": 0}}}):
-            row = compare(*args[:3], [evidence[0], dict(evidence[1], **patch)])
+            row = compare(*args[:3], [evidence[0], dict(evidence[1], **change)])
             self.assertNotIn("gpu_ms", row["right"])
             self.assertIn("gpu_ms", row["left"])
             self.assertIsNone(row["ratio"])
@@ -135,6 +137,41 @@ class Forward(unittest.TestCase):
         self.assertEqual(attach_memory(row, memory)["left"]["memory"]["status"], "unmatched")
         with self.assertRaises(ValueError):
             attach_memory(row, dict(memory, session="different"))
+
+    def test_pinned_run_binds_the_actual_bundle_and_cannot_omit_failed_long_cases(self):
+        req, record, output, evidence = _session("state-65536-full-s1024", "fla")
+        owner = req["right"]
+        bundle = output["bundles"][owner]
+        bundle["environment"] = "pinned"
+        select = {"family": "fla", "run": "20261223T010203Z-12345678", "owner": owner, "case": "full", "coverage": "exact"}
+        manifest = {"results_commit": "a" * 40, "records": [select]}
+        case = dict(evidence[1], built=output["members"][1]["built"])
+        report = {"family": "fla", "bundle": dict(bundle), "complete": True,
+                      "cases": {"full": case, "long-controlled": case, "long-seeded": dict(case, status="failed")}}
+        with patch.object(forward, "_pinned", return_value=(report, "b" * 40)):
+            rows = forward.load_evidence(None, manifest, output)
+            self.assertEqual(compare(req, record, output, [evidence[0], *rows])["status"], "numerical failure")
+            select["status"] = "passed"
+            with self.assertRaises(ValueError):
+                forward.load_evidence(None, manifest, output)
+            del select["status"]
+            report["bundle"]["digest"] = "other"
+            with self.assertRaises(ValueError):
+                forward.load_evidence(None, manifest, output)
+
+    def test_pinned_output_must_belong_to_its_selected_run(self):
+        run = "20261223T010203Z-12345678"
+        source = "//fsla_bench/measure/tests:fa4_numerics"
+        semantics = {"source": source, "inputs": {"tool": "abc"}}
+        row = {"format": forward.FORMAT, "label": forward._STORES["fa4"], "key": forward.key(semantics),
+                   "semantics": semantics, "provenance": {"checkouts": {source: {"git_sha": "b" * 40}}},
+                   "run": run, "output": f"{run}/output.json", "ok": True}
+        report = {"schema": "forward-numerics/v1", "family": "fa4", "device": "NVIDIA B200"}
+        with patch.object(forward, "_blob", side_effect=[row, report, row]):
+            self.assertEqual(forward._pinned(None, "a" * 40, "fa4", run), (report, "b" * 40))
+            row["output"] = "other/output.json"
+            with self.assertRaises(ValueError):
+                forward._pinned(None, "a" * 40, "fa4", run)
 
     def test_fla_fallback_requires_both_long_checks(self):
         args = _session("state-65536-full-s1024", "fla")

@@ -121,7 +121,7 @@ Read a stored session with the checkout and its matching fsla-devtools on the Py
 
 ```sh
 python -m fsla_bench.measure.forward --manifest
-python -m fsla_bench.measure.forward "$record" --memory "$memory_record" --evidence "$evidence"
+python -m fsla_bench.measure.forward "$record" --memory "$memory_record" --evidence "$evidence" --results "$results_checkout"
 ```
 
 The session and optional memory arguments name the store's run JSON files. Their output paths resolve beside
@@ -132,14 +132,19 @@ rounds, a resolved timer and a difference outside process spread receive a ratio
 within each round and report the median and IQR of those ratios. A routing comparison divides alternating by
 dense FSLA directly. A failed FLA member leaves that comparison intact.
 
-The evidence file is a JSON list of reviewed validation records. Match `owner` and the bundle `digest` to the
-timing output. `path` holds the member's `scope`, `backend`, `segments`, `dtype`, `retained`, `context` and `tokens`.
-Supply `target`, `run`, `artifact`, `oracle_revision`, `rule`, `cases`, `exact_checks` and `status`. Coverage is
-`exact` or `representative`. The latter needs `reason` and `size_checks`. Each component of `errors` supplies
-`passed`, `nonfinite`, `max_abs`, `error_sq` and `reference_sq`. Cover output, retained state, and FA4 K/V
-writes as applicable. Segmented FLA requires both long diagnostics. Test artifacts supply observations.
-The reviewer must verify each artifact and the applicability of its rule before marking the record `passed`.
-Without evidence the reader only reports diagnostic status. The reader never infers validation from setup success.
+Build `//fsla_bench/measure/tests:store_fa4_numerics` and `//fsla_bench/measure/tests:store_fla_numerics`
+with `bazel build --gpu_work` from a committed checkout. Each report records the timing bundle, GPU, raw
+FP64 errors, exact checks, decision rule and verdict. The FLA report includes both long diagnostics.
+A successful instrument can record a numerical failure.
+
+The evidence file selects immutable reports. Set `results_commit` to the full fsla-results commit and
+`records` to a list of selections. Each selection names its `family` (`fsla`, `fa4` or `fla`), timing
+`owner`, store `run`, report `case` and `coverage`. Use `exact` for the measured configuration.
+For reviewed `representative` coverage supply the applicability `reason` and the `size_checks`.
+The reader uses Git objects from the results checkout at that commit. It checks the label, run,
+provenance, bundle digest, environment and measured boundary. Segmented FLA always includes both
+long diagnostics from the same report. Only a production forward case can validate a layer timing.
+Without applicable evidence a result remains diagnostic.
 
 ### Groups and sessions (`groups.py`, `measure/sessions.bzl`)
 

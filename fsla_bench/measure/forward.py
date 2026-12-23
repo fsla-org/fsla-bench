@@ -1,7 +1,7 @@
 """Requested forward comparisons and the reader for one stored session at a time.
 
-Run with --manifest to list the requests. With a session record, read its sibling output and a JSON list of
-validation records. No validation records means diagnostic coverage only. Never choose a different run on a miss.
+Run with --manifest to list the requests. With a session record, read its sibling output and a manifest of
+pinned validation records. No validation records means diagnostic coverage only. Never choose a different run on a miss.
 """
 from __future__ import annotations
 
@@ -9,10 +9,13 @@ import argparse
 import dataclasses
 import json
 import math
+import re
+import subprocess
 from pathlib import Path
 
 from fsla_devtools.cells import cell
 from fsla_devtools.results import verdict
+from fsla_devtools.results.store import FORMAT, key, label_path
 from fsla_devtools.timing.session import pooled
 from fsla_devtools.timing.stopwatch import protocol
 
@@ -109,10 +112,105 @@ def _matches(req, side, built):
                  (built.get("producer") == "compiled_packed" and built.get("static") is True)))
 
 
+_STORES = {
+    "fa4": "@fsla_bench//fsla_bench/measure/tests:store_fa4_numerics",
+    "fla": "@fsla_bench//fsla_bench/measure/tests:store_fla_numerics",
+    "fsla": "@fsla//measure/tests:store_forward_numerics",
+}
+_PATH = ("scope", "backend", "segments", "dtype", "retained", "context", "tokens")
+
+
+def _blob(repository, revision, path):
+    result = subprocess.run(["git", "--no-replace-objects", "-C", str(repository), "cat-file", "blob",
+                             f"{revision}:{path}"], capture_output=True, check=True)
+    return json.loads(result.stdout)
+
+
+def _pinned(repository, revision, family, run):
+    """Only read the selected immutable pair of store envelope and output."""
+    if not re.fullmatch("[0-9a-f]{40}", revision) or not re.fullmatch(r"[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9.-]+", run):
+        raise ValueError("evidence needs a full results commit and a run ID")
+    label = _STORES[family]
+    base = Path("records") / label_path(label)
+    row = _blob(repository, revision, base / f"{run}.json")
+    source = label.split("//", 1)[1].replace(":store_", ":")
+    semantics = row["semantics"]
+    stamp = row["provenance"]["checkouts"][semantics["source"]]
+    if (row["format"] != FORMAT or row["label"] != label or row["run"] != run or row["ok"] is not True
+            or row["output"] != f"{run}/output.json" or row["key"] != key(semantics)
+            or semantics["source"] != "//" + source or not semantics.get("inputs")
+            or stamp.get("diff_sha256") or not stamp.get("git_sha")):
+        raise ValueError("inconsistent numerical record")
+    report = _blob(repository, revision, base / row["output"])
+    if (report.get("schema") != "forward-numerics/v1" or report.get("family") != family
+            or "B200" not in report.get("device", "")):
+        raise ValueError("wrong numerical instrument or platform")
+    return report, stamp["git_sha"]
+
+
+def _binding(selection, output, report, revision, commit):
+    owner, name = selection["owner"], selection["case"]
+    member, = [m for m in output["members"] if m["owner"] == owner]
+    built = member["built"]
+    family = ("fsla" if owner.startswith("@candidate") else "fla" if built.get("library") == "fla" else "fa4")
+    bundle = output["bundles"][owner]
+    if report["family"] != family or any(not bundle.get(k) or report["bundle"][k] != bundle[k]
+                                         for k in ("digest", "environment")):
+        raise ValueError("numerical evidence belongs to another implementation")
+    row = report["cases"][name]
+    tested = row["built"]
+    coverage = selection["coverage"]
+    if family == "fsla":
+        oracle = built["oracle"]
+        if tested["subject"] != oracle["subject"] or tested["scope"] != built["scope"]:
+            raise ValueError("wrong FSLA oracle boundary")
+        if coverage == "exact" and (built["cell_fields"] != tested["cell"] or built.get("segment_count") != 1):
+            raise ValueError("exact FSLA coverage needs the same cell and traversal")
+        target = "//measure/tests:test_forward_oracle_device"
+    else:
+        target = "//fsla_bench/measure/tests:" + ("test_linear_device" if family == "fla" else "test_forward_attention_kernel")
+        required = ("scope", "dtype", "retained", "backend", "output_projection")
+        if family == "fa4":
+            required += ("implementation", "native", "num_splits", "decode", "producer", "static")
+        else:
+            required += ("feature_map", "normalize", "feature_source")
+        if (name.startswith("long-") or any(tested.get(k) != built.get(k) for k in required)
+                or (len(tested["segments"]) > 1) != (len(built["segments"]) > 1)):
+            raise ValueError("wrong reference execution path")
+        if coverage == "exact" and any(tested.get(k) != built.get(k) for k in (
+                *_PATH, "seed", "heads", "kv_heads", "batch", "d_k", "d_v", "hidden", "head_blocks")):
+            raise ValueError("exact coverage needs the same workload")
+    selected = {name: row}
+    if family == "fla" and len(built["segments"]) > 1:
+        for stress in ("long-controlled", "long-seeded"):
+            selected[stress] = report["cases"][stress]
+    status = "passed" if report["complete"] is True else "incomplete"
+    if any(r["status"] == "failed" for r in selected.values()):
+        status = "failed"
+    elif any(r["status"] != "passed" or r["rule"] != row["rule"] for r in selected.values()):
+        status = "incomplete"
+    return {"owner": owner, "path": {k: built[k] for k in _PATH}, "digest": bundle["digest"], "target": target,
+            "run": selection["run"], "artifact": _STORES[family], "results_commit": revision, "oracle_revision": commit,
+            "coverage": coverage, "reason": selection.get("reason"), "size_checks": selection.get("size_checks"),
+            "cases": list(selected), "errors": {k: v for r in selected.values() for k, v in r["errors"].items()},
+            "rule": row["rule"], "exact_checks": all(r["exact_checks"] is True for r in selected.values()), "status": status}
+
+
+def load_evidence(repository, manifest, output):
+    revision = manifest["results_commit"]
+    rows = []
+    for selection in manifest["records"]:
+        if set(selection) - {"family", "run", "owner", "case", "coverage", "reason", "size_checks"}:
+            raise ValueError("select evidence by run and case without supplying verdicts")
+        report, commit = _pinned(repository, revision, selection["family"], selection["run"])
+        rows.append(_binding(selection, output, report, revision, commit))
+    return rows
+
+
 def _evidence(member, digest, evidence):
     """Validation is reusable across sessions of the same bundle, owner and realized execution path."""
     built = member["built"]
-    path = {k: built[k] for k in ("scope", "backend", "segments", "dtype", "retained", "context", "tokens")}
+    path = {k: built[k] for k in _PATH}
     matches = [e for e in evidence if e.get("owner") == member["owner"] and e.get("digest") == digest
                and e.get("path") == path]
     if not digest or len(matches) != 1:
@@ -257,6 +355,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", action="store_true")
     parser.add_argument("--evidence", type=Path)
+    parser.add_argument("--results", type=Path, help="fsla-results Git checkout")
     parser.add_argument("--memory", type=Path)
     parser.add_argument("record", type=Path, nargs="?")
     args = parser.parse_args()
@@ -266,7 +365,9 @@ def main():
         if not args.record:
             parser.error("supply a stored session record or --manifest")
         record, output = _load(args.record)
-        evidence = json.loads(args.evidence.read_text()) if args.evidence else []
+        if args.evidence and not args.results:
+            parser.error("--evidence requires --results")
+        evidence = load_evidence(args.results, json.loads(args.evidence.read_text()), output) if args.evidence else []
         rows = [compare(r, record, output, evidence) for r in requests() if r["target"] == output["session"]]
         if args.memory:
             _, memory = _load(args.memory)
