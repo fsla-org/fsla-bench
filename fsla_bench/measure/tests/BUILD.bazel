@@ -27,6 +27,46 @@ pytest_tier(
     tests = ["fsla_bench/measure/tests/test_attention.py"],
 )
 
+#: normalized FLA prefill, state accounting and oracle checks on the host
+pytest_tier(
+    name = "test_linear",
+    visibility = ["//:__pkg__"],
+    size = "small",
+    tier = "unit",
+    candidate = False,
+    data = [
+        "//:pyproject.toml",
+        "//fsla_bench:__init__.py",
+        "//fsla_bench/measure:__init__.py",
+        "//fsla_bench/measure:linear.py",
+        "//fsla_bench/measure/tests:__init__.py",
+        "//fsla_bench/measure/tests:linear_reference.py",
+        "//fsla_bench/measure/tests:test_linear.py",
+    ],
+    tests = ["fsla_bench/measure/tests/test_linear.py"],
+)
+
+#: The pinned library's GPU paths, including the 64-segment numerical diagnostic
+pytest_tier(
+    name = "test_linear_device",
+    visibility = ["//:__pkg__"],
+    size = "large",
+    tier = "oracle",
+    candidate = False,
+    data = [
+        "//:pyproject.toml",
+        "//fsla_bench:__init__.py",
+        "//fsla_bench/measure:__init__.py",
+        "//fsla_bench/measure:linear.py",
+        "//fsla_bench/measure/tests:__init__.py",
+        "//fsla_bench/measure/tests:linear_reference.py",
+        "//fsla_bench/measure/tests:test_linear_device.py",
+    ],
+    needs = ["sm_100a"],
+    python_headers = "@python_3_11_x86_64-unknown-linux-gnu//:python_headers",
+    tests = ["fsla_bench/measure/tests/test_linear_device.py"],
+)
+
 #: the groups that fill the card and time the dense linear state: their arms and their cells, on the host
 pytest_tier(
     name = "test_groups",

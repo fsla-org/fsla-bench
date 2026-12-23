@@ -65,6 +65,7 @@ pytest_tier = macro(
         "marks": attr.string(doc = "pytest's marker expression", configurable = False),
         "cmd": attr.string_list(doc = "a command in place of pytest", configurable = False),
         "needs": attr.string_list(doc = "what the test needs of its platform: a device test", configurable = False),
+        "python_headers": attr.label(doc = "pinned interpreter headers for a JIT device test", configurable = False),
     },
 )
 

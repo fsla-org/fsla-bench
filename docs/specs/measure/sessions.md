@@ -31,7 +31,7 @@ Python, its library, its build record) the commit's own. A record names each mem
 and its stamped commit. A commit older than fsla-devtools' `timing_entry` rule is no bundle. A session's baseline is one commit, so a run's
 targets must be built with the same `FSLA_BASELINE` (or the same master head): another is a rebuild.
 
-`linear.py` holds the dense linear-attention reference: `fla_linear`, flash-linear-attention's chunked linear attention (`chunk_linear_attn`, bf16) with
+`linear.py` keeps the original dense linear-attention controls. Without an explicit `scope`, the entry is `fla_linear`, flash-linear-attention's chunked linear attention (`chunk_linear_attn`, bf16) with
 queries and keys of feature dimension `dk`, a timing entry on every QKV cell a group names it on
 (`linear.dk=<dk>.<cell>`, and with the layer's width `linear.<dk>,h=<hidden>.<cell>`, each level in its own session): the dense state a sparse FSLA state stands against, whose refusal or out-of-memory is that member's
 recorded outcome. Its `level` is `op` without `hidden`: the chunked op alone, normalized (`normalize=True`) as FSLA's and FA4's attention-only outputs are, on queries and keys drawn at build and the cell's values; the parameter `norm` = 0 leaves it unnormalized: the `fla-L65536-dv64` group's op arms carry it, so the records stored in that form stay at their labels.
@@ -40,6 +40,41 @@ With `hidden` it is `layer`, timed in the one call: a hidden state of `[batch, t
 heads, shared by groups over `kv_heads` key and value heads, never repeated). Bare grouped attention keeps only the
 selected key and value heads in compact storage. A continuation copies those heads directly into the cache tail and
 releases the source tensors before the first launch.
+
+**Normalized FLA prefill.** An explicit `scope` selects the normalized BF16 entry. Its QKV cell gives the batch,
+tokens, heads, value width and seed. Set `hidden` to the layer width and `dk` to the feature width per head.
+Each scope uses the same BF16 hidden input and projection weights, drawn from seed + 1. The `op` times one
+call on ready ELU + 1 features and values. The `projected` call includes input projection and feature formation.
+The `full` call uses the pinned LinearAttention layer with identity output normalization and its own output map.
+Calls of up to 64 tokens use fused recurrent attention, including short tails. Longer calls use chunk attention.
+
+The default `segment=0` means one whole call. A separate `segment=1024` entry may split hidden inputs before
+projection at projected and full scope. It times the complete sequence, all state handoffs and output assembly.
+The layer uses a fresh Cache for each sequence. Its segment calls consume both the numerator and running key
+sum. With `retain=1` the final pair is copied to compact, stable input storage inside the graph. Independent
+samples zero those tensors before replay. Stateless calls keep no continuation. Record actual segment lengths,
+backend per segment, logical and backing bytes of the retained state, and any oversized intermediate storage.
+
+At batch 1, four heads, 65,536 tokens, value width 64 and hidden width 2,048, the preflight estimates below
+cover only Q and K in BF16. Include weights, workspaces, intermediate storage and the other resident members
+when reviewing actual feasibility. The host checks the largest per-call operand and chunk-state extents against
+the signed 32-bit offset range before allocation. An unresolved index range is a refusal, separate from OOM or
+a demonstrated device fault. The session and isolated memory pass report actual outcomes separately.
+
+| Feature width | Whole Q + K | Q + K for 1,024 | Whole call | Fixed fallback |
+| ---: | ---: | ---: | --- | --- |
+| 256 | 256 MiB | 4 MiB | Within bounds | Unneeded |
+| 4,096 | 4 GiB | 64 MiB | Within bounds | Unneeded |
+| 65,536 | 64 GiB | 1 GiB | Indexing risk | Within bounds |
+| 1,048,576 | 1 TiB | 16 GiB | Exceeds B200 memory | Indexing risk |
+
+The device test `test_linear_device` compares graph replay to an independent streaming FP64 recurrence.
+It writes a JSON report per case to Bazel's test outputs. The provisional screen requires finite values and
+relative L2 error at most 1% per output or state component, with exact agreement for zero reference norm.
+The 64-segment checks use a constant 1.125 key and a seeded projection. Each checks late outputs and a
+subsequent token. Inspect both `long-controlled.json` and `long-seeded.json` before using segmented results.
+A numerical failure in either diagnostic disqualifies the fallback even when the test successfully recorded it.
+Passing the small-width screen still requires evidence for the actual dispatch and size-dependent risks.
 
 `attention.py` is fsla-bench's own entry: `flash`, causal attention through torch's forced flash backend, a timing entry
 on every QKV cell a group names (`flash.<cell>`, and each of a group's own arms, `flash.T=4096.<cell>`), in the bench's
