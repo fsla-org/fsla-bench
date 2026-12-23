@@ -82,7 +82,8 @@ def test_the_gain_axis_times_fsla_alone_at_each_gain():
 
 def test_only_fixed_packed_fa4_is_paired_with_populated_decode():
     paired = [g for g in groups.STANDARD.values() if any(s[0] == "layer_decode_populated" for s in g.together)]
-    assert {g.name for g in paired} == {f"decode-paired-fixed-{h}" for h in groups.HIDDENS} | {"pilot-projected-2048"}
+    assert {g.name for g in paired} == {f"decode-paired-fixed-{h}" for h in groups.HIDDENS} | {
+        "pilot-projected-2048", "decode-projected-2048"}
     pilot = groups.STANDARD["pilot-projected-2048"]
     assert pilot.jit and not pilot.trace
     (_, params), = pilot.flash_arms

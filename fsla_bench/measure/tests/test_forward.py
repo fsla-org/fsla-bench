@@ -69,6 +69,16 @@ class Forward(unittest.TestCase):
         self.assertEqual({r["slots"] for r in pairs if r["family"] == "routing"}, {256, 4096, 65536, 1048576})
         self.assertEqual(len({(r["target"], r["left"], r["right"]) for r in pairs}), len(pairs))
 
+    def test_dense_populated_decode_uses_the_same_prefix_and_seed_in_each_scope(self):
+        pairs = [r for r in requests() if r["family"] == "routing" and r["tokens"] == 1]
+        self.assertEqual(len(pairs), 15)
+        for req in pairs:
+            a, b = cell(req["cell"]), cell(req["reference_cell"])
+            self.assertEqual((a.seed, a.tokens, a.hidden_size), (b.seed, b.tokens, b.hidden_size))
+            self.assertNotEqual(a.routing, b.routing)
+            self.assertTrue(req["retained"])
+            self.assertEqual(req["context"], a.tokens)
+
     def test_zero_spread_and_unrelated_timeout(self):
         req, record, output, evidence = _session()
         output["members"].append({"owner": "@baseline//:other", "status": "failed"})

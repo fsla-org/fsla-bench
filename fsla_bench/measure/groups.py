@@ -478,7 +478,7 @@ def sweep_axes() -> tuple[Group, ...]:
 PREFIXES = (4096, 16384, 65536, 262144, 1048576)
 
 
-def _forward_flash(name, cells, tokens, hidden, terms=4, *, retain=False, prefixes=(), pilot=False):
+def _forward_flash(name, cells, tokens, hidden, terms=4, *, retain=False, prefixes=(), paired=False):
     """Each scope is its own group so memory passes only construct the requested implementations."""
     decode = tokens == 1
     if decode:
@@ -490,7 +490,7 @@ def _forward_flash(name, cells, tokens, hidden, terms=4, *, retain=False, prefix
     else:
         subjects = ("layer_op", "layer_prefill", "forward_prefill")
     for scope, subject in zip(("op", "projected", "full"), subjects, strict=True):
-        if decode and scope == "projected" and not pilot:
+        if decode and scope == "projected" and not paired:
             continue  # decode-paired-fixed already declares this exact session
         arms = []
         for p in prefixes or (0,):
@@ -509,13 +509,17 @@ def forward_groups():
     """Requested paper calls use their own labels. Keep fallback sessions separate from whole calls."""
     for hidden in HIDDENS:
         decode, _ = prefix_decode(PREFIXES, 64, hidden, 4, 16)
-        yield from _forward_flash("decode", decode.cells[:-1], 1, hidden, retain=True, prefixes=PREFIXES)
+        cells = decode.cells[:-1]
         if hidden == CENTRE_HIDDEN:
-            yield from _forward_flash("pilot", decode.cells[:1], 1, hidden, retain=True, prefixes=PREFIXES[:1], pilot=True)
+            dense = tuple(f"layer-dense-softmax-16x16x16x16-T{t}-q4-h4-g4-dec1-{DECODE_SEEDS[hidden]}" for t in PREFIXES)
+            yield from _forward_flash("decode", cells + dense, 1, hidden, retain=True, prefixes=PREFIXES, paired=True)
+            yield from _forward_flash("pilot", cells[:1], 1, hidden, retain=True, prefixes=PREFIXES[:1], paired=True)
             for chunk in (1024, 4096):
                 continuation = prefix_prefill(chunk, PREFIXES, 64, hidden, 4, 16)
                 yield from _forward_flash(f"continue-{chunk}", continuation.cells[:-1], chunk, hidden,
                                           retain=True, prefixes=PREFIXES)
+        else:
+            yield from _forward_flash("decode", cells, 1, hidden, retain=True, prefixes=PREFIXES)
 
     for tokens in (4096, 8192, 16384, 32768, 65536, 131072, 262144):
         cells = (CENTRE, CENTRE_DENSE) if tokens == 65536 else (length_cell(tokens),)

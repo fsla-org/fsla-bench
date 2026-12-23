@@ -102,6 +102,8 @@ The FP64 reference projects from the promoted operands and includes the unrounde
 Each paper group declares its timed boundary. `pilot-{op,projected,full}-2048` appends one token to
 4,096 positions. The other groups cover decode prefixes, continued prompts, fresh and retaining prompts,
 state widths and layer geometry. The original `decode-paired-fixed` groups supply projected decode.
+At hidden width 2,048 the three decode scopes also pair dense and alternating FSLA with the same seed
+and FA4 reference at each prefix from 4K to 1M. Each routing ratio comes from that three-way session.
 Every FSLA layer cell requested by these groups must exist in the candidate exports. The older revision can
 contribute a subset. The manifest enumerates registered cells only. Do not infer support for a missing cell.
 

@@ -48,8 +48,12 @@ def requests():
             for ref, params in refs:
                 if params.get("context", 0) == p:
                     yield _request(group, arms, name, ref, "fa4" if group.flash_arms else "fla", scope)
-        if len(group.cells) == 3 and group.cells[1].startswith("layer-dense-"):
-            yield _request(group, arms, group.cells[0], group.cells[1], "routing", scope)
+        for dense in group.cells[:-1]:
+            if dense.startswith("layer-dense-softmax-"):
+                alternating = dense.replace("layer-dense-softmax-", "layer-alt-entmax1.5-", 1)
+                if alternating not in group.cells:
+                    raise ValueError(f"{group.name} lacks the matching alternating cell for {dense}")
+                yield _request(group, arms, alternating, dense, "routing", scope)
 
 
 def _standard(record, output):
@@ -96,7 +100,8 @@ def _matches(req, side, built):
                 and built.get("normalize") is True and built.get("feature_map") == "elu+1"
                 and lengths == [min(size, req["tokens"] - i) for i in range(0, req["tokens"], size)])
     end = req["context"] + req["tokens"]
-    return (built.get("implementation") == "FA4" and built.get("native") is True and built.get("num_splits") == 0
+    return (built.get("backend") == "flash" and built.get("implementation") == "FA4"
+            and built.get("native") is True and built.get("num_splits") == 0
             and built.get("heads") == req["heads"] * req["terms"] and built.get("kv_heads") == req["heads"]
             and built.get("tail") == ([req["context"], end] if req["retained"] else None)
             and built.get("state_bytes") == (4 * req["batch"] * req["heads"] * end * req["d_v"] if req["retained"] else 0)
