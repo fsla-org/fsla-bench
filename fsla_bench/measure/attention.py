@@ -234,7 +234,10 @@ def flash(cell, params):
             cache_k[:, :, context:context + 1], cache_v[:, :, context:context + 1])
 
         def produce():
-            return project(x, w, *slots, heads, kv_heads, dv)
+            query = project(x, w, *slots, heads, kv_heads, dv)
+            #: Inductor can preserve the combined width as a singleton stride. Give FA4
+            #: exactly the eager strides on the one-token view, without a copy.
+            return query.view(b, 1, heads, dv).transpose(1, 2)
 
     def launch():
         if not hidden:
