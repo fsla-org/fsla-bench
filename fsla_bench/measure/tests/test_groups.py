@@ -224,3 +224,15 @@ def test_the_carry_group_times_the_op_the_kernel_over_a_fixed_plan_and_the_plann
     group = groups.GROUPS["carry-alt-k4-256x256-T65536-s6276"]
     assert group.together == (("carry_op",), ("carry",), ("carry_plan",))
     assert "the carry kernel alone over a fixed plan" in group.holds
+
+
+def test_fa4_compares_all_producers_on_the_same_projected_token():
+    first = groups.STANDARD["fa4-producers"]
+    repeat = groups.STANDARD["fa4-repeat"]
+    assert first.jit and repeat.jit and first.breakdown
+    assert first.cells == repeat.cells == ("qkv-L1-dv64-h16",)
+    assert first.together == (tuple(dict(first.flash_arms)),)
+    assert first.together[0] == tuple(reversed(repeat.together[0]))
+    assert {p["producer"] for _, p in first.flash_arms} == {"eager", "packed", "compiled", "compiled_packed"}
+    for _, params in first.flash_arms:
+        assert (params["hidden"], params["context"], params["kv_heads"], params["native"]) == (2048, 4096, 4, 1)

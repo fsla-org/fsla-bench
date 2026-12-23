@@ -49,6 +49,13 @@ interleave in one session. It is timed as every entry is, by devtools' stopwatch
 `level` is `op` for attention alone and `layer` with the QKV projection (`hidden`), so a reading pairs it with FSLA's entries of its own level.
 A projected entry draws none of the cell's queries, keys or values (its projection replaces the query and overwrites the cache's tail): it holds its cache, hidden state and weights.
 
+The native FA4 single-token comparison (`fa4-producers`, repeated in reverse declaration order in `fa4-repeat`)
+times one combined QKV projection, the new token's cache writes and causal attention with automatic splits.
+The separate and packed KV layouts each run eager and compiled. Only the producer sees `torch.compile` with
+`fullgraph=True` and `max-autotune-no-cudagraphs`. Its arguments include only the destination slot views of the cache.
+The entry verifies the unchanged prefix, query layout, updated keys and values and attention output before capture.
+The stopwatch captures the full call after warmup. `diag-fa4-producers` traces separate replays to identify kernels.
+
 ### Groups and sessions (`groups.py`, `measure/sessions.bzl`)
 
 A GROUP is a selection of central cells and its relation, as code: what it holds (`L1024-N65536-dv64`: 1024 tokens,

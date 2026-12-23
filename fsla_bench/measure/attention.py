@@ -20,7 +20,7 @@ implementation, so a number cites its reference.
 THE INCREMENTAL CELL: with parameter `context` = T the cell's tokens are c
 NEW tokens after T already absorbed -- their queries attend over a KV cache of T + c keys, bottom-right causal (each new
 token sees the whole context and the chunk before it); the context's keys and values are drawn once at build from the
-cell's seed plus one, the chunk's are the cell's. With `hidden` = h the call also projects the chunk: one cuBLAS GEMM
+cell's seed plus one, the chunk's are the cell's. With `hidden` = h the call also projects the chunk: one matrix product
 of the c tokens' hidden states `[batch, c, h]` by the QKV weights `[h, 3 x heads x dv]` for every head at once, the new
 keys and values written into the cache's tail -- the layer level, the side an FSLA layer's producer stands beside.
 `heads` overrides the cell's heads (a layer's projection is one GEMM for all of them). A call with `hidden` draws none of
@@ -50,6 +50,10 @@ session's breakdown (a group that holds it traces `cuda`). The prefix's cache is
 new tokens' keys and values with the bytes it wrote before, so every call reads the same cache and nothing needs
 restoring between calls. What the entry reports records the cache's bytes.
 
+For native one-token projected entries, the explicit producer modes compare separate and packed KV writes,
+each eager or compiled. Only the projection and tail writes can be compiled. The stopwatch captures those and
+native attention together after the entry checks them against eager.
+
 Which attention cell stands beside which FSLA cells is a group's (`groups.py`).
 """
 from __future__ import annotations
@@ -59,9 +63,54 @@ from __future__ import annotations
 #: absent), whether the call decodes the cell's last token alone (`decode`, 1), and the key and value heads (`kv_heads`,
 #: grouped-query attention: the heads' divisor; the heads when 0), and whether the call goes through FA4's own interface
 #: with its automatic key splits (`native`, 1: FA4's decode path for one query token)
-PARAMS = ("context", "hidden", "heads", "impl", "decode", "kv_heads", "native")
+PARAMS = ("context", "hidden", "heads", "impl", "decode", "kv_heads", "native", "producer")
 #: the device the entry's own draws are made on (the cell's draw is `realize`'s, on the device it states)
 DEVICE = "cuda"
+
+
+PRODUCERS = ("eager", "packed", "compiled", "compiled_packed")
+COMPILE_MODE = "max-autotune-no-cudagraphs"
+
+
+def _project(x, w, key, value, heads, kv_heads, dv):
+    """Write the two single-token destinations and return the query in attention layout."""
+    b = x.shape[0]
+    q, k, v = (x @ w).split((heads * dv, kv_heads * dv, kv_heads * dv), dim=-1)
+    key.copy_(k.view(b, 1, kv_heads, dv).transpose(1, 2))
+    value.copy_(v.view(b, 1, kv_heads, dv).transpose(1, 2))
+    return q.view(b, 1, heads, dv).transpose(1, 2).contiguous()
+
+
+def _project_packed(x, w, slot, heads, kv_heads, dv):
+    """K and V already occupy adjacent column blocks in the projection."""
+    b = x.shape[0]
+    q, kv = (x @ w).split((heads * dv, 2 * kv_heads * dv), dim=-1)
+    slot.copy_(kv.view(b, 1, 2, kv_heads, dv).permute(2, 0, 3, 1, 4))
+    return q.view(b, 1, heads, dv).transpose(1, 2).contiguous()
+
+
+def _check_decode(produce, attend, cache_k, cache_v, x, w, heads, kv_heads, dv):
+    """Compare one complete decode before capture. Discard the snapshots before timing."""
+    import torch
+
+    prefix = tuple(t[:, :, :-1].clone() for t in (cache_k, cache_v))
+    key, value = cache_k[:, :, -1:], cache_v[:, :, -1:]
+    query = _project(x, w, key, value, heads, kv_heads, dv)
+    expected = attend(query)
+    k, v = key.clone(), value.clone()
+    key.zero_()
+    value.zero_()
+    actual = produce()
+    output = attend(actual)
+    for before, after in zip(prefix, (cache_k, cache_v), strict=True):
+        if not torch.equal(before, after[:, :, :-1]):
+            raise ValueError("the decode producer changed the populated prefix")
+    if actual.stride() != query.stride():
+        raise ValueError(f"the decode query strides changed from {query.stride()} to {actual.stride()}")
+    for got, want in ((key, k), (value, v), (actual, query), (output, expected)):
+        torch.testing.assert_close(got, want)
+    return {"prefix_equal": True, "kv_equal": torch.equal(key, k) and torch.equal(value, v),
+            "query_equal": torch.equal(actual, query), "output_equal": torch.equal(output, expected)}
 
 
 def flash(cell, params):
@@ -122,6 +171,11 @@ def flash(cell, params):
     c, dv, b = cell.tokens, cell.dv, cell.B
     if decode:
         c, context = 1, cell.tokens - 1
+    mode = params.get("producer")
+    if mode is not None and (mode not in PRODUCERS or not (native and hidden and c == 1)):
+        raise ValueError(f"producer must be one of {PRODUCERS} on a projected native FA4 token, got {mode!r}")
+    packed = mode in ("packed", "compiled_packed")
+    compiled = mode in ("compiled", "compiled_packed")
     dtype = cell.torch_dtype
     #: A PROJECTED ENTRY (`hidden`) draws no QKV: the projection replaces its query and overwrites the cache's tail, so the
     #: cell's tensors would stay live, three of them at the cell's size, in every process that holds the entry. Its cache,
@@ -137,6 +191,11 @@ def flash(cell, params):
     if decode and not hidden:
         #: the cell's own last query over its own keys and values
         cache_k, cache_v, q = k, v, q[:, :, -1:].contiguous()
+    elif packed:
+        cache = torch.empty((2, b, kv_heads, context + c, dv), device=DEVICE, dtype=dtype)
+        cache_k, cache_v = cache.unbind(0)
+        cache_k.copy_(draw(b, kv_heads, context + c, dv))
+        cache_v.copy_(draw(b, kv_heads, context + c, dv))
     elif context or hidden:
         cache_k = draw(b, kv_heads, context + c, dv)
         cache_v = draw(b, kv_heads, context + c, dv)
@@ -167,10 +226,22 @@ def flash(cell, params):
                                                                       is_causal=cell.causal, return_debug_mask=False,
                                                                       scale=dv ** -0.5)[0]
 
+    if mode is not None:
+        project = _project_packed if packed else _project
+        if compiled:
+            project = torch.compile(project, fullgraph=True, mode=COMPILE_MODE)
+        slots = (cache[:, :, :, context:context + 1],) if packed else (
+            cache_k[:, :, context:context + 1], cache_v[:, :, context:context + 1])
+
+        def produce():
+            return project(x, w, *slots, heads, kv_heads, dv)
+
     def launch():
         if not hidden:
             return attend(q)
         with torch.no_grad():
+            if mode is not None:
+                return attend(produce())
             qkv = torch.matmul(x, w)
             new_q, new_k, new_v = (part.view(b, c, n, dv).transpose(1, 2) for part, n in
                                    zip(qkv.split((heads * dv, kv_heads * dv, kv_heads * dv), dim=-1),
@@ -180,6 +251,9 @@ def flash(cell, params):
             return attend(new_q.contiguous())
 
     use()
+    if mode is not None:
+        with torch.no_grad():
+            checks = _check_decode(produce, attend, cache_k, cache_v, x, w, heads, kv_heads, dv)
     launch()
 
     #: THE ENTRY'S LEVEL (Blake, 2026-12-14): attention alone prices the op, attention with its QKV projection (`hidden`) the
@@ -189,10 +263,12 @@ def flash(cell, params):
     built = {"cell": cell.name, "level": level, "library": "torch", "torch": torch.__version__, "backend": "flash",
              "implementation": current_flash_attention_impl() or "FA2", "tokens": c, "context": context,
              "hidden": hidden, "decode": bool(decode), "kv_heads": kv_heads, "group": heads // kv_heads,
-             "projection": "cublas" if hidden else None, "d_v": dv,
+             "projection": "torch.compile" if compiled else "cublas" if hidden else None, "d_v": dv,
              "heads": heads, "batch": b, "dtype": DTYPES[cell.dtype], "causal": cell.causal,
              "mask": "bottom-right" if (context or hidden or decode or grouped) else "full", "native": bool(native),
              "cache_bytes": 2 * b * kv_heads * (context + c) * dv * dtype.itemsize,
              "device": torch.cuda.get_device_name(0)}
+    if mode is not None:
+        built.update(producer=mode, packed=packed, compile_mode=COMPILE_MODE if compiled else None, checks=checks)
     return Timed(launch=launch, built=built, reset=use)
 

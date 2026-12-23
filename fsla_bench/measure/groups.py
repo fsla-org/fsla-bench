@@ -313,6 +313,23 @@ PREFILL_SEEDS = {1024: "s7437", 2048: "s7431", 4096: "s7438", 8192: "s7439"}
 CENTRE_HIDDEN = 2048
 
 
+#: The producer name and shape identify an entry across the first comparison and its repeat.
+PRODUCER_CODES = {"eager": "e", "packed": "p", "compiled": "c", "compiled_packed": "cp"}
+
+
+def decode_producers(name: str, hidden: int, prefixes: tuple[int, ...], modes: tuple[str, ...], *,
+                     breakdown: bool = False) -> Group:
+    """One native FA4 token including its combined projection and new KV writes, interleaved by producer."""
+    arms = tuple((f"flash@{PRODUCER_CODES[mode]}{hidden}t{prefix}",
+                  {"impl": "FA4", "native": 1, "heads": 16, "kv_heads": 4, "context": prefix,
+                   "hidden": hidden, "producer": mode})
+                 for prefix in prefixes for mode in modes)
+    return Group(name, f"FA4 decode from hidden width {hidden}, one token after each prefix in {prefixes}, "
+                 "16 query heads over four KV heads, BF16, width 64, including projection and cache writes",
+                 (), ("qkv-L1-dv64-h16",), (tuple(a for a, _ in arms),), flash_arms=arms, heads=16,
+                 breakdown=breakdown, jit=any(m.startswith("compiled") for m in modes))
+
+
 def prefix_decode(prefixes: tuple[int, ...], dv: int, hidden: int, kv_heads: int, heads: int) -> Group:
     """DECODE AGAINST A POPULATED PREFIX at each prefix of `prefixes`, at the hidden width `hidden`: one new token, `heads`
     query heads of `kv_heads` shared key and value heads, value width `dv`, bf16. FSLA's layer cells (the centre's four write
@@ -529,6 +546,8 @@ STANDARD = {g.name: g for g in (
     sweep(65536, 64, (1024, 2048, 4096, 8192), 4, (1, 4, 16), (65536, 4096, 256, 64), SWEEP_CELLS, 2048),
     *sweep_axes(),
     *paired_groups(),
+    decode_producers("fa4-producers", CENTRE_HIDDEN, (PREFIXES[0],), tuple(PRODUCER_CODES), breakdown=True),
+    decode_producers("fa4-repeat", CENTRE_HIDDEN, (PREFIXES[0],), tuple(reversed(PRODUCER_CODES))),
     *(prefix_decode(PREFIXES, 64, h, 4, 16) for h in HIDDENS),
     *(prefix_prefill(c, PREFIXES, 64, h, 4, 16) for c in (1024, 4096) for h in HIDDENS),
 )}

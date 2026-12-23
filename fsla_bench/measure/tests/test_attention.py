@@ -174,3 +174,18 @@ def test_a_projected_entrys_cache_input_and_weights_are_the_seeded_draws_in_thei
     assert any(torch.equal(t, x) for t in held if t.shape == x.shape)
     assert any(torch.equal(t, w) for t in held if t.shape == w.shape)
     assert calls == []
+
+
+def test_the_packed_projection_writes_only_the_new_slot_for_each_batch():
+    from fsla_bench.measure.attention import _check_decode, _project_packed
+
+    generator = torch.Generator().manual_seed(31)
+    b, heads, kv_heads, dv = 3, 8, 2, 16
+    cache = torch.randn(2, b, kv_heads, 17, dv, generator=generator)
+    key, value = cache.unbind(0)
+    x = torch.randn(b, 1, 64, generator=generator)
+    w = torch.randn(64, (heads + 2 * kv_heads) * dv, generator=generator)
+    slot = cache[:, :, :, -1:]
+    checks = _check_decode(lambda: _project_packed(x, w, slot, heads, kv_heads, dv), lambda q: q.clone(),
+                           key, value, x, w, heads, kv_heads, dv)
+    assert all(checks.values())
