@@ -236,3 +236,13 @@ def test_fa4_compares_all_producers_on_the_same_projected_token():
     assert {p["producer"] for _, p in first.flash_arms} == {"eager", "packed", "compiled", "compiled_packed"}
     for _, params in first.flash_arms:
         assert (params["hidden"], params["context"], params["kv_heads"], params["native"]) == (2048, 4096, 4, 1)
+
+
+def test_the_projected_decode_pairs_cover_each_prefix_in_one_session_per_width():
+    for hidden in groups.HIDDENS:
+        group = groups.STANDARD[f"fa4-pairs-{hidden}"]
+        assert group.together == (tuple(dict(group.flash_arms)),)
+        assert not group.trace
+        assert {p["hidden"] for _, p in group.flash_arms} == {hidden}
+        assert {(p["context"], p["producer"]) for _, p in group.flash_arms} == {
+            (prefix, mode) for prefix in groups.PREFIXES for mode in ("eager", "compiled_packed")}

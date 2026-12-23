@@ -188,4 +188,5 @@ def test_the_packed_projection_writes_only_the_new_slot_for_each_batch():
     slot = cache[:, :, :, -1:]
     checks = _check_decode(lambda: _project_packed(x, w, slot, heads, kv_heads, dv), lambda q: q.clone(),
                            key, value, x, w, heads, kv_heads, dv)
-    assert all(checks.values())
+    assert checks.pop("prefix_equal")
+    assert not any(checks.values())

@@ -548,6 +548,7 @@ STANDARD = {g.name: g for g in (
     *paired_groups(),
     decode_producers("fa4-producers", CENTRE_HIDDEN, (PREFIXES[0],), tuple(PRODUCER_CODES), breakdown=True),
     decode_producers("fa4-repeat", CENTRE_HIDDEN, (PREFIXES[0],), tuple(reversed(PRODUCER_CODES))),
+    *(decode_producers(f"fa4-pairs-{h}", h, PREFIXES, ("eager", "compiled_packed")) for h in HIDDENS),
     *(prefix_decode(PREFIXES, 64, h, 4, 16) for h in HIDDENS),
     *(prefix_prefill(c, PREFIXES, 64, h, 4, 16) for c in (1024, 4096) for h in HIDDENS),
 )}

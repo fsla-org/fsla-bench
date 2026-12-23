@@ -107,10 +107,13 @@ def _check_decode(produce, attend, cache_k, cache_v, x, w, heads, kv_heads, dv):
             raise ValueError("the decode producer changed the populated prefix")
     if actual.stride() != query.stride():
         raise ValueError(f"the decode query strides changed from {query.stride()} to {actual.stride()}")
-    for got, want in ((key, k), (value, v), (actual, query), (output, expected)):
-        torch.testing.assert_close(got, want)
-    return {"prefix_equal": True, "kv_equal": torch.equal(key, k) and torch.equal(value, v),
-            "query_equal": torch.equal(actual, query), "output_equal": torch.equal(output, expected)}
+    checks = {"prefix_equal": True}
+    for label, got, want in (("key", key, k), ("value", value, v), ("query", actual, query),
+                             ("output", output, expected)):
+        torch.testing.assert_close(got, want, msg=lambda msg, name=label: f"{name} versus eager: {msg}")
+        checks[f"{label}_different"] = int((got != want).sum().item())
+        checks[f"{label}_max_abs"] = (got.float() - want.float()).abs().max().item()
+    return checks
 
 
 def flash(cell, params):
