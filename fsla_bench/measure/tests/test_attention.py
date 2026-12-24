@@ -154,6 +154,7 @@ def test_bare_gqa_holds_only_the_query_and_compact_selected_cache(monkeypatch, b
     assert len({t.untyped_storage().data_ptr() for t in held}) == 3
     assert all(t.is_contiguous() and t.untyped_storage().nbytes() == t.nbytes for t in held)
     assert sum(t.nbytes for t in caches) == entry.built["cache_bytes"]
+    assert entry.built["inventory"]["total_bytes"] == sum(t.nbytes for t in held)
     for i in (1, 2):
         selected = (torch.arange(2) + i * cell.H).view(1, 2, 1, 1).expand(batch, 2, cell.tokens, cell.dv)
         assert any(torch.equal(t[:, :, -cell.tokens:], selected) for t in caches)
@@ -243,6 +244,7 @@ def test_projected_native_decode_compiles_only_the_packed_producer(monkeypatch):
     monkeypatch.setattr(_fa4._fa4_import_module("flash_attn.cute.interface"), "flash_attn_func", attend)
     cell = Cell(kind="qkv", seed=0, tokens=1, H=4, dv=64)
     entry = attention.flash(cell, {"impl": "FA4", "native": 1, "context": 16, "hidden": 32, "kv_heads": 2})
+    assert entry.built["inventory"]["physical_bytes"]["state"] == entry.built["cache_bytes"]
     assert entry.built["producer"] == "compiled_packed" and entry.built["static"]
     assert entry.built["checks"]["prefix_equal"] and entry.built["checks"]["output_close"]
     assert calls.count("compile") == 1

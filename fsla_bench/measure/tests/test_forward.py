@@ -131,8 +131,18 @@ class Forward(unittest.TestCase):
     def test_memory_is_an_independent_pass_at_the_same_scope(self):
         req, record, output, evidence = _session()
         row = compare(req, record, output, evidence)
-        memory = {"session": req["memory_target"], "rows": output["members"], "run": "mem", "bundles": output["bundles"]}
+        rows = [dict(m, protocol=forward.MEMORY_PROTOCOL, eager=[{"peak": {"allocated": 42}}], graph_status="failed",
+                     built=dict(m["built"])) for m in output["members"]]
+        memory = {"session": req["memory_target"], "rows": rows, "run": "mem", "bundles": output["bundles"],
+                  "protocol": forward.MEMORY_PROTOCOL, "machine": output["machine"]}
         self.assertEqual(attach_memory(row, memory)["left"]["memory"]["run"], "mem")
+        with self.assertRaisesRegex(ValueError, "device"):
+            attach_memory(row, dict(memory, machine={"devices": [{"name": "other"}]}))
+        with self.assertRaisesRegex(ValueError, "protocol"):
+            attach_memory(row, dict(memory, protocol="other"))
+        rows[0]["built"]["strategy"] = "changed"
+        with self.assertRaisesRegex(ValueError, "strategy"):
+            attach_memory(row, memory)
         memory["bundles"][req["left"]]["digest"] = "other"
         self.assertEqual(attach_memory(row, memory)["left"]["memory"]["status"], "unmatched")
         with self.assertRaises(ValueError):

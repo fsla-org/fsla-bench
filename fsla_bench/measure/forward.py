@@ -16,6 +16,7 @@ from pathlib import Path
 from fsla_devtools.cells import cell
 from fsla_devtools.results import verdict
 from fsla_devtools.results.store import FORMAT, key, label_path
+from fsla_devtools.timing.memory import PROTOCOL as MEMORY_PROTOCOL
 from fsla_devtools.timing.session import pooled
 from fsla_devtools.timing.stopwatch import protocol
 
@@ -301,7 +302,7 @@ def compare(req, record, output, evidence):
     standard = _standard(record, output)
     left, right = (_read(req, s, output, evidence, standard) for s in ("left", "right"))
     row = {"request": req, "run": record["run"], "exit": output.get("exit"), "restarts": output.get("restarts", []),
-           "left": left, "right": right, "ratio": None}
+           "devices": output.get("machine", {}).get("devices"), "left": left, "right": right, "ratio": None}
     for member in (left, right):
         if member["status"] != "ok":
             return dict(row, status=member["status"])
@@ -327,16 +328,32 @@ def attach_memory(row, memory):
     """Join an explicitly selected memory pass. Never borrow another shape, scope, or checkout's allocation."""
     if memory["session"] != row["request"]["memory_target"]:
         raise ValueError("wrong memory target")
+    if memory.get("protocol") != MEMORY_PROTOCOL:
+        raise ValueError("incompatible memory protocol")
+    if not row.get("devices") or row["devices"] != memory.get("machine", {}).get("devices"):
+        raise ValueError("memory pass used a different device or driver")
+
+    def workload(built):
+        # Results of numerical checks and free-memory diagnostics may vary between fresh workers.
+        return {k: v for k, v in built.items() if k not in ("checks", "support", "fallback_reason")}
+
     for side in ("left", "right"):
         member = row[side]
         owner = member["owner"]
         matches = [m for m in memory["rows"] if m["owner"] == owner and m["cell"] == member.get("cell")]
-        if len(matches) != 1 or memory["bundles"].get(owner, {}).get("digest") != member.get("digest"):
+        digest = memory["bundles"].get(owner, {}).get("digest")
+        if len(matches) != 1 or not digest or digest != member.get("digest"):
             member["memory"] = {"status": "unmatched"}
             continue
         measurement, = matches
-        if measurement["status"] == "ok" and not _matches(row["request"], side, measurement["built"]):
-            raise ValueError("memory pass measured a different workload")
+        if measurement.get("protocol") != MEMORY_PROTOCOL:
+            raise ValueError("incompatible member memory protocol")
+        if measurement["status"] == "ok":
+            if workload(member["built"]) != workload(measurement["built"]):
+                raise ValueError("memory pass measured a different workload or execution strategy")
+            if (measurement.get("graph_status") not in ("ok", "failed") or not measurement.get("eager")
+                    or (measurement["graph_status"] == "ok" and not measurement.get("replay"))):
+                raise ValueError("missing memory samples")
         member["memory"] = {"run": memory["run"], **measurement}
     return row
 

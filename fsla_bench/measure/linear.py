@@ -52,6 +52,7 @@ def _legacy(cell, params):
     from fsla_devtools.cells.form import DTYPES
     from fsla_devtools.cells.qkv import realize
     from fsla_devtools.timing import Timed
+    from fsla_devtools.timing.memory import inventory
 
     if cell.kind != "qkv":
         raise TypeError(f"the linear-attention reference takes a QKV cell (fsla_devtools.cells.qkv), got a {cell.kind} cell")
@@ -106,6 +107,9 @@ def _legacy(cell, params):
              "normalize": bool(norm), "feature_map": "elu+1" if hidden else None,
              "projection": "cublas" if hidden else None, "output_projection": bool(out), "state_per_head": dk * dv,
              "device": torch.cuda.get_device_name(0)}
+    built["inventory"] = inventory(state=(), inputs=x if hidden else (q, k, v),
+                                   parameters=(w_q, w_k, w_v, w_o if out else None) if hidden else (),
+                                   outputs=(), workspace=(), benchmark_only=())
     return Timed(launch=launch, built=built)
 
 
@@ -257,6 +261,14 @@ class _Prefill:
             self.state = (torch.zeros(b, h, dk, dv, device=device, dtype=torch.float32),
                           torch.zeros(b, 1, h, dk, device=device, dtype=torch.bfloat16))
 
+    def inventory(self):
+        from fsla_devtools.timing.memory import inventory
+
+        weights = tuple(self.layer.parameters()) if self.layer is not None else getattr(self, "weights", ())
+        buffers = tuple(self.layer.buffers()) if self.layer is not None else ()
+        return inventory(state=self.state, inputs=self.qkv if self.plan["scope"] == "op" else self.x,
+                         parameters=weights, outputs=(), workspace=buffers, benchmark_only=())
+
     def reset(self):
         for t in self.state:
             t.zero_()
@@ -340,5 +352,5 @@ def _prefill(cell, params):
         subject.reset()
     logical, backing = _state_sizes(subject.state)
     built = dict(plan, cell=cell.name, library="fla", torch=torch.__version__, device=torch.cuda.get_device_name(0),
-                 state_bytes=logical, state_storage_bytes=backing)
+                 state_bytes=logical, state_storage_bytes=backing, inventory=subject.inventory())
     return Timed(launch=subject.launch, built=built, reset=subject.reset if subject.state is not None else None)

@@ -156,6 +156,7 @@ def flash(cell, params, *, validate=None):
     from fsla_devtools.cells.form import DTYPES
     from fsla_devtools.cells.qkv import realize
     from fsla_devtools.timing import Timed
+    from fsla_devtools.timing.memory import inventory
     from torch.nn.attention import (
         SDPBackend,
         activate_flash_attention_impl,
@@ -243,7 +244,7 @@ def flash(cell, params, *, validate=None):
         cache_k = cache_v = None
     elif not hidden and (decode or not context):
         if decode:
-            q = q[:, :, -1:].contiguous()
+            q = q[:, :, -1:].clone(memory_format=torch.contiguous_format)
         #: A one-batch head slice may already be contiguous while retaining every discarded head.
         cache_k = k[:, :kv_heads].clone(memory_format=torch.contiguous_format) if grouped else k
         cache_v = v[:, :kv_heads].clone(memory_format=torch.contiguous_format) if grouped else v
@@ -354,11 +355,6 @@ def flash(cell, params, *, validate=None):
         lengths = [min(segment, c - i) for i in range(0, c, segment)] if segment else [c]
         built.update(scope=scope or "projected", retained=retained, seed=cell.seed, draw_seed=cell.seed + 1,
                      input_projection=bool(hidden), output_width=hidden if out_weight is not None else heads * dv,
-                     fixture_bytes={"weights": sum(t.nbytes for t in (w, out_weight) if t is not None),
-                                    "inputs": sum(t.nbytes for t in (q, tail_k, tail_v, x) if t is not None)
-                                    + (cache_k.nbytes + cache_v.nbytes if direct and not hidden else 0),
-                                    "temporary_kv": built["cache_bytes"] if segment and not retained else 0,
-                                    "snapshot": 0},
                      prefix_source="drawn" if context else "empty" if retained else "none",
                      tail=[context, context + c] if retained else None, num_splits=0,
                      output_projection=out_weight is not None, segments=lengths, segment_count=len(lengths),
@@ -368,5 +364,11 @@ def flash(cell, params, *, validate=None):
                                else "retaining" if retained else "stateless"))
         if direct:
             built["cache_bytes"] = 0
+    kv = (cache_k, cache_v)
+    state = built.get("retained", bool(context or decode))
+    built["inventory"] = inventory(state=kv if state else (),
+                                   inputs=(q, tail_k, tail_v, x, kv if not state and not hidden else ()),
+                                   parameters=(w, out_weight), outputs=(),
+                                   workspace=kv if hidden and not state else (), benchmark_only=())
     return Timed(launch=launch, built=built, reset=use)
 

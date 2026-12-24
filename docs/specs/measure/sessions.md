@@ -190,7 +190,16 @@ then times at least 8 rounds of `reps` reps interleaved on one box, and on until
 rounds are over those, and a round's ratio between two members is a same-box ratio. `actions = k` would split the rounds over k
 independent actions (k setups, assembled by `fsla_devtools.timing.rounds`, one box by affinity); the bench states `actions = 1`
 (Blake, 2026-12-03), so a session pays one setup.
-One MEMORY pass a group (`memory.<group>`) takes each member alone. No session locks the clock: each runs at the
+One MEMORY pass per group (`memory.<group>`) starts a fresh worker per member and cell. The
+`cuda_allocator_v2` record includes construction, eager samples after reset, graph capture and residency,
+replay samples and teardown. An eager result can survive a graph failure. Compare the allocated and reserved
+peaks separately. The inventory counts shared tensor backing once, including packed KV. A retained cache
+or FLA recurrence belongs to state. A preallocated cache used only between segments belongs to workspace.
+The forward report requires the same group, member, cell, bundle digest, GPU model, driver, compute capability
+and realized workload including strategy and storage layout. Numerical diagnostics and fallback explanations
+can differ. A matching memory record never makes an ineligible time eligible.
+
+Each session runs at the
 card's own clocks, which it records. Every timed call is one replay of the entry's call captured into a CUDA graph, and the headline is its
 GPU time (devtools' `gpu_ms`: the replay's span between two CUDA events). A STANDARD comparison session TRACES NOTHING (`trace = []`), whatever its group claims: a tracer
 slows the host's launches, and the timed replay is the headline. The per-kernel breakdown is a DIAGNOSTIC FORM run on purpose: a

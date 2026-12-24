@@ -112,6 +112,10 @@ def test_anchored_state_chain_and_reset(monkeypatch, scope):
     calls = _stand_in(monkeypatch)
     p = _plan(scope, 65 if scope == "op" else 1025, segment=0 if scope == "op" else 1024, retain=True)
     subject = linear._Prefill(p, "cpu")
+    physical = subject.inventory()["physical_bytes"]
+    assert physical["state"] == 2 * 2 * 4 * (4 * 4 + 2)
+    assert physical["inputs"] > 0
+    assert (physical["parameters"] > 0) == (scope != "op")
     addresses = [t.data_ptr() for t in subject.state]
     y0 = subject.launch(inspect=True)
     expected = reference(subject)
