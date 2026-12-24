@@ -102,3 +102,46 @@ def test_an_unknown_wiring_or_a_mismatched_width_is_refused():
         cells.Cell("fsla-arm9", (16,))
     with pytest.raises(ValueError, match="level"):
         cells.Cell("fsla-d1-dense", (8, 8))
+
+
+@torch.no_grad()
+def test_adapter_dispatches_stateless_and_cached_inputs(monkeypatch):
+    from fla.models.utils import Cache
+
+    wrapped = cells.layer(cells.cell("fsla-d1-dense", 16), hidden_size=128, num_heads=2, d_v=64).eval()
+    prompt = torch.zeros(1, 4, 128)
+    token = prompt[:, :1]
+    cache = Cache()
+    seen = []
+
+    # Exercise FSLA.forward and the real cache on CPU. Only the two device paths are stand-ins.
+    def prefill(x, state, *, output):
+        assert output == "full" and x is prompt
+        seen.append(state)
+        return x, state
+
+    def decode(x, state, *, output):
+        assert output == "full" and x is token
+        seen.append(state)
+        return x
+
+    monkeypatch.setattr(wrapped.layer, "_prefill", prefill)
+    monkeypatch.setattr(wrapped.layer, "_decode", decode)
+    y, attention, returned = wrapped(prompt)
+    assert y is prompt and attention is None and returned is None
+    assert seen == [None]
+
+    y, attention, returned = wrapped(prompt, past_key_values=cache, use_cache=True)
+    assert y is prompt and attention is None and returned is cache
+    state = cache[0]["recurrent_state"]
+    assert state is not None and state is seen[1]
+    y, attention, returned = wrapped(token, past_key_values=cache, use_cache=True)
+    assert y is token and attention is None and returned is cache
+    assert seen[2] is state and cache[0]["recurrent_state"] is state
+    assert cache.get_seq_length() == 5
+
+
+def test_adapter_refuses_masked_tokens_before_dispatch():
+    wrapped = cells.layer(cells.cell("fsla-d1-dense", 16), hidden_size=128, num_heads=2, d_v=64).eval()
+    with pytest.raises(NotImplementedError, match="attention_mask"):
+        wrapped(torch.zeros(1, 2, 128), attention_mask=torch.tensor([[1, 0]]))
