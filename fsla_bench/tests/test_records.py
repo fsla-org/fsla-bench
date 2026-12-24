@@ -95,8 +95,8 @@ class Comparisons(unittest.TestCase):
     """A session whose FSLA side all failed is no comparison; the members that measured stay readable alone."""
 
     def test_a_member_stands_on_its_bundle_or_the_reference(self):
-        self.assertEqual(side_of("@candidate//:layer_prefill_c"), "@candidate")
-        self.assertEqual(side_of("@baseline//:layer_prefill_c"), "@baseline")
+        self.assertEqual(side_of("@candidate//:projected_prefill_stateless_c"), "@candidate")
+        self.assertEqual(side_of("@baseline//:projected_prefill_stateless_c"), "@baseline")
         self.assertEqual(side_of("//measure:flash.FA4,kv=4.qkv-L65536-dv64-h16"), "reference")
 
     def test_a_session_whose_fsla_side_all_failed_is_no_comparison(self):

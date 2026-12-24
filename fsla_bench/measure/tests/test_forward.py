@@ -15,7 +15,7 @@ from fsla_bench.measure.forward import attach_memory, compare, requests
 from fsla_bench.measure.groups import STANDARD
 
 
-def _session(group="pilot-full-2048", family="fa4", *, lost=(), skipped=()):
+def _session(group="decode-populated-layer-h2048-pilot", family="fa4", *, lost=(), skipped=()):
     req = next(r for r in requests() if r["group"] == group and r["family"] == family)
     common = {"session": req["target"], "reps": 11, "processes_per_bundle": 2, "trace": []}
     record = {"run": "a", "label": "@fsla_bench" + req["target"],
@@ -28,7 +28,8 @@ def _session(group="pilot-full-2048", family="fa4", *, lost=(), skipped=()):
         name = req["cell" if not i else "reference_cell"]
         spec = cell(name)
         b = {k: req[k] for k in ("tokens", "context", "hidden", "scope", "batch", "retained", "d_v", "heads")}
-        b.update(dtype="bf16", causal=True, segments=[req["tokens"]], output_projection=req["scope"] == "full")
+        b.update(subject=req["subject"], level=req["scope"], dtype="bf16", causal=True,
+                 segments=[req["tokens"]], output_projection=req["scope"] == "layer")
         if not i or family == "routing":
             b.update(backend="decode" if spec.decode_steps else "prefill", seed=spec.seed, gain=spec.gain,
                      routing=json.loads(json.dumps(dataclasses.asdict(spec.routing))), prefix_source="production",
@@ -67,7 +68,7 @@ class Forward(unittest.TestCase):
             group = STANDARD[r["group"]]
             self.assertIn(r["cell"], group.cells)
             self.assertIn(r["reference_cell"], group.cells)
-        self.assertEqual({r["scope"] for r in pairs if r["group"].startswith("pilot-")}, {"op", "projected", "full"})
+        self.assertEqual({r["scope"] for r in pairs if r["group"].endswith("-pilot")}, {"op", "projected", "layer"})
         self.assertEqual({r["slots"] for r in pairs if r["family"] == "routing"}, {256, 4096, 65536, 1048576})
         self.assertEqual(len({(r["target"], r["left"], r["right"]) for r in pairs}), len(pairs))
 
@@ -104,7 +105,8 @@ class Forward(unittest.TestCase):
 
     def test_pairing(self):
         self.assertIsNone(compare(*_session(skipped=(("left", 34), ("right", 49))))["ratio"])
-        for key, value in (("context", 42), ("scope", "op"), ("kv_heads", 1), ("retained", False), ("native", False)):
+        for key, value in (("context", 42), ("subject", "op_decode_empty"), ("scope", "op"), ("level", "projected"),
+                           ("kv_heads", 1), ("retained", False), ("native", False)):
             args = _session()
             args[2]["members"][1]["built"][key] = value
             self.assertEqual(compare(*args)["status"], "workload mismatch")
@@ -149,15 +151,15 @@ class Forward(unittest.TestCase):
             attach_memory(row, dict(memory, session="different"))
 
     def test_pinned_run_binds_the_actual_bundle_and_cannot_omit_failed_long_cases(self):
-        req, record, output, evidence = _session("state-65536-full-s1024", "fla")
+        req, record, output, evidence = _session("prefill-stateless-layer-h2048-t65536-n65536-fla-s1024", "fla")
         owner = req["right"]
         bundle = output["bundles"][owner]
         bundle["environment"] = "pinned"
-        select = {"family": "fla", "run": "20261223T010203Z-12345678", "owner": owner, "case": "full", "coverage": "exact"}
+        select = {"family": "fla", "run": "20261223T010203Z-12345678", "owner": owner, "case": "layer", "coverage": "exact"}
         manifest = {"results_commit": "a" * 40, "records": [select]}
         case = dict(evidence[1], built=output["members"][1]["built"])
         report = {"family": "fla", "bundle": dict(bundle), "complete": True,
-                      "cases": {"full": case, "long-controlled": case, "long-seeded": dict(case, status="failed")}}
+                      "cases": {"layer": case, "long-controlled": case, "long-seeded": dict(case, status="failed")}}
         with patch.object(forward, "_pinned", return_value=(report, "b" * 40)):
             rows = forward.load_evidence(None, manifest, output)
             self.assertEqual(compare(req, record, output, [evidence[0], *rows])["status"], "numerical failure")
@@ -184,7 +186,7 @@ class Forward(unittest.TestCase):
                 forward._pinned(None, "a" * 40, "fa4", run)
 
     def test_fla_fallback_requires_both_long_checks(self):
-        args = _session("state-65536-full-s1024", "fla")
+        args = _session("prefill-stateless-layer-h2048-t65536-n65536-fla-s1024", "fla")
         self.assertEqual(compare(*args)["status"], "unverified")
         errors = args[3][1]["errors"]
         for case in ("controlled", "seeded"):
@@ -195,9 +197,9 @@ class Forward(unittest.TestCase):
         self.assertEqual(compare(*args)["status"], "numerical failure")
 
     def test_routing_pair_survives_fla_failure(self):
-        args = _session("state-256-full-s0", "routing")
+        args = _session("prefill-stateless-layer-h2048-t65536-n256-fla", "routing")
         args[2]["members"].append({"owner": "//measure:linear.failed", "status": "failed"})
         self.assertEqual(compare(*args)["status"], "ok")
         args[2]["members"][1]["built"]["seed"] += 1
         self.assertIsNone(compare(*args)["ratio"])
-        self.assertEqual(compare(*_session("state-256-full-s0", "fla"))["status"], "ok")
+        self.assertEqual(compare(*_session("prefill-stateless-layer-h2048-t65536-n256-fla", "fla"))["status"], "ok")

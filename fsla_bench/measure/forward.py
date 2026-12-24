@@ -23,41 +23,41 @@ from fsla_devtools.timing.stopwatch import protocol
 from .groups import STANDARD
 
 
-def _request(group, arms, name, ref, kind, scope):
+def _request(group, name, ref, kind):
+    subject = group.arms[0]
     spec = cell(name)
     p, c = (spec.tokens, 1) if spec.decode_steps else (spec.context, spec.tokens)
-    left = f"@candidate//:{arms[0]}_{name}"
-    right = (f"@candidate//:{arms[0]}_{ref}" if kind == "routing" else
+    left = f"@candidate//:{subject}_{name}"
+    right = (f"@candidate//:{subject}_{ref}" if kind == "routing" else
              f"//measure:{ref.replace('@', '.')}.{group.cells[-1]}")
-    return {"target": "//measure:session." + group.name + "." + "+".join(arms),
+    return {"target": "//measure:session." + group.name,
             "memory_target": "//measure:memory." + group.name, "group": group.name,
             "family": kind, "left": left, "right": right, "cell": name,
             "reference_cell": ref if kind == "routing" else group.cells[-1],
-            "scope": scope, "context": p, "tokens": c, "hidden": spec.hidden_size, "batch": spec.B,
+            "subject": subject, "scope": subject.partition("_")[0], "context": p, "tokens": c,
+            "hidden": spec.hidden_size, "batch": spec.B,
             "heads": spec.H, "terms": spec.group, "slots": spec.routing.N, "d_v": spec.dv,
-            "retained": bool(p or arms[0].endswith("_stateful"))}
+            "retained": bool(p or subject.endswith("_retaining"))}
 
 
 def requests():
     """The candidate roster and central cells determine the expected pairs independently of successful runs."""
     for group in STANDARD.values():
-        if not (group.forward or group.name.startswith("decode-paired-fixed-")):
+        if not group.forward:
             continue
-        arms, = group.together
         refs = group.flash_arms or group.linear_arms
-        scope = refs[0][1].get("scope", "projected")
         for name in group.cells[:-1]:
             spec = cell(name)
             p = spec.tokens if spec.decode_steps else spec.context
             for ref, params in refs:
                 if params.get("context", 0) == p:
-                    yield _request(group, arms, name, ref, "fa4" if group.flash_arms else "fla", scope)
+                    yield _request(group, name, ref, "fa4" if group.flash_arms else "fla")
         for dense in group.cells[:-1]:
             if dense.startswith("layer-dense-softmax-"):
                 alternating = dense.replace("layer-dense-softmax-", "layer-alt-entmax1.5-", 1)
                 if alternating not in group.cells:
                     raise ValueError(f"{group.name} lacks the matching alternating cell for {dense}")
-                yield _request(group, arms, alternating, dense, "routing", scope)
+                yield _request(group, alternating, dense, "routing")
 
 
 def _standard(record, output):
@@ -76,11 +76,13 @@ def _standard(record, output):
 
 def _matches(req, side, built):
     scope = req["scope"]
-    if any(built.get(k) != req[k] for k in ("batch", "tokens", "context", "scope", "d_v", "retained")):
+    if any(built.get(k) != req[k] for k in ("subject", "batch", "tokens", "context", "scope", "d_v", "retained")):
+        return False
+    if built.get("level") != scope:
         return False
     if built.get("dtype") not in ("bf16", "bfloat16") or built.get("causal") is not True:
         return False
-    if built.get("output_projection") != (scope == "full") or not built.get("backend"):
+    if built.get("output_projection") != (scope == "layer") or not built.get("backend"):
         return False
     if scope != "op" and built.get("hidden") != req["hidden"]:
         return False

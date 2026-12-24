@@ -23,7 +23,7 @@ def test_preflight_estimates_and_fallback_bounds(dk, whole, fallback):
     cell = Cell(kind="qkv", seed=7401, tokens=65536, H=4, dv=64)
     capacity = 180 * 2**30
     for segment, outcome in ((0, whole), (1024, fallback)):
-        for scope in (("projected", "full") if segment else ("op", "projected", "full")):
+        for scope in (("projected", "layer") if segment else ("op", "projected", "layer")):
             p = linear.prefill_plan(cell, {"scope": scope, "dk": dk, "hidden": 2048, "segment": segment})
             assert p["qk_bytes"] == 4 * 4 * dk * (segment or cell.tokens)
             assert p["segments"] == ([1024] * 64 if segment else [65536])
@@ -41,17 +41,17 @@ def test_scope_and_segment_are_explicit():
     with pytest.raises(ValueError, match="multi-segment"):
         _plan("op", 2048, segment=1024)
     with pytest.raises(ValueError, match="multi-segment"):
-        _plan("full", 1024, segment=1024)
+        _plan("layer", 1024, segment=1024)
     with pytest.raises(ValueError, match="1024"):
         _plan("projected", 2048, segment=512)
     with pytest.raises(ValueError, match="unexpected"):
-        linear.prefill_plan(Cell(kind="qkv", seed=8, tokens=4096), {"scope": "full", "hidden": 16, "dk": 8, "out": 1})
+        linear.prefill_plan(Cell(kind="qkv", seed=8, tokens=4096), {"scope": "layer", "hidden": 16, "dk": 8, "out": 1})
     with pytest.raises(ValueError, match="causal"):
-        linear.prefill_plan(Cell(kind="qkv", seed=8, tokens=4096, causal=False), {"scope": "full", "hidden": 16, "dk": 8})
+        linear.prefill_plan(Cell(kind="qkv", seed=8, tokens=4096, causal=False), {"scope": "layer", "hidden": 16, "dk": 8})
 
 
 def test_scopes_share_the_same_inputs_and_projection_weights():
-    op, projected, full = (linear._Prefill(_plan(scope, 129), "cpu") for scope in ("op", "projected", "full"))
+    op, projected, full = (linear._Prefill(_plan(scope, 129), "cpu") for scope in ("op", "projected", "layer"))
     assert not hasattr(op, "x") and not hasattr(op, "weights")
     layer = full.layer
     assert not layer.training and isinstance(layer.norm, torch.nn.Identity)
@@ -105,13 +105,15 @@ def _stand_in(monkeypatch):
     return calls
 
 
-@pytest.mark.parametrize("scope", ["op", "projected", "full"])
+@pytest.mark.parametrize("scope", ["op", "projected", "layer"])
 def test_anchored_state_chain_and_reset(monkeypatch, scope):
     from fsla_bench.measure.tests.linear_reference import check_output, reference, screen
 
     calls = _stand_in(monkeypatch)
     p = _plan(scope, 65 if scope == "op" else 1025, segment=0 if scope == "op" else 1024, retain=True)
     subject = linear._Prefill(p, "cpu")
+    assert p["scope"] == p["level"] == scope
+    assert p["subject"] == f"{scope}_prefill_retaining"
     physical = subject.inventory()["physical_bytes"]
     assert physical["state"] == 2 * 2 * 4 * (4 * 4 + 2)
     assert physical["inputs"] > 0
@@ -132,7 +134,7 @@ def test_anchored_state_chain_and_reset(monkeypatch, scope):
     assert torch.equal(y0, subject.launch())
 
 
-@pytest.mark.parametrize("scope", ["projected", "full"])
+@pytest.mark.parametrize("scope", ["projected", "layer"])
 @pytest.mark.parametrize("tokens", [2048, 1089])
 def test_stateless_segments_match_whole_and_start_fresh(monkeypatch, scope, tokens):
     calls = _stand_in(monkeypatch)

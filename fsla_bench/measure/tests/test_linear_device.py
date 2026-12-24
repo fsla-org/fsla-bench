@@ -21,7 +21,7 @@ def _record(name, plan, checks):
 
 
 @pytest.mark.parametrize("scope,segment", [
-    ("op", 0), ("projected", 0), ("full", 0), ("projected", 1024), ("full", 1024),
+    ("op", 0), ("projected", 0), ("layer", 0), ("projected", 1024), ("layer", 1024),
 ])
 @pytest.mark.parametrize("retain", [False, True])
 def test_replay_and_continuation(monkeypatch, scope, segment, retain):

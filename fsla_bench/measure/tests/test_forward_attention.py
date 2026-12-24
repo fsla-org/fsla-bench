@@ -89,7 +89,11 @@ def _exercise(scope, context, count, retain, segment, device):
     entry = attention.flash(cell, params, validate=partial(_validate, report=report))
     assert "output" in report and ("k" in report) == bool(retain or segment)
     built = entry.built
-    assert built["output_projection"] == (scope == "full")
+    assert built["level"] == built["scope"] == scope
+    mode = "continued" if context else "retaining" if retain else "stateless"
+    path = "decode_populated" if count == 1 and retain else f"prefill_{mode}"
+    assert built["subject"] == f"{scope}_{path}"
+    assert built["output_projection"] == (scope == "layer")
     assert built["retained"] == bool(retain)
     assert built["state_bytes"] == (2 * 2 * 2 * (context + count) * 64 * 2 if retain else 0)
     assert built["segments"] == ([3, 3, 1] if segment else [count])
@@ -128,14 +132,14 @@ def _cpu(monkeypatch):
     monkeypatch.setattr(_fa4._fa4_import_module("flash_attn.cute.interface"), "flash_attn_func", attend)
 
 
-@pytest.mark.parametrize("scope", ["op", "projected", "full"])
+@pytest.mark.parametrize("scope", ["op", "projected", "layer"])
 @pytest.mark.parametrize("case", [(0, 7, 0), (0, 7, 1), (5, 7, 1), (5, 1, 1)])
 def test_causal_boundaries(monkeypatch, scope, case):
     _cpu(monkeypatch)
     _exercise(scope, *case, 0, "cpu")
 
 
-@pytest.mark.parametrize("scope", ["projected", "full"])
+@pytest.mark.parametrize("scope", ["projected", "layer"])
 def test_segment_tail(monkeypatch, scope):
     _cpu(monkeypatch)
     _exercise(scope, 5, 7, 1, 3, "cpu")
@@ -149,7 +153,7 @@ def test_finite_wrong_output_and_nonfinite_output_fail():
 
 
 @pytest.mark.kernel
-@pytest.mark.parametrize("scope", ["op", "projected", "full"])
+@pytest.mark.parametrize("scope", ["op", "projected", "layer"])
 def test_b200(scope):
     stream = torch.cuda.Stream()
     stream.wait_stream(torch.cuda.current_stream())

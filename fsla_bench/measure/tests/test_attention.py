@@ -64,18 +64,6 @@ def test_the_entry_is_a_timed_of_its_launch_and_the_implementation_as_its_reset(
     assert {k.arg: k.value.id for k in built[0].keywords if k.arg != "built"} == {"launch": "launch", "reset": "use"}
 
 
-def test_the_entry_prices_the_op_alone_and_the_layer_with_its_projection():
-    """`level` is what the entry prices: `op` for bare attention, `layer` with the QKV projection (`hidden`), so a reading
-    pairs it with FSLA's entries of its own level."""
-    import inspect
-
-    from fsla_bench.measure import attention
-
-    source = inspect.getsource(attention.flash)
-    assert 'level = "layer" if hidden else "op"' in source
-    assert '"level": level' in source
-
-
 def test_fa4s_own_interface_takes_automatic_key_splits_and_torchs_registration_pins_one():
     """What `native` is for: FA4 splits the keys across the card when `num_splits` is below one (the swap-AB decode kernel
     for one query token), and torch's registered FA4 passes `num_splits or 1` to the kernel whatever the call."""
@@ -143,12 +131,12 @@ def _held(function, seen=None):
 
 
 @pytest.mark.parametrize("batch", [1, 2])
-@pytest.mark.parametrize("options", [{}, {"decode": 1}, {"context": 32}])
+@pytest.mark.parametrize("options", [{}, {"context": 32}])
 def test_bare_gqa_holds_only_the_query_and_compact_selected_cache(monkeypatch, batch, options):
     cell, entry = _cpu_entry(monkeypatch, {"kv_heads": 2, **options}, [], batch=batch)
     held = _held(entry.launch)
     query = entry.launch()
-    assert query.shape == (batch, cell.H, 1 if options.get("decode") else cell.tokens, cell.dv)
+    assert query.shape == (batch, cell.H, cell.tokens, cell.dv)
     caches = [t for t in held if t is not query]
     assert len(caches) == 2
     assert len({t.untyped_storage().data_ptr() for t in held}) == 3
@@ -243,7 +231,8 @@ def test_projected_native_decode_compiles_only_the_packed_producer(monkeypatch):
     monkeypatch.setattr(torch, "compile", compile_producer)
     monkeypatch.setattr(_fa4._fa4_import_module("flash_attn.cute.interface"), "flash_attn_func", attend)
     cell = Cell(kind="qkv", seed=0, tokens=1, H=4, dv=64)
-    entry = attention.flash(cell, {"impl": "FA4", "native": 1, "context": 16, "hidden": 32, "kv_heads": 2})
+    entry = attention.flash(cell, {"impl": "FA4", "native": 1, "scope": "projected", "retain": 1,
+                                   "context": 16, "hidden": 32, "kv_heads": 2})
     assert entry.built["inventory"]["physical_bytes"]["state"] == entry.built["cache_bytes"]
     assert entry.built["producer"] == "compiled_packed" and entry.built["static"]
     assert entry.built["checks"]["prefix_equal"] and entry.built["checks"]["output_close"]
@@ -251,9 +240,8 @@ def test_projected_native_decode_compiles_only_the_packed_producer(monkeypatch):
     calls.clear()
     entry.launch()
     assert calls == ["project", "attend"]
-    sequence = Cell(kind="qkv", seed=0, tokens=17, H=4, dv=64)
-    decoded = attention.flash(sequence, {"impl": "FA4", "decode": 1, "hidden": 32, "kv_heads": 2})
-    assert decoded.built["native"] and torch.equal(decoded.launch(), entry.launch())
+    assert entry.built["level"] == entry.built["scope"] == "projected"
+    assert entry.built["subject"] == "projected_decode_populated"
 
 
 def test_rounding_differences_remain_visible_after_checking_the_cache():

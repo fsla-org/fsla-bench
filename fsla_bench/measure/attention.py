@@ -1,68 +1,13 @@
-"""THE ATTENTION REFERENCE: causal attention through torch's forced flash backend, on a central QKV cell.
+"""FlashAttention benchmark entry.
 
-    flash(cell, params) -> Timed    a timing entry of fsla-devtools' timing system: its launch, what it built, its reset
-
-`measure/sessions.bzl` declares it a timing entry on every QKV cell a group names, in the bench's bundle. The cell is
-fsla-devtools' (`fsla_devtools.cells.qkv`, in the one form: tokens, value width, heads `H`, batch `B`, dtype, causal)
-and its tensors are the central draw (`fsla_devtools.cells.qkv.realize`), so every library timed on a QKV cell reads
-the same queries, keys and values. The call runs through Dao's FlashAttention-2 as torch compiles it, or -- parameter
-`impl` -- FA3 (Hopper) or FA4 (Blackwell: the CuTe DSL FlashAttention, the lock's `flash-attn-4`), which torch
-registers. Torch dispatches every flash call of a process to the one implementation active, and the entries of a bundle
-share its processes, so each entry makes its own implementation the process's before its every call, outside the
-stopwatch's window (its `reset`): entries of two implementations interleave in one session, and each call runs on its
-entry's. The backend is forced, so torch refuses a call flash cannot take rather than timing its math or memory-
-efficient backend; building the entry makes one call, so that refusal is recorded as the entry's failure before anything
-is timed. Each sample is one call under devtools' stopwatch, which captures the entry's `launch` itself into a CUDA graph and
-replays it (its GPU time, and the kernels' breakdown where the session traces). The entry records torch's version and the
-active implementation.
-
-THE INCREMENTAL CELL: with parameter `context` = T the cell's tokens are c
-NEW tokens after T already absorbed -- their queries attend over a KV cache of T + c keys, bottom-right causal (each new
-token sees the whole context and the chunk before it); the context's keys and values are drawn once at build from the
-cell's seed plus one, the chunk's are the cell's. With `hidden` = h the call also projects the chunk: one matrix product
-of the c tokens' hidden states `[batch, c, h]` by the QKV weights `[h, 3 x heads x dv]` for every head at once, the new
-keys and values written into the cache's tail -- the layer level, the side an FSLA layer's producer stands beside.
-`heads` overrides the cell's heads (a layer's projection is one GEMM for all of them). A call with `hidden` draws none of
-the cell's queries, keys or values (its projection replaces the query and overwrites the cache's tail): the entry holds its
-cache, its hidden state and its weights, drawn from the cell's seed plus one. Without parameters the call is
-the whole causal sequence from zero tokens, N = L's whole-sequence case.
-
-THE DECODED TOKEN (parameter `decode`): the cell's tokens are a sequence of `T`, and the call decodes its LAST one --
-its query attends over the cache of all `T` keys (bottom-right causal, so over every one): without `hidden` the cell's
-own last query over its own keys and values; with `hidden` that one token's hidden state `[batch, 1, h]` projected by
-the QKV GEMM for every head, its key and value written at the cache's last place and its query attending, over a cache
-of `T - 1` keys drawn as a context's are -- the layer level, beside an FSLA layer's decoded token (fsla's
-`layer_decode`). `context` is then the cell's (`T - 1`) and is not given.
-
-GROUPED-QUERY ATTENTION (parameter `kv_heads` = H_kv): the cell's `H` heads are the QUERY heads and keys and values have
-H_kv of them, each shared by G = H / H_kv query heads (G = 1 is multi-head attention). The cell's own draw supplies the
-queries and the first H_kv heads of its keys and values; the call is torch's flash op on the unequal head counts, which both
-FA2 and FA4 take natively -- keys and values are never repeated to H heads. With `hidden` the projection is one GEMM of
-`[hidden, (H + 2 x H_kv) x dv]`: the queries' heads and the two H_kv-head blocks.
-
-FA4'S OWN DECODE PATH (parameter `native` = 1, with `impl` FA4): torch's registered FA4 hands the kernel `num_splits = 1`
-whatever the call, so one query token over a long cache runs on `batch x kv_heads` CTAs. FA4's own interface
-(`flash_attn.cute.interface.flash_attn_func`) takes `num_splits < 1` as automatic: for one query token per sequence on
-Blackwell it selects the swap-AB decode kernel (`flash_fwd_decode_sm100`) and splits the keys across the card, then
-combines. A `native` call is that call, on the same cache and the same projection; the kernels the call launched are in the
-session's breakdown (a group that holds it traces `cuda`). The prefix's cache is built once and the call rewrites only its
-new tokens' keys and values with the bytes it wrote before, so every call reads the same cache and nothing needs
-restoring between calls. What the entry reports records the cache's bytes.
-
-Native FA4 projects one new token with a fixed-shape compiled producer and one packed KV write.
-Setup uses the same producer eagerly for validation and records the errors against FP64. The stopwatch
-captures the compiled producer and native attention together.
-
-Which attention cell stands beside which FSLA cells is a group's (`groups.py`).
+The native FA4 scopes use ready operands, hidden inputs or the complete layer. One-token
+decode compiles its packed QKV producer at a fixed shape and asks FA4 for automatic KV
+splits. A populated prefix is prepared once outside measurement. A call rewrites only the
+new slot. Standalone implementation and cache diagnostics also exercise torch dispatch.
 """
 from __future__ import annotations
 
-#: the parameters the entry reads: the context T, the hidden width h (0: attention alone), the heads (the cell's when
-#: 0), the flash implementation torch is to dispatch to (`FA3` on Hopper, `FA4` on Blackwell; torch's own FA2 when
-#: absent), whether the call decodes the cell's last token alone (`decode`, 1), and the key and value heads (`kv_heads`,
-#: grouped-query attention: the heads' divisor; the heads when 0), and whether the call goes through FA4's own interface
-#: with its automatic key splits (`native`, 1: FA4's decode path for one query token)
-PARAMS = ("context", "hidden", "heads", "impl", "decode", "kv_heads", "native", "scope", "retain", "segment")
+PARAMS = ("context", "hidden", "heads", "impl", "kv_heads", "native", "scope", "retain", "segment")
 DEVICE = "cuda"
 COMPILE_MODE = "max-autotune-no-cudagraphs"
 
@@ -172,10 +117,6 @@ def flash(cell, params, *, validate=None):
     if unknown:
         raise ValueError(f"the attention reference reads {PARAMS}, got {unknown}")
     context, hidden = int(params.get("context", 0)), int(params.get("hidden", 0))
-    decode = int(params.get("decode", 0))
-    if decode not in (0, 1) or (decode and context):
-        raise ValueError(f"`decode` is 0 or 1, and a decoded token's context is its cell's tokens less one (no "
-                         f"`context`): got decode {decode}, context {context}")
     heads = int(params.get("heads", 0)) or cell.H
     if context < 0 or hidden < 0 or heads < 1:
         raise ValueError(f"context and hidden are counts, heads at least 1: got {context}, {hidden}, {heads}")
@@ -207,24 +148,21 @@ def flash(cell, params, *, validate=None):
                                f"{impl or 'FA2'}")
 
     c, dv, b = cell.tokens, cell.dv, cell.B
-    if decode:
-        c, context = 1, cell.tokens - 1
     scope = params.get("scope")
     retain = int(params.get("retain", 0))
     segment = int(params.get("segment", 0))
     if scope is not None:
-        if scope not in ("op", "projected", "full") or (scope == "op") != (hidden == 0):
-            raise ValueError("scope needs ready operands for op or hidden inputs for projected/full")
-        if not native or decode or not cell.causal or retain not in (0, 1) or (context and not retain):
+        if scope not in ("op", "projected", "layer") or (scope == "op") != (hidden == 0):
+            raise ValueError("scope needs ready operands for op or hidden inputs for projected/layer")
+        if not native or not cell.causal or retain not in (0, 1) or (context and not retain):
             raise ValueError("explicit scope requires native causal FA4, explicit context and retention for a prefix")
         if segment and (segment < 1 or segment >= c or not hidden):
-            raise ValueError("only projected/full calls can split the input into shorter segments")
+            raise ValueError("only projected/layer calls can split the input into shorter segments")
     elif "retain" in params or "segment" in params:
         raise ValueError("retain and segment require an explicit scope")
     append = scope == "op" and bool(retain)
     direct = scope is not None and not retain and not segment
-    projected_decode = bool(impl == "FA4" and hidden and c == 1 and not direct and (native or decode or context))
-    native = native or projected_decode
+    projected_decode = bool(native and hidden and c == 1 and retain)
     dtype = cell.torch_dtype
     #: A PROJECTED ENTRY (`hidden`) draws no QKV: the projection replaces its query and overwrites the cache's tail, so the
     #: cell's tensors would stay live, three of them at the cell's size, in every process that holds the entry. Its cache,
@@ -242,9 +180,7 @@ def flash(cell, params, *, validate=None):
         cache_v = draw(b, kv_heads, context + c, dv)
     elif direct and hidden:
         cache_k = cache_v = None
-    elif not hidden and (decode or not context):
-        if decode:
-            q = q[:, :, -1:].clone(memory_format=torch.contiguous_format)
+    elif not hidden and not context:
         #: A one-batch head slice may already be contiguous while retaining every discarded head.
         cache_k = k[:, :kv_heads].clone(memory_format=torch.contiguous_format) if grouped else k
         cache_v = v[:, :kv_heads].clone(memory_format=torch.contiguous_format) if grouped else v
@@ -264,7 +200,7 @@ def flash(cell, params, *, validate=None):
         x = draw(b, c, hidden)
         w = draw(hidden, (heads + 2 * kv_heads) * dv, scale=hidden ** -0.5)
 
-        if scope == "full":
+        if scope == "layer":
             out_weight = draw(hidden, heads * dv, scale=(heads * dv) ** -0.5)
 
     #: the chunk over the cache: torch's own flash op, whose `is_causal` is bottom-right -- the op torch's
@@ -279,7 +215,7 @@ def flash(cell, params, *, validate=None):
                                       softmax_scale=dv ** -0.5, causal=cell.causal, num_splits=0)
             return (out[0] if isinstance(out, tuple) else out).transpose(1, 2)
         with torch.no_grad(), sdpa_kernel(SDPBackend.FLASH_ATTENTION):
-            if not (context or hidden or decode or grouped):
+            if not (context or hidden or grouped):
                 return F.scaled_dot_product_attention(query, cache_k, cache_v, is_causal=cell.causal)
             return torch.ops.aten._scaled_dot_product_flash_attention(query, cache_k, cache_v, 0.0,
                                                                       is_causal=cell.causal, return_debug_mask=False,
@@ -335,25 +271,26 @@ def flash(cell, params, *, validate=None):
         validate(launch, context, heads, kv_heads, dv, (cache_k, cache_v), (q, tail_k, tail_v), (x, w, out_weight))
     launch()
 
-    #: THE ENTRY'S LEVEL (Blake, 2026-12-14): attention alone prices the op, attention with its QKV projection (`hidden`) the
-    #: layer, so a reading pairs it with FSLA's entries of its own level (a prefill beside the bare call, a layer's
-    #: prefill beside the projected one)
-    level = "layer" if hidden else "op"
-    built = {"cell": cell.name, "level": level, "library": "torch", "torch": torch.__version__, "backend": "flash",
+    level = scope or ("projected" if hidden else "op")
+    retained = bool(retain) if scope else bool(context)
+    decode = c == 1 and retained
+    mode = "populated" if decode else "continued" if context else "retaining" if retained else "stateless"
+    operation = "decode" if decode else "prefill"
+    built = {"cell": cell.name, "level": level, "scope": level, "subject": f"{level}_{operation}_{mode}",
+             "library": "torch", "torch": torch.__version__, "backend": "flash",
              "implementation": current_flash_attention_impl() or "FA2", "tokens": c, "context": context,
              "hidden": hidden, "decode": bool(decode), "kv_heads": kv_heads, "group": heads // kv_heads,
              "projection": "torch.compile" if projected_decode else "cublas" if hidden else None,
              "d_v": dv,
              "heads": heads, "batch": b, "dtype": DTYPES[cell.dtype], "causal": cell.causal,
-             "mask": "bottom-right" if (context or hidden or decode or grouped) else "full", "native": bool(native),
+             "mask": "bottom-right" if (context or hidden or grouped) else "full", "native": bool(native),
              "cache_bytes": 2 * b * kv_heads * (context + c) * dv * dtype.itemsize,
              "device": torch.cuda.get_device_name(0)}
     if projected_decode:
         built.update(producer="compiled_packed", packed=True, compile_mode=COMPILE_MODE, static=True, checks=checks)
-    if scope is not None or projected_decode:
-        retained = bool(retain) if scope else True
+    if scope is not None:
         lengths = [min(segment, c - i) for i in range(0, c, segment)] if segment else [c]
-        built.update(scope=scope or "projected", retained=retained, seed=cell.seed, draw_seed=cell.seed + 1,
+        built.update(retained=retained, seed=cell.seed, draw_seed=cell.seed + 1,
                      input_projection=bool(hidden), output_width=hidden if out_weight is not None else heads * dv,
                      prefix_source="drawn" if context else "empty" if retained else "none",
                      tail=[context, context + c] if retained else None, num_splits=0,
@@ -365,7 +302,7 @@ def flash(cell, params, *, validate=None):
         if direct:
             built["cache_bytes"] = 0
     kv = (cache_k, cache_v)
-    state = built.get("retained", bool(context or decode))
+    state = retained
     built["inventory"] = inventory(state=kv if state else (),
                                    inputs=(q, tail_k, tail_v, x, kv if not state and not hidden else ()),
                                    parameters=(w, out_weight), outputs=(),

@@ -1,7 +1,7 @@
 """The bench's comparison sessions as the gate builds them (`//measure:sessions`, the gate groups' session programs): every
 session's manifest spreads each entry's calls over two processes of its bundle (`processes_per_bundle`, Blake
 2026-11-30), so the verdict reads each pair beside its members' spread across processes, and each is stored at a label
-the store takes (a session's name holds its arms' parameters: `flash@decode,h=256x4`).
+the store takes (a session and its memory pass share one group name).
 `python -m unittest tests.measure.test_sessions` with `SESSIONS` and `LABELS` the runfiles root holding the manifests and
 the labels' list (`//measure:session_labels`)."""
 from __future__ import annotations
@@ -67,7 +67,11 @@ class Sessions(unittest.TestCase):
 
     def test_every_session_and_memory_pass_is_stored_at_a_label_the_store_takes(self):
         labels = json.loads((Path(os.environ["LABELS"]) / "_main" / "measure" / "session_labels.json").read_text())
-        self.assertTrue(any("@" in label.rpartition(":")[2] for label in labels), "no session over an arm with parameters")
+        targets = {label.rpartition(":")[2] for label in labels}
+        sessions = {name.removeprefix("session.") for name in targets
+                    if name.startswith("session.") and not name.startswith("session.diag-")}
+        self.assertTrue(sessions)
+        self.assertEqual(sessions, {name.removeprefix("memory.") for name in targets if name.startswith("memory.")})
         for label in labels:
             label_path(label)
 

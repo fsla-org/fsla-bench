@@ -5,7 +5,7 @@ Each session and memory pass is a DEVICE SESSION (fsla-devtools' `device_session
 measures it on the platform its needs (`TIMING_NEEDS`) route it to, its worker holding what they name, and its store step
 stores it at its own label.
 
-For each group and each arm set it times together, ONE SESSION (`session.<group>.<arms>`) over every bundle's entry of
+For each group, ONE SESSION (`session.<group>`) over every bundle's entry of
 those arms on the group's cells and the attention reference's, each entry's calls spread over `PROCESSES` processes of its
 bundle and pooled, so every pair the session compares carries its members' spread across processes and the verdict
 refuses a difference under it, and tracing nothing (`trace = []`: the GPU time of each graph replay alone) unless its group is a DIAGNOSTIC form (`diag-<group>`, `trace = ["cuda"]`: the per-kernel breakdown, stored at its own labels); one
@@ -77,25 +77,26 @@ def _qkv(group):
     return [c for c in group["cells"] if CELLS[c]["kind"] == "qkv"]
 
 def _flash_arms(group):
-    """The attention reference's arms a group times: `flash`, and the group's own (`flash@T=...`), with parameters."""
-    return dict([("flash", {})] + [(arm, params) for arm, params in group["flash_arms"]])
+    """The attention reference entries requested by the group."""
+    return dict(([("flash", {})] if "flash" in group["arms"] else []) + [(arm, params) for arm, params in group["flash_arms"]])
 
 def _linear_arms(group):
-    """The dense linear-attention reference's arms a group times (`linear@dk=...`), with parameters."""
+    """The dense linear-attention reference's arms a group times (`linear@<subject>_...`), with parameters."""
     return dict([(arm, params) for arm, params in group["linear_arms"]])
 
 def _entry(arm, cell):
-    """A reference entry's name, `flash.<cell>` or `flash.T=....<cell>` (an arm's parameters after a `.`)."""
+    """A reference entry is identified by its arm and cell."""
     return "%s.%s" % (arm.replace("@", "."), cell)
-
-def _fact(cell):
-    """The facts of a cell an FSLA arm takes it by (the subject roster's: its kind, whether it decodes, whether it continues)."""
-    facts = CELLS[cell]
-    return (facts["kind"], facts["decode_steps"] > 0, facts["context"] > 0)
 
 def _timed(entries, arm):
     """The entries of `arm` in a bundle's exports, by the cell each times."""
-    return {e["cells"][0]: name for name, e in entries.items() if e["kind"] == "timed" and e["params"].get("arm") == arm}
+    # A baseline can export the same text at a different boundary. Require an explicit match.
+    scope = arm.split("_")[0]
+    return {
+        e["cells"][0]: name
+        for name, e in entries.items()
+        if e["kind"] == "timed" and e["params"].get("arm") == arm and e["params"].get("scope") == scope
+    }
 
 def _fsla_members(group, bundle, entries, arm, expected):
     """A bundle's members of an FSLA arm on the group's cells. The CANDIDATE must export the arm on every cell of the group
@@ -108,20 +109,15 @@ def _fsla_members(group, bundle, entries, arm, expected):
             fail("group %s times %s on cells the candidate exports no entry of it for: %s" % (group["name"], arm, missing))
     return ["%s//:%s" % (bundle, name) for name in sorted([n for c, n in have.items() if c in group["cells"]])]
 
-def _members(group, arms):
+def _members(group):
     flash, linear, members = _flash_arms(group), _linear_arms(group), []
-    for arm in arms:
+    for arm in group["arms"]:
         if arm in flash or arm in linear:
             members += [":" + _entry(arm, cell) for cell in _qkv(group)]
             continue
-        taken = [_fact(c) for c in _timed(CANDIDATE, arm)]
-        if not taken:
-            fail("group %s times %s, which the candidate exports no entry of" % (group["name"], arm))
-        if group["forward"] or arm == "layer_decode_populated":
-            # All layer cells are requested independently of which classes the candidate happens to export.
-            expected = [c for c in group["cells"] if CELLS[c]["kind"] == "layer"]
-        else:
-            expected = [c for c in group["cells"] if CELLS[c]["kind"] != "qkv" and _fact(c) in taken]
+        expected = [c for c in group["cells"] if CELLS[c]["kind"] != "qkv"]
+        if not expected:
+            fail("group %s requests %s without FSLA cells" % (group["name"], arm))
         for bundle, entries in BUNDLES.items():
             members += _fsla_members(group, bundle, entries, arm, expected)
     return members
@@ -130,19 +126,15 @@ def _plan():
     """Every session and memory pass, in order, each `(name, members, is_memory, trace, jit)`, and the gate groups' session programs."""
     planned, gate = [], []
     for name, group in sorted(GROUPS.items()):
-        everyone = []
-        for arms in group["together"]:
-            members = _members(group, arms)
-            if not members:
-                continue
-            target = "session.%s.%s" % (name, "+".join(arms))
-            planned.append((target, members, False, group["trace"], group["jit"]))
-            everyone += [m for m in members if m not in everyone]
-            if name in GATE:
-                #: the session's action programs, every bundle built (its measurement is the device actions', never the gate's)
-                gate += [":%s%s.program" % (target, ".action%d" % i if ACTIONS > 1 else "") for i in range(ACTIONS)]
-        if everyone and not group["trace"]:
-            planned.append(("memory." + name, everyone, True, [], group["jit"]))
+        members = _members(group)
+        if not members:
+            fail("empty timing group %s" % name)
+        target = "session." + name
+        planned.append((target, members, False, group["trace"], group["jit"]))
+        if name in GATE:
+            gate += [":%s%s.program" % (target, ".action%d" % i if ACTIONS > 1 else "") for i in range(ACTIONS)]
+        if not group["trace"]:
+            planned.append(("memory." + name, members, True, [], group["jit"]))
     return planned, gate
 
 def _flash_impl(name, visibility):
@@ -188,8 +180,7 @@ def _linear_impl(name, visibility):
         )
 
 linear = macro(
-    doc = "The dense linear-attention reference (flash-linear-attention's chunked kernel) on every QKV cell a group names it " +
-          "on, an entry an arm and a cell: `<name>.<arm's parameters>.<cell>` (`<name>.dk=65536.<cell>`).",
+    doc = "The scoped FLA reference on each requested QKV cell.",
     implementation = _linear_impl,
 )
 
@@ -213,7 +204,7 @@ def _sessions_impl(name, visibility, workspace):
         )
 
 sessions = macro(
-    doc = "Each group's sessions, `<name>.<group>.<arms>`, stored at their own labels.",
+    doc = "One session per group, stored at `<name>.<group>`.",
     implementation = _sessions_impl,
     attrs = {"workspace": attr.string(mandatory = True, configurable = False, doc = "the repository's module name")},
 )
@@ -255,7 +246,7 @@ def _labels_impl(name, visibility, prefix):
 
 labels = macro(
     doc = "THE STORED LABELS, every session's and memory pass's (`@<workspace>//<package>:<name>`), which a test holds to " +
-          "the store's form: a group's arm with parameters is part of its session's name.",
+          "the store's form.",
     implementation = _labels_impl,
     attrs = {"prefix": attr.string(mandatory = True, configurable = False, doc = "`@<module>//<package>`")},
 )

@@ -4,181 +4,90 @@ from __future__ import annotations
 from fsla_bench.measure import groups
 
 
-def test_the_fill_group_times_each_implementation_and_level_with_and_without_shared_keys_and_values():
-    group = groups.GROUPS["fa-fill-L65536-dv64-kv4"]
-    arms = dict(group.flash_arms)
-    assert group.cells == ("qkv-L65536-dv64-h4", "qkv-L65536-dv64-h16", "qkv-L65536-dv64-h64")
-    assert group.together == (("flash", *arms),)
-    assert sorted(arms) == sorted([
-        "flash@kv=4", "flash@h=256", "flash@h=256,kv=4", "flash@FA4", "flash@FA4,kv=4", "flash@FA4,h=256",
-        "flash@FA4,h=256,kv=4"])
-    assert arms["flash@FA4,h=256,kv=4"] == {"impl": "FA4", "hidden": 256, "kv_heads": 4}
-    assert group.trace == () and group.breakdown
+def test_flash_dispatch_changes_only_the_implementation():
+    controls = [g for g in groups.STANDARD.values() if g.name.endswith("-dispatch")]
+    assert controls
+    for group in controls:
+        (_, fa2), (_, fa4) = group.flash_arms
+        assert fa4 == {**fa2, "impl": "FA4"}
+        assert group.trace == () and group.breakdown
+        assert len(group.cells) == 1
 
 
-def test_the_dense_linear_group_halves_the_feature_dimension_from_the_state_count_to_the_value_width():
-    group = groups.GROUPS["fla-L65536-dv64"]
-    op = [params for _, params in group.linear_arms if "hidden" not in params]
-    dks = [params["dk"] for params in op]
-    assert dks[0] == 65536 and dks[-1] == 64 and all(a == 2 * b for a, b in zip(dks, dks[1:], strict=False))
-    assert group.together == (tuple(arm for arm, params in group.linear_arms if "hidden" not in params),
-                              tuple(arm for arm, params in group.linear_arms if "hidden" in params))
-    assert all(len(f"session.{group.name}.{'+'.join(arms)}.program.sh.repo_mapping") <= 255 for arms in group.together)
-    assert group.trace == () and group.breakdown
-    assert group.jit and not groups.GROUPS["fa-fill-L65536-dv64-kv4"].jit
+def test_controlled_decode_and_populated_comparisons_have_matching_scopes():
+    from fsla_devtools.cells import cell
 
-
-def test_the_dense_linear_group_times_each_feature_dimension_at_the_op_and_at_the_layer():
-    group = groups.GROUPS["fla-L65536-dv64"]
-    arms = dict(group.linear_arms)
-    dks = [params["dk"] for params in arms.values() if "hidden" not in params]
-    assert len(arms) == 2 * len(dks)
-    for dk in dks:
-        assert arms[f"linear@dk={dk}"] == {"dk": dk, "norm": 0}
-        assert arms[f"linear@{dk},h=256"] == {"dk": dk, "hidden": 256, "out": 1}
-
-
-def test_the_matched_sweep_times_fsla_fa4_with_shared_keys_and_values_and_fla_at_each_hidden_size():
-    group = groups.GROUPS["sweep-L65536-dv64"]
-    hiddens = (1024, 2048, 4096, 8192)
-    assert group.cells[-3:] == ("qkv-L65536-dv64-h4", "qkv-L65536-dv64-h16", "qkv-L65536-dv64-h64")
-    assert len(group.cells) == len(groups.SWEEP_CELLS) + 3
-    assert dict(group.flash_arms) == {f"flash@FA4,h={h},kv=4": {"impl": "FA4", "hidden": h, "kv_heads": 4} for h in hiddens}
-    #: FSLA's prefill with its final state stored beside FA4, the stateless prefill in a session of its own
-    assert group.together[:2] == (("layer_prefill_stateful", *dict(group.flash_arms)), ("layer_prefill",))
-    assert [{params["hidden"] for arm, params in group.linear_arms if arm in arms} for arms in group.together[2:]] == [
-        {h} for h in hiddens]
-    assert all(len(f"session.{group.name}.{'+'.join(arms)}.program.sh.repo_mapping") <= 255 for arms in group.together)
-
-
-def test_the_state_size_axis_times_fsla_at_each_depth_and_fla_at_the_equal_feature_dimension():
-    group = groups.GROUPS["sweep-states-L65536-dv64"]
-    assert len(group.cells) == len(groups.STATE_CELLS) + 1 and group.cells[-1] == "qkv-L65536-dv64-h4"
-    assert not group.flash_arms
-    assert dict(group.linear_arms) == {f"linear@{dk},h=2048": {"dk": dk, "hidden": 2048} for dk in (256, 4096, 65536, 1048576)}
-    assert group.together == (("layer_prefill_stateful",), ("layer_prefill",), tuple(dict(group.linear_arms)))
-    assert all(len(f"session.{group.name}.{'+'.join(arms)}.program.sh.repo_mapping") <= 255 for arms in group.together)
-
-
-def test_the_length_read_term_and_batch_axes_time_fsla_beside_fa4_with_four_shared_heads_in_both_scopes():
-    axes = [groups.GROUPS[name] for name in groups.GROUPS if name.startswith("sweep-") and "states" not in name
-            and "gain" not in name and name != "sweep-L65536-dv64"]
-    lengths = [g for g in axes if g.name.startswith("sweep-L")]
-    assert [g.name for g in lengths] == [f"sweep-L{t}-dv64" for t in groups.LENGTH_CELLS]
-    for group in axes:
-        assert [arm for arm, _ in group.flash_arms] == ["flash@FA4,kv=4", "flash@FA4,h=2048,kv=4"]
-        assert group.together == (("layer_prefill_stateful", *dict(group.flash_arms)), ("layer_prefill",))
-        assert not group.linear_arms
-        assert all(len(f"session.{group.name}.{'+'.join(arms)}.program.sh.repo_mapping") <= 255 for arms in group.together)
-    assert groups.GROUPS["sweep-reads-L65536-dv64"].cells[-2:] == ("qkv-L65536-dv64-h8", "qkv-L65536-dv64-h32")
-    assert groups.GROUPS["sweep-b16-L65536-dv64"].cells[-1] == "qkv-L65536-dv64-h16-s7427"
-
-
-def test_the_gain_axis_times_fsla_alone_at_each_gain():
-    group = groups.GROUPS["sweep-gain-L65536-dv64"]
-    assert group.cells == groups.GAIN_CELLS and group.together == (("layer_prefill_stateful",), ("layer_prefill",))
-    assert not group.flash_arms
-
-
-def test_only_fixed_packed_fa4_is_paired_with_populated_decode():
-    paired = [g for g in groups.STANDARD.values() if any(s[0] == "layer_decode_populated" for s in g.together)]
-    assert {g.name for g in paired} == {f"decode-paired-fixed-{h}" for h in groups.HIDDENS} | {
-        "pilot-projected-2048", "decode-projected-2048"}
-    pilot = groups.STANDARD["pilot-projected-2048"]
-    assert pilot.jit and not pilot.trace
-    (_, params), = pilot.flash_arms
-    assert params == {"scope": "projected", "hidden": 2048, "impl": "FA4", "native": 1, "context": 4096,
-                      "retain": 1, "kv_heads": 4}
     for hidden in groups.HIDDENS:
-        group = groups.GROUPS[f"decode-paired-fixed-{hidden}"]
-        assert group.jit and not group.trace
-        names = tuple(f"flash@sp{hidden}t{t}" for t in groups.PREFIXES)
-        assert group.together == (("layer_decode_populated", *names),)
-        assert group.flash_arms == tuple(
-            (name, {"impl": "FA4", "native": 1, "heads": 16, "kv_heads": 4, "context": t, "hidden": hidden})
-            for name, t in zip(names, groups.PREFIXES, strict=True))
-        assert group.cells[-1] == "qkv-L1-dv64-h16"
+        for scope in groups.SCOPES:
+            empty = groups.STANDARD[f"decode-empty-{scope}-h{hidden}"]
+            assert empty.arms == (f"{scope}_decode_empty",)
+            assert not empty.flash_arms and not empty.forward
+            assert {cell(c).tokens for c in empty.cells} == {groups.PREFIXES[0]}
+            populated = groups.STANDARD[f"decode-populated-{scope}-h{hidden}"]
+            assert populated.arms == (f"{scope}_decode_populated", *dict(populated.flash_arms))
+            assert populated.forward and populated.jit
+            assert tuple(p["context"] for _, p in populated.flash_arms) == groups.PREFIXES
+            assert all(p["native"] and p["retain"] and p["scope"] == scope for _, p in populated.flash_arms)
+            assert all(cell(c).decode_steps for c in populated.cells[:-1])
+            assert set(empty.cells) <= set(populated.cells)
 
 
-def test_attention_only_decode_keeps_its_own_session():
-    group = groups.GROUPS["decode-prefix-L4096-L1048576-dv64"]
-    names = tuple(f"flash@FA4n,T={t}" for t in groups.PREFIXES)
-    assert group.together == (("decode_step", *names), ("layer_decode",))
-    assert group.flash_arms == tuple((name, {"impl": "FA4", "native": 1, "kv_heads": 4, "context": t})
-                                    for name, t in zip(names, groups.PREFIXES, strict=True))
-    assert not group.jit
+def test_each_continuation_covers_the_declared_prefix_lengths():
+    from fsla_devtools.cells import cell
 
-
-def test_decode_and_continued_prefill_fan_out_over_the_hidden_widths_each_on_its_own_cells():
-    assert groups.HIDDENS == (1024, 2048, 4096, 8192)
-    seeds = {}
     for hidden in groups.HIDDENS:
-        name = "decode-prefix-L4096-L1048576-dv64" + ("" if hidden == 2048 else f"-hid{hidden}")
-        decode = groups.GROUPS[name]
-        layers = [c for c in decode.cells if c.startswith("layer-")]
-        assert [c.rsplit("-", 1)[0] for c in layers] == [
-            f"layer-alt-entmax1.5-16x16x16x16-T{t}-q4-h4-g4-dec1" for t in groups.PREFIXES]
-        assert tuple(layers) == groups.STANDARD[f"decode-paired-fixed-{hidden}"].cells[:-1]
-        for chunk in (1024, 4096):
-            prefill = groups.GROUPS[f"prefill-prefix-c{chunk}-dv64" + ("" if hidden == 2048 else f"-hid{hidden}")]
-            seeds.setdefault(hidden, set()).update({layers[0].rsplit("-", 1)[1], prefill.cells[0].rsplit("-", 1)[1]})
-        if hidden != 2048:
-            #: what no hidden changes (the decode step, attention alone) belongs to the centre's group
-            assert decode.together == (("layer_decode",),)
-            assert not decode.flash_arms
-    assert len({s for each in seeds.values() for s in each}) == 2 * len(groups.HIDDENS), "each cell a seed of its own"
+        for scope in groups.SCOPES:
+            for chunk in (1024, 4096):
+                group = groups.STANDARD[f"prefill-continued-{scope}-h{hidden}-c{chunk}"]
+                assert group.arms[0] == f"{scope}_prefill_continued"
+                assert tuple(cell(c).context for c in group.cells[:-1]) == groups.PREFIXES
+                assert all(cell(c).tokens == chunk for c in group.cells)
+                assert all(p["native"] and p["scope"] == scope for _, p in group.flash_arms)
 
 
-def test_the_continued_prefill_groups_append_each_chunk_to_each_prefix_for_fsla_and_fa4():
-    for chunk in (1024, 4096):
-        group = groups.GROUPS[f"prefill-prefix-c{chunk}-dv64"]
-        flash = dict(group.flash_arms)
-        assert not any(p.get("native") for p in flash.values())
-        assert group.together[0][0] == "layer_prefill_continued"
-        assert sorted({p["context"] for p in flash.values()}) == list(groups.PREFIXES)
-        assert [c for c in group.cells if c.startswith("layer-")] == [
-            f"layer-alt-entmax1.5-16x16x16x16-T{chunk}-q4-h4-g4-ctx{t}-s7431" for t in groups.PREFIXES]
+def test_fla_comparisons_preserve_geometry_and_explicit_segmentation():
+    from fsla_devtools.cells import cell
 
-
-def test_a_standard_group_traces_nothing_and_its_breakdown_is_a_diagnostic_group_of_its_own():
-    standard = [g for g in groups.GROUPS.values() if g.name not in groups.DIAGNOSTICS]
-    assert standard and all(g.trace == () for g in standard)
-    assert groups.DIAGNOSTICS and all(g.trace == ("cuda",) for g in groups.DIAGNOSTICS.values())
-    for name, diag in groups.DIAGNOSTICS.items():
-        base = groups.STANDARD[name.removeprefix("diag-")]
-        assert (diag.cells, diag.together, diag.flash_arms, diag.linear_arms) == (
-            base.cells, base.together, base.flash_arms, base.linear_arms)
-        assert base.breakdown and not diag.breakdown and name not in groups.STANDARD
-        assert all(len(f"session.{name}.{'+'.join(arms)}.program.sh.repo_mapping") <= 255 for arms in diag.together), name
-    assert {g.name for g in standard if g.breakdown} == {n.removeprefix("diag-") for n in groups.DIAGNOSTICS}
-
-
-def test_a_dense_layer_cell_of_the_sweep_takes_its_alternating_partners_seed():
-    pairs = {groups.CENTRE: groups.CENTRE_DENSE}
-    names = groups.STATE_CELLS
-    pairs.update(zip(names[2::2], names[3::2], strict=True))
-    assert len(pairs) == 4
-    for alt, dense in pairs.items():
-        assert dense.replace("layer-dense-softmax-", "layer-alt-entmax1.5-", 1) == alt
-    assert groups.SWEEP_CELLS[-1] == groups.CENTRE_DENSE
-
-
-def test_a_pair_session_times_four_head_fla_beside_fsla_stateless_prefill_at_dk_equal_to_the_slot_count():
-    pairs = [g for g in groups.STANDARD.values() if g.name.startswith("pair-")]
-    assert sorted(g.name for g in pairs) == sorted(
-        [f"pair-L65536-dv64-N{n}-hid2048" for n in (256, 4096, 1048576)]
-        + [f"pair-L65536-dv64-N65536-hid{h}" for h in groups.HIDDENS])
-    for group in pairs:
-        slots, hidden = (int(part[1:] if part[0] == "N" else part[3:]) for part in group.name.split("-")[-2:])
-        assert group.together == (("layer_prefill", f"linear@{slots},h={hidden}"),)
-        assert dict(group.linear_arms) == {f"linear@{slots},h={hidden}": {"dk": slots, "hidden": hidden}}
-        assert group.states == slots and group.heads == 4 and group.jit and not group.flash_arms
-        assert group.cells[-1] == "qkv-L65536-dv64-h4" and all(c.startswith("layer-") for c in group.cells[:-1])
-        assert "dk" in group.holds and "slot count" in group.holds
-        assert all(len(f"session.{group.name}.{'+'.join(arms)}.program.sh.repo_mapping") <= 255 for arms in group.together)
-    #: the states axis and the sweep's hidden widths are each paired once: every FSLA cell of those groups at a dk FLA holds
-    covered = {c for g in pairs for c in g.cells if c.startswith("layer-")}
+    covered = set()
+    for group in groups.STANDARD.values():
+        if not group.linear_arms:
+            continue
+        assert group.jit
+        for _, params in group.linear_arms:
+            scope = params["scope"]
+            assert scope in groups.SCOPES
+            assert not params["segment"] or (scope != "op" and params["segment"] == 1024)
+            if group.forward:
+                assert group.arms[0] == f"{scope}_prefill_stateless"
+                for c in group.cells[:-1]:
+                    assert (params["dk"], params["hidden"]) == (cell(c).routing.N, cell(c).hidden_size)
+                    if scope == "projected":
+                        covered.add(c)
     assert covered == set(groups.SWEEP_CELLS) | set(groups.STATE_CELLS)
+
+
+def test_measurement_roster_is_complete_and_unambiguous():
+    from fsla_devtools.cells import central
+
+    registry = central()
+    groups.check_labels(groups.GROUPS.values())
+    for name, group in groups.GROUPS.items():
+        groups.check(group, registry)
+        assert group.arms and len(group.arms) == len(set(group.arms))
+        assert all(isinstance(a, str) for a in group.arms)
+        assert len(group.cells) == len(set(group.cells))
+        assert len(f"session.diag-{name}.program.sh.repo_mapping") <= 255
+        if group.forward:
+            scope, operation, state = group.arms[0].split("_")
+            assert name.removeprefix("diag-").startswith(f"{operation}-{state}-{scope}-")
+            refs = group.flash_arms or group.linear_arms
+            assert tuple(dict(refs)) == group.arms[1:]
+            assert all(params["scope"] == scope for _, params in refs)
+    for name, diagnostic in groups.DIAGNOSTICS.items():
+        source = groups.STANDARD[name.removeprefix("diag-")]
+        assert (diagnostic.cells, diagnostic.arms) == (source.cells, source.arms)
+        assert diagnostic.trace == ("cuda",) and not source.trace
+    assert set(groups.GATE) <= groups.STANDARD.keys()
 
 
 def test_a_group_is_refused_whose_layer_cells_differ_from_its_stated_hidden_heads_and_terms():
@@ -188,7 +97,7 @@ def test_a_group_is_refused_whose_layer_cells_differ_from_its_stated_hidden_head
     from fsla_devtools.cells import central
 
     registry = central()
-    decode = groups.GROUPS["decode-paired-fixed-2048"]
+    decode = groups.GROUPS["decode-populated-projected-h2048"]
     groups.check(decode, registry)
     for stated in ((1024, 4, 4), (2048, 8, 4), (2048, 4, 2)):
         with pytest.raises(ValueError, match="states layers"):
@@ -196,12 +105,12 @@ def test_a_group_is_refused_whose_layer_cells_differ_from_its_stated_hidden_head
     with pytest.raises(ValueError, match="states no"):
         groups.check(dataclasses.replace(decode, layers=()), registry)
     #: the 1,024-hidden group's arms with the 2,048-hidden cells: the cells' own hidden width is read, not their name
-    narrow = groups.GROUPS["decode-paired-fixed-1024"]
+    narrow = groups.GROUPS["decode-populated-projected-h1024"]
     with pytest.raises(ValueError, match="states layers"):
         groups.check(dataclasses.replace(narrow, cells=decode.cells), registry)
-    #: eight shared key and value heads move the cells with them: the name derived from them is no cell the registry holds
-    with pytest.raises(KeyError):
-        groups.check(groups.prefix_decode(groups.PREFIXES, 64, 2048, 8, 16)[0], registry)
+    arm, params = decode.flash_arms[0]
+    with pytest.raises(ValueError, match="KV heads"):
+        groups.check(dataclasses.replace(decode, flash_arms=((arm, {**params, "kv_heads": 8}),)), registry)
 
 
 def test_a_pair_is_refused_whose_feature_dimension_or_heads_are_not_the_fsla_slot_count_and_write_heads():
@@ -211,10 +120,10 @@ def test_a_pair_is_refused_whose_feature_dimension_or_heads_are_not_the_fsla_slo
     from fsla_devtools.cells import central
 
     registry = central()
-    pair = groups.GROUPS["pair-L65536-dv64-N4096-hid2048"]
+    pair = groups.GROUPS["prefill-stateless-projected-h2048-t65536-n4096-fla"]
     groups.check(pair, registry)
     with pytest.raises(ValueError, match="slot count"):
-        groups.check(dataclasses.replace(pair, linear_arms=(("linear@256,h=2048", {"dk": 256, "hidden": 2048}),)), registry)
+        groups.check(dataclasses.replace(pair, linear_arms=((pair.arms[1], {**pair.linear_arms[0][1], "dk": 256}),)), registry)
     with pytest.raises(ValueError, match="claims 16 head"):
         groups.check(dataclasses.replace(pair, heads=16, cells=(*pair.cells[:-1], "qkv-L65536-dv64-h16")), registry)
     with pytest.raises(ValueError, match="claims N = 65536"):
@@ -226,15 +135,9 @@ def test_a_reused_label_with_other_parameters_is_refused():
 
     import pytest
 
-    base = groups.GROUPS["fa-fill-L65536-dv64-kv4"]
+    base = groups.GROUPS["prefill-stateless-projected-h256-t65536-q16-kv4-dispatch"]
     groups.check_labels(groups.GROUPS.values())
     arm, params = base.flash_arms[0]
     other = dataclasses.replace(base, name="other", flash_arms=((arm, {**params, "kv_heads": 99}),))
     with pytest.raises(ValueError, match="is .* in group"):
         groups.check_labels([base, other])
-
-
-def test_the_carry_group_times_the_op_the_kernel_over_a_fixed_plan_and_the_planning_launch_each_alone():
-    group = groups.GROUPS["carry-alt-k4-256x256-T65536-s6276"]
-    assert group.together == (("carry_op",), ("carry",), ("carry_plan",))
-    assert "the carry kernel alone over a fixed plan" in group.holds
