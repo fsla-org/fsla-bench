@@ -44,7 +44,7 @@ def test_every_wiring_constructs(wiring):
     from fsla_bench.mqar import MQAR_GEOM
 
     mixer = _mixer(wiring)
-    assert mixer.layer.topology.N == _N and mixer.layer.d_v == MQAR_GEOM["d_v"]
+    assert mixer.layer.routing.topology.N == _N and mixer.layer.d_v == MQAR_GEOM["d_v"]
 
 
 @pytest.mark.kernel
@@ -72,14 +72,14 @@ def test_routing_resolves_to_the_intended_structure(wiring):
     """No level of a canonical wiring is tied: each side of each level is its own exact activation."""
     import fsla
 
-    for index, entry in enumerate(_mixer(wiring).layer.topology.read[0]):
+    for index, entry in enumerate(_mixer(wiring).layer.routing.topology.read[0]):
         assert type(entry) is not type(fsla.tied()), f"{wiring}: level {index}'s read is tied"
 
 
 def test_d1_dense_control_is_a_single_dense_level():
     import fsla
 
-    topology = _mixer("fsla-d1-dense").layer.topology
+    topology = _mixer("fsla-d1-dense").layer.routing.topology
     assert topology.widths == (_N,) and topology.write == (fsla.softmax(),) and topology.read == ((fsla.softmax(),),)
 
 
@@ -115,8 +115,10 @@ def test_realized_state_is_read_back_not_computed():
 
     H, dv = MQAR_GEOM["n_heads"], MQAR_GEOM["d_v"]
     for n in (64, 256):
-        content, overhead = cells.state_floats(_mixer("fsla-arm1-densread-sparsewrite", n))
+        mixer = _mixer("fsla-arm1-densread-sparsewrite", n)
+        content, overhead = cells.state_floats(mixer.layer)
         assert (content, overhead) == (H * n * dv, H * n)
+        assert mixer.state_size(sequence_length=4096) == content + overhead
 
 
 def test_ref_is_derived_from_the_pinned_geometry():

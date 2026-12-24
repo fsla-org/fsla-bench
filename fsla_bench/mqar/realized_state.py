@@ -45,7 +45,7 @@ def _readback(name: str, module) -> tuple[int | None, int]:
     if name.endswith("FSLAMixer"):
         from fsla_bench.models.fsla import state_floats
 
-        return state_floats(module)
+        return state_floats(module.layer)
     if name.endswith("LinearAttention"):        # vanilla-LA rung: H * k_head * v_head
         return module.key_dim * module.value_dim // module.num_heads, 0
     if name.endswith("GatedLinearAttention"):

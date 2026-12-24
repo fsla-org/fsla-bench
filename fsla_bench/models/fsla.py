@@ -8,8 +8,8 @@ factorization b**D = N unless widths are given) and the route projection's `bias
 term: the routing `fsla.FSLA`'s v1 layer takes, beside hidden_size, num_heads, d_v and layer_idx. Each term's gain is
 fsla's default (on where every activation of the term is scale-free, which every wiring's are).
 Every bench builds a cell one way -- `mixer_config` for
-zoology's MQAR model, `layer` for a bare fla layer -- and reads a built cell's state back off the layer
-(`state_floats`), never from a formula.
+zoology's MQAR model, `layer` for a bare fla layer -- and reads the logical state dimensions from the built layer
+(`state_floats`).
 
 What fsla refuses (a configuration outside its built envelope, a prefill before its carry is built, training before its
 backward) refuses through every one of these builds.
@@ -122,9 +122,7 @@ def mixer_config(c: Cell, *, n_heads: int, d_v: int) -> dict:
     return {"name": "zoology.mixers.fsla.FSLAMixer", "kwargs": {"n_heads": n_heads, "d_v": d_v, **c.layer_kwargs()}}
 
 
-def state_floats(module) -> tuple[int, int]:
-    """(content, overhead) recurrent floats per layer, read off a built FSLA layer or mixer: content is H * N * d_v,
-    the matched capacity axis; overhead is the rest (the mass column), reported beside it."""
-    stats = module.get_stats() if hasattr(module, "get_stats") else module.layer.get_stats()
-    content = stats["n_heads"] * stats["num_chunks"] * stats["d_v"]
-    return content, stats["state_floats"] - content
+def state_floats(layer) -> tuple[int, int]:
+    """Logical content and mass counts per sequence from a built FLA layer. Exclude storage padding."""
+    slots = layer.num_heads * layer.routing.topology.N
+    return slots * layer.d_v, slots

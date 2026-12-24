@@ -14,10 +14,15 @@ gain: on, since every wiring's activations are scale-free), the routing fsla's v
 slate is `fsla-arm1-densread-sparsewrite`, `fsla-arm3-levelsplit` and the one-level control `fsla-d1-dense`; the
 variants are `fsla-arm3-levelsplit-a2w`, `fsla-d1-dense-tied` and `fsla-hybrid-tiedtop`.
 
-Every bench builds a cell one way: `mixer_config` for zoology, or `layer` for a bare fla layer, both passing the
-routing as its JSON in fsla's own constructor arguments (`fla.layers.fsla.decode` reads it). It reads a built cell's state back off the layer (`state_floats`),
-never from a formula. Whatever fsla refuses, every build refuses with fsla's own error: a cell fsla refuses is an `ok: false` row.
+Use `mixer_config` for Zoology and `layer` for a bare FLA layer. Both pass the routing as JSON in
+FSLA's constructor arguments, decoded by `fla.layers.fsla.decode`. A cell that FSLA refuses gets an
+`ok: false` row with FSLA's own error.
+
+The benchmark reads the head count, routing topology and logical value width from the built FLA layer.
+For each slot in each write head, `state_floats` counts `d_v` content floats and one mass float.
+The Zoology mixer reports their sum through `state_size()` for any sequence length.
+This logical capacity excludes storage padding.
 
 ## Why
 
-No why is stated beyond the what.
+Matching cells by logical content gives each model the same capacity even when their storage layouts differ.

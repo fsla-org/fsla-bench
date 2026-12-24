@@ -160,17 +160,17 @@ http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "ht
 http_archive(
     name = "fla",
     build_file_content = 'filegroup(name = "package", srcs = glob(["fla/**"]), visibility = ["//visibility:public"])\n',
-    sha256 = "bf9b2a69a1f98b898a43f28095cf20fbffb67e44ba182c58cd50357dcba193ba",
-    strip_prefix = "flash-linear-attention-6965a93d310140a7f6f66d81fcad8348d45caeb3",
-    urls = ["https://github.com/fsla-org/flash-linear-attention/archive/6965a93d310140a7f6f66d81fcad8348d45caeb3.tar.gz"],
+    sha256 = "6ef8ca7b9f283fe071102cdcc34949924f114556d6577af613d865d16e3f3347",
+    strip_prefix = "flash-linear-attention-508b6d781fac777fa68060d07915938952af2b91",
+    urls = ["https://github.com/fsla-org/flash-linear-attention/archive/508b6d781fac777fa68060d07915938952af2b91.tar.gz"],
 )
 
 http_archive(
     name = "zoology",
     build_file_content = 'filegroup(name = "package", srcs = glob(["zoology/**"]), visibility = ["//visibility:public"])\n',
-    sha256 = "ea48e24c71e62c7f9b83d10eb7370f8004ba879d8d5b62ffdeed66247a5a21fd",
-    strip_prefix = "fsla-zoology-832e5ac4dd88dad3f83eb41164f454a3f264ac64",
-    urls = ["https://github.com/Blakexx/fsla-zoology/archive/832e5ac4dd88dad3f83eb41164f454a3f264ac64.tar.gz"],
+    sha256 = "a25884e1e51d3679f72082c0acc66e0fa26dbe907b91109164f7744a4c7ca948",
+    strip_prefix = "fsla-zoology-faea727da90fce4770bdd9b63c33556096d2730a",
+    urls = ["https://github.com/fsla-org/fsla-zoology/archive/faea727da90fce4770bdd9b63c33556096d2730a.tar.gz"],
 )
 
 http_archive(

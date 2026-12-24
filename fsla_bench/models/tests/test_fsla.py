@@ -34,7 +34,7 @@ def test_a_cell_is_fslas_own_layer_with_the_wirings_routing():
     c = cells.cell("fsla-arm1-densread-sparsewrite", 256)
     layer = cells.layer(c, hidden_size=128, num_heads=2, d_v=64)
     assert type(layer.layer) is fsla.FSLA
-    assert layer.topology.widths == (16, 16)
+    assert layer.routing.topology.widths == (16, 16)
     assert layer.routing == c.routing == fsla.Routing(
         topology=(16, 16), write=fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax())),
         read=(fsla.RoutingTerm((fsla.softmax(), fsla.softmax())),), bias=True)
@@ -95,6 +95,16 @@ def test_state_is_read_off_the_built_layer():
     for n in (16, 64, 256):
         layer = cells.layer(cells.cell("fsla-arm1-densread-sparsewrite", n), hidden_size=128, num_heads=4, d_v=64)
         assert cells.state_floats(layer) == (4 * n * 64, 4 * n)
+
+
+def test_state_capacity_excludes_projection_padding():
+    from zoology.mixers.fsla import FSLAMixer
+
+    config = cells.mixer_config(cells.cell("fsla-d1-dense", 16), n_heads=2, d_v=45)
+    mixer = FSLAMixer(d_model=128, layer_idx=0, **config["kwargs"])
+    assert mixer.layer.layer.op_d_v == 48
+    assert cells.state_floats(mixer.layer) == (32 * 45, 32)
+    assert mixer.state_size(sequence_length=1) == mixer.state_size(sequence_length=4096) == 32 * 46
 
 
 def test_an_unknown_wiring_or_a_mismatched_width_is_refused():
