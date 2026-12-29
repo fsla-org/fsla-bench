@@ -167,7 +167,7 @@ def forward_groups():
         yield from _flash_groups("populated", cells + dense, hidden, 1, prefixes=PREFIXES, breakdown=True)
         if hidden == CENTRE_HIDDEN:
             yield from _flash_groups("populated", cells[:1], hidden, 1, prefixes=PREFIXES[:1], suffix="-pilot")
-        for chunk in (1024, 4096):
+        for chunk in (128, 256, 1024, 4096):
             sources = tuple(f"layer-alt-entmax1.5-16x16x16x16-T{chunk}-q4-h4-g4-ctx{p}-{PREFILL_SEEDS[hidden]}"
                             for p in PREFIXES)
             yield from _flash_groups("continued", sources, hidden, chunk, prefixes=PREFIXES, suffix=f"-c{chunk}",

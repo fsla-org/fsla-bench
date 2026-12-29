@@ -37,12 +37,14 @@ def test_each_continuation_covers_the_declared_prefix_lengths():
 
     for hidden in groups.HIDDENS:
         for scope in groups.SCOPES:
-            for chunk in (1024, 4096):
+            for chunk in (128, 256, 1024, 4096):
                 group = groups.STANDARD[f"prefill-continued-{scope}-h{hidden}-c{chunk}"]
                 assert group.arms[0] == f"{scope}_prefill_continued"
+                assert group.forward and group.breakdown
                 assert tuple(cell(c).context for c in group.cells[:-1]) == groups.PREFIXES
                 assert all(cell(c).tokens == chunk for c in group.cells)
-                assert all(p["native"] and p["scope"] == scope for _, p in group.flash_arms)
+                assert tuple(p["context"] for _, p in group.flash_arms) == groups.PREFIXES
+                assert all(p["native"] and p["retain"] and p["scope"] == scope for _, p in group.flash_arms)
 
 
 def test_fla_comparisons_preserve_geometry_and_explicit_segmentation():

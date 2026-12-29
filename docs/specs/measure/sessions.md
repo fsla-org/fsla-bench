@@ -106,6 +106,10 @@ the groups declared for forward comparisons. Use the layer boundary for end-to-e
 | `prefill-retaining-layer-h2048-t65536` | Full layer on 65,536 prompt tokens with state retained |
 | `prefill-stateless-layer-h2048-t65536-n256-fla` | Stateless FSLA and FLA with 256 state slots per head |
 
+Continued prefill adds 128, 256, 1,024 or 4,096 tokens to prefixes of 4,096, 16,384, 65,536,
+262,144 or 1,048,576 tokens. The `c` suffix names the number of new tokens. Each group pairs
+FSLA with native FA4 at the same prefix length and includes the state or cache update.
+
 A populated FSLA state comes from production prefill outside timing. Missing prefill is a setup failure.
 Empty decode draws the token at one fixed offset with no prefix computation. Its groups have no FA peer.
 Synthetic controls preserve their declared state source. Dense and alternating comparisons share a
