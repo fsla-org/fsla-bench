@@ -1,0 +1,51 @@
+"""Check reference selection and bounded causal arithmetic without a GPU."""
+from __future__ import annotations
+
+import pytest
+import torch
+from fsla_devtools.cells.form import Cell
+
+from fsla_bench.measure import linear
+from fsla_bench.measure.tests import size_checks
+from fsla_bench.measure.tests.linear_reference import reference
+from fsla_bench.measure.tests.test_forward_attention import _cpu
+
+
+def test_registered_workloads():
+    centre = list(size_checks._members("centre"))
+    extremes = list(size_checks._members("extremes"))
+    assert len(centre) == 3 and len(extremes) == 7
+    assert all(spec.tokens == 65536 and params["scope"] == "layer" for _, _, spec, params in centre)
+    assert {p["dk"] for _, _, _, p in centre + extremes if "dk" in p} == {256, 4096}
+    assert {(p["scope"], spec.H) for _, _, spec, p in extremes if spec.tokens > 1 and "kv_heads" in p} == {
+        (scope, heads) for scope in ("layer", "op") for heads in (4, 64)
+    }
+    assert {p["scope"] for _, _, spec, p in extremes if spec.tokens == 1 and p["context"] == 1048576} == {
+        "layer", "projected"
+    }
+    assert size_checks._rows(1) == [0]
+
+
+def test_linear_samples_cross_key_blocks():
+    spec = Cell(kind="qkv", seed=19, tokens=1033, H=2, dv=4, B=2)
+    plan = linear.prefill_plan(spec, {"dk": 8, "hidden": 16, "scope": "layer"})
+    subject = linear._Prefill(plan, "cpu")
+    rows = size_checks._rows(spec.tokens)
+    assert rows == [0, 63, 64, 516, 1023, 1024, 1032]
+    expected = reference(subject)[0]
+    torch.testing.assert_close(size_checks._linear_rows(subject, rows), expected[:, rows])
+
+
+@pytest.mark.parametrize("retain", [0, 1])
+def test_fa4_sampled_checks_use_real_launch_and_validate_shape(monkeypatch, retain):
+    _cpu(monkeypatch)
+    spec = Cell(kind="qkv", seed=11, tokens=73, H=4, dv=64, B=2)
+    params = {"impl": "FA4", "native": 1, "scope": "layer", "hidden": 32, "kv_heads": 2, "retain": retain}
+    request = {"right": "reference", "scope": "layer", "family": "fa4", "batch": 2, "context": 0, "tokens": 73,
+               "subject": "layer_prefill_retaining" if retain else "layer_prefill_stateless", "retained": bool(retain),
+               "heads": 2, "terms": 2, "d_v": 64, "hidden": 32}
+    row = size_checks._check([request], spec, params)
+    assert row["status"] == "passed" and row["rows"] == [0, 36, 63, 64, 72]
+    assert set(row["errors"]) == ({"output", "k", "v"} if retain else {"output"})
+    with pytest.raises(ValueError, match="registered workload"):
+        size_checks._check([dict(request, tokens=72)], spec, params)

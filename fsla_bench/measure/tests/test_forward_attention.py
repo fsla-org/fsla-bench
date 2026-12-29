@@ -87,10 +87,15 @@ def _validate(launch, prefix, heads, kv_heads, dv, cache, operands, weights, *, 
         report["output"] = _grade(result[:, :, rows], reference)
 
 
-def _exercise(scope, context, count, retain, segment, device):
+def _case_name(scope, context, count, retain, segment, kv_heads):
+    suffix = "" if kv_heads == 2 else f"-kv{kv_heads}"
+    return f"fa4-{scope}-{context}-{count}-{retain}-{segment}{suffix}"
+
+
+def _exercise(scope, context, count, retain, segment, device, *, kv_heads=2):
     cell = Cell(kind="qkv", seed=11, tokens=count, H=4, dv=64, B=2)
     report = {}
-    params = {"scope": scope, "context": context, "impl": "FA4", "native": 1, "kv_heads": 2, "retain": retain,
+    params = {"scope": scope, "context": context, "impl": "FA4", "native": 1, "kv_heads": kv_heads, "retain": retain,
               "segment": segment, "hidden": 0 if scope == "op" else 32}
     entry = attention.flash(cell, params, validate=partial(_validate, report=report))
     assert "output" in report and ("k" in report) == bool(retain or segment)
@@ -101,18 +106,20 @@ def _exercise(scope, context, count, retain, segment, device):
     assert built["subject"] == f"{scope}_{path}"
     assert built["output_projection"] == (scope == "layer")
     assert built["retained"] == bool(retain)
-    assert built["state_bytes"] == (2 * 2 * 2 * (context + count) * 64 * 2 if retain else 0)
+    assert built["heads"] == cell.H and built["kv_heads"] == kv_heads
+    assert built["state_bytes"] == (2 * cell.B * kv_heads * (context + count) * cell.dv * 2 if retain else 0)
     assert built["segments"] == ([3, 3, 1] if segment else [count])
     assert built["decode"] == (count == 1 and bool(retain))
     assert entry.launch().device.type == device
     ok = all(m["passed"] for m in report.values())
+    record = {"status": "passed" if ok else "failed", "rule": {"relative_l2": 0.01, "zero_norm": "exact"},
+              "errors": report, "built": built, "exact_checks": True}
     if device == "cuda":
-        path = Path(os.environ["TEST_UNDECLARED_OUTPUTS_DIR"]) / f"fa4-{scope}-{context}-{count}-{retain}-{segment}.json"
-        record = {"status": "passed" if ok else "failed", "rule": {"relative_l2": 0.01, "zero_norm": "exact"},
-                  "errors": report, "built": built, "exact_checks": True}
+        name = _case_name(scope, context, count, retain, segment, kv_heads)
+        path = Path(os.environ["TEST_UNDECLARED_OUTPUTS_DIR"]) / f"{name}.json"
         path.write_text(json.dumps(record, allow_nan=False, sort_keys=True) + "\n")
     assert ok, report
-    return report
+    return record
 
 
 def _cpu(monkeypatch):
@@ -171,10 +178,39 @@ def test_finite_wrong_output_and_nonfinite_output_fail():
     assert not error["passed"] and error["nonfinite"] == 4
 
 
-DEVICE_CASES = [(0, 7, 0), (0, 7, 1), (5, 7, 1), (4096, 1, 1)]
-NUMERICAL_CASES = {f"fa4-{scope}-{p}-{c}-{r}-0" for scope in ("op", "projected", "layer")
-                   for p, c, r in DEVICE_CASES}
-NUMERICAL_CASES.update(f"fa4-{scope}-5-7-1-3" for scope in ("projected", "layer"))
+DEVICE_CASES = [(0, 7, 0, 2), (0, 7, 0, 4), (0, 7, 1, 2), (5, 7, 1, 2), (4096, 1, 1, 2)]
+NUMERICAL_CASES = {_case_name(scope, p, c, r, 0, kv) for scope in ("op", "projected", "layer")
+                   for p, c, r, kv in DEVICE_CASES}
+NUMERICAL_CASES.update(_case_name(scope, 5, 7, 1, 3, 2) for scope in ("projected", "layer"))
+
+
+@pytest.mark.parametrize("scope", ["op", "projected", "layer"])
+@pytest.mark.parametrize("kv_heads", [2, 4])
+def test_stateless_binding(monkeypatch, scope, kv_heads):
+    from fsla_bench.measure import forward
+
+    _cpu(monkeypatch)
+    case = _exercise(scope, 0, 7, 0, 0, "cpu", kv_heads=kv_heads)
+    name = _case_name(scope, 0, 7, 0, 0, kv_heads)
+    assert name in NUMERICAL_CASES
+    mask = "full" if scope == "op" and kv_heads == 4 else "bottom-right"
+    assert case["built"]["mask"] == mask
+    suffix = "-terms1" if kv_heads == 4 else ""
+    group = f"prefill-stateless-{scope}-h2048-t65536{suffix}"
+    req = next(r for r in forward.requests() if r["group"] == group and r["family"] == "fa4")
+    owner = req["right"]
+    built = dict(case["built"], tokens=req["tokens"], segments=[req["tokens"]], batch=req["batch"],
+                 heads=req["heads"] * req["terms"], kv_heads=req["heads"], hidden=0 if scope == "op" else req["hidden"])
+    assert forward._matches(req, "right", built)
+    bundle = {"digest": "sha", "environment": "env"}
+    output = {"members": [{"owner": owner, "built": built}], "bundles": {owner: bundle}}
+    report = {"family": "fa4", "bundle": bundle, "tests": {"oracle": "passed"}, "complete": True,
+              "cases": {name: case}, "expected_cases": [name]}
+    selection = {"owner": owner, "case": name, "run": "validation", "coverage": "representative"}
+    assert forward._binding(selection, output, report, "results", "revision")["status"] == "passed"
+    built["mask"] = "bottom-right" if mask == "full" else "full"
+    with pytest.raises(ValueError, match="wrong reference execution path"):
+        forward._binding(selection, output, report, "results", "revision")
 
 
 @pytest.mark.parametrize("corrupt", ["source", "tail"])
@@ -201,8 +237,8 @@ def test_b200(scope):
     stream = torch.cuda.Stream()
     stream.wait_stream(torch.cuda.current_stream())
     with torch.cuda.stream(stream):
-        for case in DEVICE_CASES:
-            _exercise(scope, *case, 0, "cuda")
+        for context, count, retain, kv_heads in DEVICE_CASES:
+            _exercise(scope, context, count, retain, 0, "cuda", kv_heads=kv_heads)
         if scope != "op":
             _exercise(scope, 5, 7, 1, 3, "cuda")
     stream.synchronize()
