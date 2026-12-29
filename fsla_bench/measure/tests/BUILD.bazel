@@ -117,6 +117,8 @@ pytest_tier(
         "//:pyproject.toml",
         "//fsla_bench:__init__.py",
         "//fsla_bench/measure:__init__.py",
+        "//fsla_bench/measure:forward.py",
+        "//fsla_bench/measure:groups.py",
         "//fsla_bench/measure:attention.py",
         "//fsla_bench/measure/tests:__init__.py",
         "//fsla_bench/measure/tests:test_forward_attention.py",
