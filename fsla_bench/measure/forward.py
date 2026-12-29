@@ -14,10 +14,11 @@ import subprocess
 from pathlib import Path
 
 from fsla_devtools.cells import cell
+from fsla_devtools.compare.evidence import complete
 from fsla_devtools.results import verdict
 from fsla_devtools.results.store import FORMAT, key, label_path
 from fsla_devtools.timing.memory import PROTOCOL as MEMORY_PROTOCOL
-from fsla_devtools.timing.session import pooled
+from fsla_devtools.timing.session import CALLS_INSTEAD_OF_TIME, MIN_CALLS, MIN_TIME_S, noise_history, pooled, settled
 from fsla_devtools.timing.stopwatch import protocol
 
 from .groups import STANDARD
@@ -60,17 +61,21 @@ def requests():
                 yield _request(group, alternating, dense, "routing")
 
 
+SAMPLING = {"min_calls": MIN_CALLS, "min_gpu_ms": MIN_TIME_S * 1000, "calls_instead_of_time": CALLS_INSTEAD_OF_TIME}
+
+
 def _standard(record, output):
     semantics = record["semantics"]
     devices = output.get("machine", {}).get("devices", [])
     return (record["run"] == output["run"] and semantics.get("session") == output["session"]
-            and record["label"].endswith(output["session"])
+            and record["label"] == "@fsla_bench" + output["session"]
+            and semantics.get("sampling") == output.get("sampling") == SAMPLING
             and semantics.get("timer") == protocol() and semantics.get("clock") == "unlocked"
             and semantics.get("trace") == output.get("trace") == []
             and output.get("clock", {}).get("locked") is False
             and semantics.get("rounds") == 8 and semantics.get("reps") == output.get("reps") == 11
             and semantics.get("processes_per_bundle") == output.get("processes_per_bundle") == 2
-            and semantics.get("stopping") == "stdrel"
+            and semantics.get("stopping") == output.get("stopping") == "stdrel"
             and len(devices) == 1 and "B200" in devices[0].get("name", ""))
 
 
@@ -167,14 +172,19 @@ def _binding(selection, output, report, revision, commit):
         oracle = built["oracle"]
         if tested["subject"] != oracle["subject"] or tested["scope"] != built["scope"]:
             raise ValueError("wrong FSLA oracle boundary")
+        if tested.get("execution") != "graph":
+            raise ValueError("FSLA validation must exercise replay")
+        if coverage == "exact" and tested.get("fixture") != "seeded":
+            raise ValueError("controlled inputs are representative evidence only")
         if coverage == "exact" and (built["cell_fields"] != tested["cell"] or built.get("segment_count") != 1):
             raise ValueError("exact FSLA coverage needs the same cell and traversal")
         target = "//measure/tests:test_forward_oracle_device"
     else:
         target = "//fsla_bench/measure/tests:" + ("test_linear_device" if family == "fla" else "test_forward_attention_kernel")
-        required = ("scope", "dtype", "retained", "backend", "output_projection")
+        required = ("subject", "scope", "dtype", "retained", "backend", "causal", "output_projection")
         if family == "fa4":
-            required += ("implementation", "native", "num_splits", "decode", "producer", "static")
+            required += ("implementation", "native", "num_splits", "decode", "producer", "static",
+                         "prefix_source", "mask", "projection", "compile_mode")
         else:
             required += ("feature_map", "normalize", "feature_source")
         if (name.startswith("long-") or any(tested.get(k) != built.get(k) for k in required)
@@ -187,7 +197,8 @@ def _binding(selection, output, report, revision, commit):
     if family == "fla" and len(built["segments"]) > 1:
         for stress in ("long-controlled", "long-seeded"):
             selected[stress] = report["cases"][stress]
-    status = "passed" if report["complete"] is True else "incomplete"
+    observed = complete(report.get("tests", {}), report.get("expected_cases", ()), report["cases"])
+    status = "passed" if report["complete"] is True and observed else "incomplete"
     if any(r["status"] == "failed" for r in selected.values()):
         status = "failed"
     elif any(r["status"] != "passed" or r["rule"] != row["rule"] for r in selected.values()):
@@ -270,6 +281,8 @@ def _read(req, side, output, evidence, standard):
         return dict(result, error=error, failure=next((key for key in kinds if key in error), "member failure"))
     if not standard:
         return dict(result, status="wrong protocol")
+    if not m.get("id") or sum(other.get("id") == m["id"] for other in output["members"]) != 1:
+        return dict(result, status="ambiguous match")
     if m.get("settled") is not True:
         return dict(result, status="unsettled")
     name = req["cell" if side == "left" else "reference_cell"]
@@ -283,6 +296,15 @@ def _read(req, side, output, evidence, standard):
     samples = [s for s in output["samples"] if s["member"] == m["id"]]
     if not samples or any(not math.isfinite(s["gpu_ms"]) or s["gpu_ms"] <= 0 for s in samples):
         return dict(result, status="invalid samples")
+    seen = set()
+    for sample in samples:
+        rnd, rep, process = (sample.get(k) for k in ("round", "rep", "process"))
+        if (any(type(v) is not int for v in (rnd, rep, process)) or rnd < 0 or not 0 <= rep < output["reps"]
+                or process != (rnd * output["reps"] + rep) % 2 or (rnd, rep) in seen):
+            return dict(result, status="invalid samples")
+        seen.add((rnd, rep))
+    if not settled([s["gpu_ms"] for s in samples], noise_history(samples)):
+        return dict(result, status="unsettled")
     pool = m["pooled"]
     actual = pooled(samples, 2)
     if any(pool.get(k) != actual[k] for k in ("gpu_ms", "gpu_iqr_ms")):
@@ -309,7 +331,7 @@ def compare(req, record, output, evidence):
         if member["status"] != "ok":
             return dict(row, status=member["status"])
     if req["family"] == "routing" and (left["digest"] != right["digest"] or any(
-            left["built"].get(k) != right["built"].get(k) for k in ("seed", "gain", "segments"))):
+            left["built"].get(k) != right["built"].get(k) for k in ("seed", "gain", "segments", "strategy", "head_blocks"))):
         return dict(row, status="routing mismatch")
     rounds = [{}, {}]
     for sample in output["samples"]:
@@ -362,11 +384,30 @@ def attach_memory(row, memory):
 
 def _load(path):
     record = json.loads(path.read_text())
-    if not record.get("output"):
-        raise ValueError(f"{path} has no session output")
+    run, semantics, provenance = record["run"], record["semantics"], record["provenance"]
+    if (record["format"] != FORMAT or record.get("ok") is not True or record["key"] != key(semantics)
+            or record["label"] != "@fsla_bench" + semantics["session"] or provenance.get("run") != run
+            or not re.fullmatch(r"[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9.-]+", run)
+            or record.get("output") != f"{run}/output.json"):
+        raise ValueError("inconsistent session envelope")
     output = json.loads((path.parent / record["output"]).read_text())
-    if record["run"] != output["run"] or record["semantics"]["session"] != output["session"]:
+    if run != output["run"] or any(semantics[k] != output[k] for k in ("session", "machine")):
         raise ValueError("record and output selectors differ")
+    memory = semantics.get("mode") == "memory"
+    if memory and (semantics["protocol"] != output["protocol"] or semantics["calls"] != output["calls"]):
+        raise ValueError("memory protocol differs from the stored record")
+    declared = set()
+    for entry in semantics["entries"]:
+        owner = entry["owner"]
+        bundle = output["bundles"][owner]
+        stamp = provenance["checkouts"][owner]
+        if (stamp != bundle["stamp"] or not stamp.get("git_sha") or stamp.get("diff_sha256")
+                or any(not bundle.get(k) or entry["bundle"][k] != bundle[k] for k in ("digest", "environment"))):
+            raise ValueError(f"inconsistent bundle for {owner}")
+        declared.update((owner, cell["name"]) for cell in entry["cells"])
+    for member in output["rows" if memory else "members"]:
+        if (member["owner"], member["cell"]) not in declared:
+            raise ValueError("session contains an undeclared member")
     return record, output
 
 

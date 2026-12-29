@@ -20,12 +20,17 @@ def _record(name, plan, checks):
     return report
 
 
-@pytest.mark.parametrize("scope,segment", [
-    ("op", 0), ("projected", 0), ("layer", 0), ("projected", 1024), ("layer", 1024),
-])
-@pytest.mark.parametrize("retain", [False, True])
-def test_replay_and_continuation(monkeypatch, scope, segment, retain):
-    cell = Cell(kind="qkv", seed=7401, tokens=1025, H=2, dv=16, B=2)
+CASES = [(scope, segment, retain, 1025) for scope, segment in (
+    ("op", 0), ("projected", 0), ("layer", 0), ("projected", 1024), ("layer", 1024))
+    for retain in (False, True)]
+CASES += [(scope, 1024, False, 2048) for scope in ("projected", "layer")]
+NUMERICAL_CASES = {f"{scope}-{segment}-{int(retain)}-{tokens}" for scope, segment, retain, tokens in CASES}
+NUMERICAL_CASES.update(("long-controlled", "long-seeded"))
+
+
+@pytest.mark.parametrize("scope,segment,retain,tokens", CASES)
+def test_replay_and_continuation(monkeypatch, scope, segment, retain, tokens):
+    cell = Cell(kind="qkv", seed=7401, tokens=tokens, H=2, dv=16, B=2)
     params = {"scope": scope, "dk": 16, "hidden": 64, "segment": segment, "retain": int(retain)}
     with torch.cuda.stream(torch.cuda.Stream()):
         entry = linear.fla_linear(cell, params)
@@ -62,7 +67,7 @@ def test_replay_and_continuation(monkeypatch, scope, segment, retain):
             assert entry.reset is None and entry.built["state_bytes"] == 0
         graph.replay()
         torch.testing.assert_close(out, first, rtol=0, atol=0)
-        report = _record(f"{scope}-{segment}-{int(retain)}", entry.built, checks)
+        report = _record(f"{scope}-{segment}-{int(retain)}-{tokens}", entry.built, checks)
         assert report["status"] == "passed", report
 
 

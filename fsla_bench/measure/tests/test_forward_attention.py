@@ -50,6 +50,8 @@ def _validate(launch, prefix, heads, kv_heads, dv, cache, operands, weights, *, 
                    packed.split((heads * dv, kv_heads * dv, kv_heads * dv), dim=-1))
     elif k is None:
         k, v = cache
+    # Op operands can alias the caller's buffers. Freeze the inputs before any warmup or replay.
+    ready = () if x is not None else tuple((t, t.clone()) for t in (q, k, v))
     b, _, count, _ = q.shape
     rows = list(range(count)) if rows is None else rows
     writes = cache[0] is not None and (x is not None or operands[1] is not None)
@@ -68,9 +70,13 @@ def _validate(launch, prefix, heads, kv_heads, dv, cache, operands, weights, *, 
         graph.replay()
     else:
         result = launch()
+    for actual, original in ready:
+        assert torch.equal(actual, original), "FA4 modified a ready operand"
     if writes:
         for name, z, before, target in zip(("k", "v"), cache, old, (k, v), strict=True):
             assert torch.equal(z[:, :, :prefix], before)
+            if ready:
+                assert torch.equal(z[:, :, prefix:], target), f"FA4 changed the copied {name} tail"
             report[name] = _grade(z[:, :, prefix:], target.double())
         k, v = (torch.cat((before.double(), z.double()), dim=2) for before, z in zip(old, (k, v), strict=True))
     reference = _oracle(q, k, v, prefix, rows)
@@ -152,13 +158,37 @@ def test_finite_wrong_output_and_nonfinite_output_fail():
     assert not error["passed"] and error["nonfinite"] == 4
 
 
+DEVICE_CASES = [(0, 7, 0), (0, 7, 1), (5, 7, 1), (4096, 1, 1)]
+NUMERICAL_CASES = {f"fa4-{scope}-{p}-{c}-{r}-0" for scope in ("op", "projected", "layer")
+                   for p, c, r in DEVICE_CASES}
+NUMERICAL_CASES.update(f"fa4-{scope}-5-7-1-3" for scope in ("projected", "layer"))
+
+
+@pytest.mark.parametrize("corrupt", ["source", "tail"])
+def test_ready_operands_and_cache_writes_are_exact(corrupt):
+    q = torch.ones(1, 2, 2, 64, dtype=torch.bfloat16)
+    k = torch.ones(1, 1, 2, 64, dtype=torch.bfloat16)
+    v = torch.ones_like(k)
+    cache = (torch.empty_like(k), torch.empty_like(v))
+
+    def launch():
+        cache[0].copy_(k)
+        cache[1].copy_(v)
+        target = k if corrupt == "source" else cache[0]
+        target.flatten()[0] = 0.9921875
+        return q
+
+    with pytest.raises(AssertionError, match="ready operand|copied k tail"):
+        _validate(launch, 0, 2, 1, 64, cache, (q, k, v), (None, None, None), report={})
+
+
 @pytest.mark.kernel
 @pytest.mark.parametrize("scope", ["op", "projected", "layer"])
 def test_b200(scope):
     stream = torch.cuda.Stream()
     stream.wait_stream(torch.cuda.current_stream())
     with torch.cuda.stream(stream):
-        for case in [(0, 7, 0), (0, 7, 1), (5, 7, 1), (4096, 1, 1)]:
+        for case in DEVICE_CASES:
             _exercise(scope, *case, 0, "cuda")
         if scope != "op":
             _exercise(scope, 5, 7, 1, 3, "cuda")

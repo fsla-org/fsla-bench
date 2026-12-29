@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from fsla_devtools.cells import cell
@@ -17,7 +19,8 @@ from fsla_bench.measure.groups import STANDARD
 
 def _session(group="decode-populated-layer-h2048-pilot", family="fa4", *, lost=(), skipped=()):
     req = next(r for r in requests() if r["group"] == group and r["family"] == family)
-    common = {"session": req["target"], "reps": 11, "processes_per_bundle": 2, "trace": []}
+    common = {"session": req["target"], "reps": 11, "processes_per_bundle": 2, "trace": [],
+              "sampling": dict(forward.SAMPLING), "stopping": "stdrel"}
     record = {"run": "a", "label": "@fsla_bench" + req["target"],
               "semantics": dict(common, timer=protocol(), clock="unlocked", rounds=8, stopping="stdrel")}
     output = dict(common, run="a", machine={"devices": [{"name": "NVIDIA B200"}]}, clock={"locked": False},
@@ -81,6 +84,81 @@ class Forward(unittest.TestCase):
             self.assertNotEqual(a.routing, b.routing)
             self.assertTrue(req["retained"])
             self.assertEqual(req["context"], a.tokens)
+
+    def test_invalid_sample_coordinates_and_false_settling(self):
+        for update in ({"round": -1}, {"rep": 2}, {"process": 9}, {"process": None}):
+            args = _session()
+            args[2]["samples"][0].update(update)
+            self.assertEqual(compare(*args)["status"], "invalid samples")
+        req, record, output, evidence = _session()
+        short = [s for s in output["samples"] if s["member"] == "left" and s["round"] < 8 and s["rep"] < 2]
+        output["samples"] = short + [s for s in output["samples"] if s["member"] == "right"]
+        output["members"][0]["pooled"] = pooled(short, 2)
+        self.assertEqual(compare(req, record, output, evidence)["status"], "unsettled")
+        output["sampling"]["min_calls"] = 1
+        self.assertEqual(compare(req, record, output, evidence)["status"], "wrong protocol")
+
+    def test_controlled_fsla_observations_cannot_claim_exact_seeded_coverage(self):
+        req, _, output, evidence = _session()
+        member = output["members"][0]
+        member["built"]["oracle"] = {"subject": req["subject"]}
+        select = {"owner": req["left"], "case": "row", "run": "run", "coverage": "exact"}
+        bundle = output["bundles"][req["left"]]
+        bundle["environment"] = "env"
+        case = dict(evidence[0], built=dict(member["built"], execution="graph", fixture="controlled"))
+        report = {"family": "fsla", "bundle": bundle, "cases": {"row": case}, "tests": {"oracle": "passed"},
+                  "complete": True, "expected_cases": ["row"]}
+        with self.assertRaisesRegex(ValueError, "representative"):
+            forward._binding(select, output, report, "r", "c")
+        select.update(coverage="representative", reason="same path", size_checks=["dimensions"])
+        self.assertEqual(forward._binding(select, output, report, "r", "c")["status"], "passed")
+        case["built"]["execution"] = "eager"
+        with self.assertRaisesRegex(ValueError, "replay"):
+            forward._binding(select, output, report, "r", "c")
+
+    def test_envelope_binds_the_output_and_bundle(self):
+        req, record, output, _ = _session()
+        owner = req["left"]
+        run = "20261223T010203Z-12345678"
+        stamp = {"git_sha": "c" * 40}
+        bundle = {"digest": "sha", "environment": "env"}
+        output.update(run=run, members=output["members"][:1], bundles={owner: dict(bundle, stamp=stamp)})
+        record["semantics"].update(machine=output["machine"], entries=[
+            {"owner": owner, "cells": [{"name": req["cell"]}], "bundle": bundle}])
+        record.update(run=run, format=forward.FORMAT, key=forward.key(record["semantics"]), ok=True,
+                      output=f"{run}/output.json", provenance={"run": run, "checkouts": {owner: stamp}})
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "record.json"
+            sub = path.parent / record["output"]
+            sub.parent.mkdir()
+            sub.write_text(json.dumps(output))
+            path.write_text(json.dumps(record))
+            self.assertEqual(forward._load(path)[0], record)
+            for bad in ({"ok": False}, {"label": "@other" + output["session"]}, {"key": "wrong"}):
+                path.write_text(json.dumps(dict(record, **bad)))
+                with self.assertRaises(ValueError):
+                    forward._load(path)
+            path.write_text(json.dumps(record))
+            output["bundles"][owner]["digest"] = "other"
+            sub.write_text(json.dumps(output))
+            with self.assertRaisesRegex(ValueError, "bundle"):
+                forward._load(path)
+
+    def test_representative_coverage_requires_the_same_subject_and_all_tests(self):
+        req, _, output, evidence = _session()
+        member = output["members"][1]
+        select = {"owner": req["right"], "case": "row", "run": "run", "coverage": "representative"}
+        bundle = output["bundles"][req["right"]]
+        bundle["environment"] = "env"
+        case = dict(evidence[1], built=dict(member["built"]))
+        report = {"family": "fa4", "bundle": bundle, "cases": {"row": case}, "tests": {"oracle": "unbuilt"},
+                  "complete": True, "expected_cases": ["row"]}
+        self.assertEqual(forward._binding(select, output, report, "r", "c")["status"], "incomplete")
+        report["tests"]["oracle"] = "passed"
+        self.assertEqual(forward._binding(select, output, report, "r", "c")["status"], "passed")
+        case["built"]["subject"] = "layer_prefill_continued"
+        with self.assertRaisesRegex(ValueError, "execution path"):
+            forward._binding(select, output, report, "r", "c")
 
     def test_zero_spread_and_unrelated_timeout(self):
         req, record, output, evidence = _session()
@@ -158,7 +236,8 @@ class Forward(unittest.TestCase):
         select = {"family": "fla", "run": "20261223T010203Z-12345678", "owner": owner, "case": "layer", "coverage": "exact"}
         manifest = {"results_commit": "a" * 40, "records": [select]}
         case = dict(evidence[1], built=output["members"][1]["built"])
-        report = {"family": "fla", "bundle": dict(bundle), "complete": True,
+        report = {"family": "fla", "bundle": dict(bundle), "complete": True, "tests": {"suite": "passed"},
+                  "expected_cases": ["layer", "long-controlled", "long-seeded"],
                       "cases": {"layer": case, "long-controlled": case, "long-seeded": dict(case, status="failed")}}
         with patch.object(forward, "_pinned", return_value=(report, "b" * 40)):
             rows = forward.load_evidence(None, manifest, output)

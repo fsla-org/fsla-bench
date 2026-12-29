@@ -122,7 +122,8 @@ A caller split, when supplied, cuts hidden inputs before projection and charges 
 attention over its visible prefix and output assembly. A sample overwrites the entire tail before reading it.
 The independent FP64 test uses explicit GQA head groups and causal slices. The device target
 `test_forward_attention_kernel` checks graph replay, cache and output with a provisional 1% relative L2
-screen per component and exact zero for zero norm. A host substitute exercises the same boundaries.
+screen per component and exact zero for zero norm. Ready Q, K and V must remain unchanged.
+An op that appends ready K and V must copy them exactly. A host substitute exercises the same boundaries.
 
 Read a stored session with the checkout and its matching fsla-devtools on the Python path.
 
@@ -134,6 +135,9 @@ python -m fsla_bench.measure.forward "$record" --memory "$memory_record" --evide
 The session and optional memory arguments name the store's run JSON files. Their output paths resolve beside
 those records. Match exactly one owner and cell per side from the same run. Check the actual workload, backend,
 unlocked B200, untraced protocol and state policy. Each member needs an independent passing validation.
+Recompute settling from the accepted calls and their round history. Check the sampling policy,
+process assignment and unique round and repetition coordinates before pooling. Timing and memory
+records must agree with their stored keys, labels, member declarations, bundle stamps and machines.
 Keep the raw records immutable. Only pairs with accepted calls in both processes on both sides, matching
 rounds, a resolved timer and a difference outside process spread receive a ratio. Divide FSLA by the reference
 within each round and report the median and IQR of those ratios. A routing comparison divides alternating by
@@ -142,7 +146,9 @@ dense FSLA directly. A failed FLA member leaves that comparison intact.
 Build `//fsla_bench/measure/tests:store_fa4_numerics` and `//fsla_bench/measure/tests:store_fla_numerics`
 with `bazel build --gpu_work` from a committed checkout. Each report records the timing bundle, GPU, raw
 FP64 errors, exact checks, decision rule and verdict. The FLA report includes both long diagnostics.
-A successful instrument can record a numerical failure.
+A complete report requires passing outcomes for all selected tests and exactly the declared case
+identities. A successful instrument can record a numerical failure. The FLA suite checks both a
+recurrent tail and a split consisting entirely of full chunks. A timing needs its own backend.
 
 The evidence file selects immutable reports. Set `results_commit` to the full fsla-results commit and
 `records` to a list of selections. Each selection names its `family` (`fsla`, `fa4` or `fla`), timing
@@ -151,6 +157,8 @@ For reviewed `representative` coverage supply the applicability `reason` and the
 The reader uses Git objects from the results checkout at that commit. It checks the label, run,
 provenance, bundle digest, environment and measured boundary. Segmented FLA always includes both
 long diagnostics from the same report. Only a production forward case can validate a layer timing.
+Controlled FSLA inputs establish representative coverage only. Representative FA4 evidence must
+exercise the same operation, causal mode, prefix source, projection and cache policy.
 Without applicable evidence a result remains diagnostic.
 
 ### Groups and sessions (`groups.py`, `measure/sessions.bzl`)

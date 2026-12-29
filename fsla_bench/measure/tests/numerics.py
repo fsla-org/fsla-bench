@@ -3,12 +3,10 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
-import tempfile
 from pathlib import Path
 
-import pytest
 import torch
+from fsla_devtools.compare.evidence import collect
 
 
 def main():
@@ -19,17 +17,11 @@ def main():
     bundle = json.loads(Path("measure/bundle.bundle.json").read_text())
     suite = "test_linear_device" if args.family == "fla" else "test_forward_attention"
     selection = [] if args.family == "fla" else ["-m", "kernel"]
-    with tempfile.TemporaryDirectory() as directory:
-        os.environ["TEST_UNDECLARED_OUTPUTS_DIR"] = directory
-        code = pytest.main(["-q", "-p", "no:cacheprovider", f"fsla_bench/measure/tests/{suite}.py", *selection])
-        if code not in (pytest.ExitCode.OK, pytest.ExitCode.TESTS_FAILED):
-            raise SystemExit(code)
-        cases = {p.stem: json.loads(p.read_text()) for p in sorted(Path(directory).glob("*.json"))}
-    complete = code == 0 and len(cases) == (12 if args.family == "fla" else 14)
+    data = collect([f"fsla_bench/measure/tests/{suite}.py", *selection])
     report = {"schema": "forward-numerics/v1", "family": args.family,
-              "bundle": {k: bundle[k] for k in ("digest", "environment")}, "complete": complete,
+              "bundle": {k: bundle[k] for k in ("digest", "environment")},
               "device": torch.cuda.get_device_name(), "torch": torch.__version__, "cuda": torch.version.cuda,
-              "cases": cases}
+              **data}
     args.json.write_text(json.dumps(report, sort_keys=True, allow_nan=False) + "\n")
 
 
