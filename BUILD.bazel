@@ -12,7 +12,6 @@ load("//bazel:defs.bzl", "bench_python", "pytest_tier", "research_python", "tree
 exports_files([
     ".githooks/pre-commit",
     ".githooks/pre-push",
-    ".claude/hooks/rules.py",
     ".bazelversion",
     #: the hermetic check's inputs, which `//fsla_bench/mqar/tests:hermetic` reads too
     ".bazelrc",
@@ -84,7 +83,6 @@ repo_checks(
     docrefs_anchor = "//:MODULE.bazel",
     docrefs_packages = {"fsla_bench": "", "tests": ""},
     hooks = "//:.githooks",
-    rules_hook = "//:.claude/hooks/rules.py",
     ruff = ["fsla_bench", "tests"],
     exempt = {
         ".bazeliskrc": "the root's configuration",
@@ -101,7 +99,6 @@ repo_checks(
         "**/*.refs": "the doc references' pins, read by the docrefs check",
         "docs/**": "docs/ is the repository's documentation",
         "MODULE.bazel.lock": "Bazel's own lockfile, written by Bazel",
-        ".claude/**": "the agent files, read by Claude Code",
         ".githooks/*": "the git hooks the front door wires into each checkout",
         ".github/**": "CI's workflow and declarations, read by GitHub and the declarations check",
     },
