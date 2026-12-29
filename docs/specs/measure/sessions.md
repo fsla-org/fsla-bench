@@ -161,6 +161,26 @@ Controlled FSLA inputs establish representative coverage only. Representative FA
 exercise the same operation, causal mode, prefix source, projection and cache policy.
 Without applicable evidence a result remains diagnostic.
 
+### Sampled reference checks at benchmark sizes
+
+Use `bazel build --gpu_work //fsla_bench/measure/tests:store_reference_sizes` on a B200 for the 65,536-token
+layer checks. These use the registered stateless and retaining FA4 entries and single-call FLA at feature
+width 256. The separate `//fsla_bench/measure/tests:store_reference_extremes` target checks single-call
+FLA at width 4,096, stateless FA4 at one and sixteen query heads per KV head (op and layer), and projected
+and layer FA4 decode after a populated 1,048,576-token prefix.
+
+The instrument replays each full workload in a CUDA graph. It checks the output at zero-based rows
+0, 63, 64, 1,023, 1,024, the midpoint and the last token, or the sole appended row for decode.
+The FA4 oracle uses explicit causal slices and checks the retained cache. The FLA reference projects
+in FP64 and sums each sampled query's causal scores times values in blocks of 1,024 keys. It divides
+once by the accumulated score plus epsilon and applies the output projection. The same 1% relative L2
+screen applies per component, with exact zero for zero norm. FLA also checks the final row separately.
+
+Read the stored `reference-size-checks/v1` report by group. Check the device, bundle digest, environment,
+owner, workload and each case's status and errors. Cite the results commit, store, run and group in
+the representative evidence's `size_checks` with the transfer rationale. These observations supplement
+the complete numerical reports. They only cover the sampled rows and cannot qualify a different dispatch.
+
 ### Groups and sessions (`groups.py`, `measure/sessions.bzl`)
 
 The manifest validates the central cell geometry and reference parameters before declaring sessions.

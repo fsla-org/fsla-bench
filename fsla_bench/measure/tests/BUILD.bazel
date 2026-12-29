@@ -187,6 +187,61 @@ results_store(
     workspace = module_name(),
 )
 
+_SIZE_DATA = _FA4_DATA + [
+    "//fsla_bench/measure:forward.py",
+    "//fsla_bench/measure:groups.py",
+    "//fsla_bench/measure:linear.py",
+    ":linear_reference.py",
+]
+
+pytest_tier(
+    name = "test_size_checks",
+    visibility = ["//:__pkg__"],
+    size = "small",
+    tier = "unit",
+    candidate = False,
+    data = _SIZE_DATA + [":size_checks.py", ":test_size_checks.py"],
+    tests = ["fsla_bench/measure/tests/test_size_checks.py"],
+)
+
+instrument(
+    name = "reference_sizes",
+    arguments = ["centre"],
+    data = _SIZE_DATA + ["//measure:bundle"],
+    needs = ["card_b200", "gpu_exclusive"],
+    python_headers = "@python_3_11_x86_64-unknown-linux-gnu//:python_headers",
+    timeout_s = 1200,
+    tool = "size_checks.py",
+    venv = VENV,
+)
+
+results_store(
+    name = "store_reference_sizes",
+    src = ":reference_sizes",
+    python = "@bench_env//:python",
+    venv = VENV,
+    workspace = module_name(),
+)
+
+instrument(
+    name = "reference_extremes",
+    arguments = ["extremes"],
+    data = _SIZE_DATA + ["//measure:bundle"],
+    needs = ["card_b200", "gpu_exclusive"],
+    python_headers = "@python_3_11_x86_64-unknown-linux-gnu//:python_headers",
+    timeout_s = 1200,
+    tool = "size_checks.py",
+    venv = VENV,
+)
+
+results_store(
+    name = "store_reference_extremes",
+    src = ":reference_extremes",
+    python = "@bench_env//:python",
+    venv = VENV,
+    workspace = module_name(),
+)
+
 #: this package's part of the tree the checks read
 tree_part(
     name = "tracked",
