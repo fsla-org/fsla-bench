@@ -215,7 +215,7 @@ def controls():
         yield from _control_groups("decode", "empty", (cell,), hidden, heads=heads, terms=1, suffix=f"-gain{gain}")
     cells = tuple(f"layer-alt-entmax1.5-256x256-T65536-h4{g}-s11" for g in ("", "-g4", "-g16"))
     yield from _control_groups("prefill", "stateless", cells, 256, terms=1, suffix="-t65536-gain")
-    for arm in ("kernel_carry_plan", "kernel_carry", "prepared_carry"):
+    for arm in ("kernel_carry_plan", "kernel_carry"):
         yield Group(arm.replace("_", "-"), arm, (), ("carry-alt-k4-256x256-T65536-s6276",), (arm,))
 
 
