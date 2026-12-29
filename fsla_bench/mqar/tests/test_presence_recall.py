@@ -149,7 +149,7 @@ def test_the_spec_conditions_build_the_data_they_name():
         knobs = {k: v for k, v in cond.items() if k != "tag"}
         assert set(knobs) <= set(C.PRESENCE_KNOBS), cond["tag"]
     with pytest.raises(ValueError, match="unknown presence-recall knob"):
-        C.make_presence_data(1024, 8, 8, None, train_seq_len=64, test_seq_lens=[64],
+        C.make_presence_data(1024, 8, 8, train_seq_len=64, test_seq_lens=[64],
                              train_examples=8, test_examples=8, construction="complete")
 
 

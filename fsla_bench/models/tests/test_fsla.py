@@ -36,7 +36,7 @@ def test_a_cell_is_fslas_own_layer_with_the_wirings_routing():
     assert type(layer.layer) is fsla.FSLA
     assert layer.routing.topology.widths == (16, 16)
     assert layer.routing == c.routing == fsla.Routing(
-        topology=(16, 16), write=fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax())),
+        widths=(16, 16), write=fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax())),
         read=(fsla.RoutingTerm((fsla.softmax(), fsla.softmax())),), bias=True)
 
 
@@ -80,9 +80,10 @@ def test_each_arms_routing_is_its_documented_definition(wiring, bias):
     width, every untied read level's, then the write term's gain and the read term's."""
     widths = (8, 8) if cells.WIRINGS[wiring] == 2 else (64,)
     built = cells.layer(cells.cell(wiring, 64, bias=bias), hidden_size=128, num_heads=2, d_v=64)
-    topology = built.routing.topology
-    assert topology.widths == widths and built.routing.read_terms == 1
-    assert [(_named(w), _named(r)) for w, r in zip(topology.write, topology.read[0], strict=True)] == DEFINITIONS[wiring]
+    routing = built.routing
+    assert routing.widths == widths and routing.read_terms == 1
+    levels = zip(routing.write.levels, routing.read[0].levels, strict=True)
+    assert [(_named(w), _named(r)) for w, r in levels] == DEFINITIONS[wiring]
     assert built.routing.bias is bias and (built.layer.route_bias is not None) is bias
     assert built.routing.write.gain is True and built.routing.read[0].gain is True
     assert built.routing.gain_bias_init is None and built.routing.gain_columns == 2

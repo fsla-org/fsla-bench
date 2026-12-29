@@ -72,15 +72,15 @@ def test_routing_resolves_to_the_intended_structure(wiring):
     """No level of a canonical wiring is tied: each side of each level is its own exact activation."""
     import fsla
 
-    for index, entry in enumerate(_mixer(wiring).layer.routing.topology.read[0]):
+    for index, entry in enumerate(_mixer(wiring).layer.routing.read[0].levels):
         assert type(entry) is not type(fsla.tied()), f"{wiring}: level {index}'s read is tied"
 
 
 def test_d1_dense_control_is_a_single_dense_level():
     import fsla
 
-    topology = _mixer("fsla-d1-dense").layer.routing.topology
-    assert topology.widths == (_N,) and topology.write == (fsla.softmax(),) and topology.read == ((fsla.softmax(),),)
+    routing = _mixer("fsla-d1-dense").layer.routing
+    assert routing.widths == (_N,) and routing.write.levels == routing.read[0].levels == (fsla.softmax(),)
 
 
 def test_a2w_variant_differs_from_arm3_in_alpha_alone():
@@ -88,11 +88,11 @@ def test_a2w_variant_differs_from_arm3_in_alpha_alone():
 
     from fsla_bench.models import fsla as cells
 
-    base = cells.cell("fsla-arm3-levelsplit", 64).routing.topology
-    a2w = cells.cell("fsla-arm3-levelsplit-a2w", 64).routing.topology
-    assert a2w.write == (fsla.entmax(2.0), fsla.softmax())        # sparsemax write
-    assert base.write == (fsla.entmax(1.5), fsla.softmax())
-    assert a2w.read == base.read == ((fsla.softmax(), fsla.entmax(1.5)),)  # entmax-1.5 read
+    base = cells.cell("fsla-arm3-levelsplit", 64).routing
+    a2w = cells.cell("fsla-arm3-levelsplit-a2w", 64).routing
+    assert a2w.write.levels == (fsla.entmax(2.0), fsla.softmax())        # sparsemax write
+    assert base.write.levels == (fsla.entmax(1.5), fsla.softmax())
+    assert a2w.read[0].levels == base.read[0].levels == (fsla.softmax(), fsla.entmax(1.5))  # entmax-1.5 read
     assert a2w.widths == base.widths == (8, 8)
 
 

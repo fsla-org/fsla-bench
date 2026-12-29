@@ -41,10 +41,10 @@ def _ext(vocab):
 DATA_PRESETS = {"ext": _ext}
 
 
-def make_data(preset, vocab, train_batch, test_batch, cache_dir):
+def make_data(preset, vocab, train_batch, test_batch):
     train, test = DATA_PRESETS[preset](vocab)
     return DataConfig(train_configs=train, test_configs=test,
-                      batch_size=(train_batch, test_batch), cache_dir=cache_dir)
+                      batch_size=(train_batch, test_batch))
 
 
 # --- THE LAW-GRID DATA PROTOCOL (added 2026-08-02, Phase 1.3) -------------------------------------
@@ -63,7 +63,7 @@ def make_data(preset, vocab, train_batch, test_batch, cache_dir):
 #   * L-EXTRAPOLATION, test L > train L. A first-class axis, not a by-product: every test length
 #     strictly greater than the cell's train length is an extrapolation slice, and the retrospective's
 #     H3 (loss of scale-freeness under a delta rule) is a statement about exactly those slices.
-def make_law_data(vocab, train_batch, test_batch, cache_dir, *, train_seq_len, train_kv,
+def make_law_data(vocab, train_batch, test_batch, *, train_seq_len, train_kv,
                   test_seq_lens, test_kv_by_len, train_examples, test_examples):
     """One `DataConfig` for a single TRAIN sequence length `train_seq_len`.
 
@@ -98,7 +98,7 @@ def make_law_data(vocab, train_batch, test_batch, cache_dir, *, train_seq_len, t
     train = _cells([(train_seq_len, list(train_kv))], train_examples)
     test = _cells([(L, list(test_kv_by_len[L])) for L in test_seq_lens], test_examples)
     return DataConfig(train_configs=train, test_configs=test,
-                      batch_size=(train_batch, test_batch), cache_dir=cache_dir)
+                      batch_size=(train_batch, test_batch))
 
 
 # --- THE CUE-CONSISTENCY PROTOCOL (added 2026-08-02, Phase 2) -------------------------------------
@@ -116,7 +116,7 @@ CUE_KNOBS = ("key_digits", "cue_digits", "digit_vocab", "slot_consistency", "mat
              "match_resolution", "num_kv_pairs", "power_a")
 
 
-def _make_knobbed_data(config_cls, knob_names, label, vocab, train_batch, test_batch, cache_dir, *,
+def _make_knobbed_data(config_cls, knob_names, label, vocab, train_batch, test_batch, *,
                        train_seq_len, test_seq_lens, train_examples, test_examples, **knobs):
     """One `DataConfig` per (train length, CONDITION) for a knob-carrying generator.
 
@@ -137,10 +137,10 @@ def _make_knobbed_data(config_cls, knob_names, label, vocab, train_batch, test_b
         return config_cls(vocab_size=vocab, input_seq_len=seq_len, num_examples=n_examples, **knobs)
     return DataConfig(train_configs=[_cell(train_seq_len, train_examples)],
                       test_configs=[_cell(L, test_examples) for L in test_seq_lens],
-                      batch_size=(train_batch, test_batch), cache_dir=cache_dir)
+                      batch_size=(train_batch, test_batch))
 
 
-def make_cue_data(vocab, train_batch, test_batch, cache_dir, *, train_seq_len, test_seq_lens,
+def make_cue_data(vocab, train_batch, test_batch, *, train_seq_len, test_seq_lens,
                   train_examples, test_examples, **knobs):
     """One `DataConfig` for a single (train length, cue condition) pair.
 
@@ -153,7 +153,7 @@ def make_cue_data(vocab, train_batch, test_batch, cache_dir, *, train_seq_len, t
 
     return _make_knobbed_data(
         CueConsistencyConfig, CUE_KNOBS, "cue-consistency", vocab, train_batch, test_batch,
-        cache_dir, train_seq_len=train_seq_len, test_seq_lens=test_seq_lens,
+        train_seq_len=train_seq_len, test_seq_lens=test_seq_lens,
         train_examples=train_examples, test_examples=test_examples, **knobs)
 
 
@@ -174,7 +174,7 @@ GRAPH_KNOBS = ("construction", "demand", "keys_per_class", "births", "long_lived
                "cue_permutation_seed", "min_separation")
 
 
-def make_graph_data(vocab, train_batch, test_batch, cache_dir, *, train_seq_len, test_seq_lens,
+def make_graph_data(vocab, train_batch, test_batch, *, train_seq_len, test_seq_lens,
                     train_examples, test_examples, **knobs):
     """One `DataConfig` for a single (train length, graph condition) pair.
 
@@ -201,7 +201,7 @@ def make_graph_data(vocab, train_batch, test_batch, cache_dir, *, train_seq_len,
     test = [GraphRecallConfig(vocab_size=vocab, input_seq_len=L, num_examples=test_examples,
                               split="eval", **knobs) for L in test_seq_lens]
     return DataConfig(train_configs=train, test_configs=test,
-                      batch_size=(train_batch, test_batch), cache_dir=cache_dir)
+                      batch_size=(train_batch, test_batch))
 
 
 # --- THE PRESENCE-RECALL PROTOCOL (added 2026-08-03) ----------------------------------------------
@@ -219,7 +219,7 @@ def make_graph_data(vocab, train_batch, test_batch, cache_dir, *, train_seq_len,
 PRESENCE_KNOBS = ("demand", "keys_per_sequence", "positive_rate", "pi_seed", "min_separation")
 
 
-def make_presence_data(vocab, train_batch, test_batch, cache_dir, *, train_seq_len, test_seq_lens,
+def make_presence_data(vocab, train_batch, test_batch, *, train_seq_len, test_seq_lens,
                        train_examples, test_examples, **knobs):
     """One `DataConfig` for a single (train length, presence condition) pair.
 
@@ -244,7 +244,7 @@ def make_presence_data(vocab, train_batch, test_batch, cache_dir, *, train_seq_l
     test = [PresenceRecallConfig(vocab_size=vocab, input_seq_len=L, num_examples=test_examples,
                                  split="eval", **knobs) for L in test_seq_lens]
     return DataConfig(train_configs=train, test_configs=test,
-                      batch_size=(train_batch, test_batch), cache_dir=cache_dir)
+                      batch_size=(train_batch, test_batch))
 
 
 # --- hybrid backbone (short conv + the sequence mixer) --------------------------------------------

@@ -240,7 +240,6 @@ data:
   # differ in batch cannot attribute a difference to the data.
   train_batch: 64
   test_batch: 8
-  cache_dir: /tmp/zoology_cache_presence
   protocol:
     kind: presence_recall
     train_examples: 20000

@@ -149,7 +149,6 @@ data:
   # are comparable WITHIN this file and not across files.
   train_batch: 64
   test_batch: 8
-  cache_dir: /tmp/zoology_cache_graph
   protocol:
     kind: graph_recall
     train_examples: 20000

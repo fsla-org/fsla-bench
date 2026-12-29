@@ -38,7 +38,7 @@ BASE = {"vocab_size": 200, "input_seq_len": 48, "num_kv_pairs": 4, "key_digits":
 def test_unknown_knob_is_refused_at_the_spec_surface():
     from fsla_bench.mqar.common import make_cue_data
     with pytest.raises(ValueError, match="unknown cue-consistency knob"):
-        make_cue_data(8192, 8, 8, None, train_seq_len=48, test_seq_lens=[48], train_examples=8,
+        make_cue_data(8192, 8, 8, train_seq_len=48, test_seq_lens=[48], train_examples=8,
                       test_examples=8, cue_digit=1)
 
 

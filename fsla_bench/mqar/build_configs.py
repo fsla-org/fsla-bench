@@ -25,9 +25,9 @@ Spec schema (see experiments/*.yaml):
   backbone: {d_model, n_layers, vocab, l_max}        # any omitted -> common.DEFAULTS
   data:
     # either a fixed named preset ...
-    {preset: ext, train_batch, test_batch, cache_dir}
+    {preset: ext, train_batch, test_batch}
     # ... or the law-grid protocol, which makes L an axis:
-    {train_batch, test_batch, cache_dir,
+    {train_batch, test_batch,
      protocol: {train_kv: [..], test_seq_lens: [..], test_kv_by_len: {L: [..]},
                 train_examples: int, test_examples: int}}
   train:    {max_epochs, weight_decay, seed | seeds:[..], early_stopping_threshold,
@@ -121,7 +121,7 @@ def _data_for(spec, bb, L, knobs):
         # structurally refuses. Extrapolation is `ood_recall`'s axis, not this mechanism's.
         test_lens = [int(x) for x in proto0["test_seq_lens"]] if proto0.get("test_seq_lens") else [L]
         return builder(
-            bb["vocab"], dat["train_batch"], dat["test_batch"], dat["cache_dir"],
+            bb["vocab"], dat["train_batch"], dat["test_batch"],
             train_seq_len=L, test_seq_lens=test_lens,
             train_examples=proto0["train_examples"], test_examples=proto0["test_examples"],
             **merged)
@@ -135,8 +135,7 @@ def _data_for(spec, bb, L, knobs):
             raise ValueError(
                 "spec declares no `seq_lens` axis and no `data.preset`: one of the two must say "
                 "what sequence lengths the cell trains on.")
-        return C.make_data(dat["preset"], bb["vocab"], dat["train_batch"], dat["test_batch"],
-                           dat["cache_dir"])
+        return C.make_data(dat["preset"], bb["vocab"], dat["train_batch"], dat["test_batch"])
     proto = dat.get("protocol")
     if proto is None:
         raise ValueError(
@@ -163,7 +162,7 @@ def _data_for(spec, bb, L, knobs):
     if missing:
         raise ValueError(f"data.protocol.test_kv_by_len has no entry for test length(s) {missing}")
     return C.make_law_data(
-        bb["vocab"], dat["train_batch"], dat["test_batch"], dat["cache_dir"],
+        bb["vocab"], dat["train_batch"], dat["test_batch"],
         train_seq_len=L, train_kv=proto["train_kv"], test_seq_lens=test_lens,
         test_kv_by_len=kv_by_len, train_examples=proto["train_examples"],
         test_examples=proto["test_examples"])

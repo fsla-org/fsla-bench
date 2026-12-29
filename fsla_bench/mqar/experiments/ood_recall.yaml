@@ -38,7 +38,6 @@ backbone: {d_model: 128, vocab: 8192, n_layers: 2, l_max: 4096}
 data:
   train_batch: 128
   test_batch: 8
-  cache_dir: /tmp/zoology_cache_ood
   protocol:
     train_kv: [32]                       # ratio 1/8 at the single train length L=256
     train_examples: 100000

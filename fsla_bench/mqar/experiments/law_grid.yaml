@@ -58,7 +58,6 @@ backbone: {d_model: 128, vocab: 8192, n_layers: 2, l_max: 2048}
 data:
   train_batch: 128
   test_batch: 8
-  cache_dir: /tmp/zoology_cache_lawgrid
   protocol:
     # Trained item ladder — IDENTICAL at every train length (this is the unconfounding).
     train_kv: [2, 4, 8]

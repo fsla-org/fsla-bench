@@ -25,7 +25,7 @@
 # a seed policy with a row produced after it. They are different experiments and must not be pooled.
 project_name: canonical-mqar-grid
 backbone: {d_model: 128, vocab: 8192, n_layers: 2, l_max: 4096}
-data:     {preset: ext, train_batch: 128, test_batch: 8, cache_dir: /tmp/zoology_cache_rwext}
+data:     {preset: ext, train_batch: 128, test_batch: 8}
 train:
   max_epochs: 40
   weight_decay: 0.0

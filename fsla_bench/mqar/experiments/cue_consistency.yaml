@@ -108,7 +108,6 @@ backbone: {d_model: 128, vocab: 8192, n_layers: 2, l_max: 128}
 data:
   train_batch: 128
   test_batch: 8
-  cache_dir: /tmp/zoology_cache_cue
   protocol:
     kind: cue_consistency
     key_digits: 2                        # D

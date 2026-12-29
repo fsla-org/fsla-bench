@@ -63,7 +63,6 @@ backbone: {d_model: 128, vocab: 131072, n_layers: 2, l_max: 65536}
 data:
   train_batch: 4
   test_batch: 2
-  cache_dir: /tmp/zoology_cache_separation
   protocol:
     # Item load held at a fixed RATIO of L (kv = L/16), so the rungs are the same task at four
     # scales; 4*kv <= L holds with room (4*(L/16) = L/4). Each train length answers for itself —

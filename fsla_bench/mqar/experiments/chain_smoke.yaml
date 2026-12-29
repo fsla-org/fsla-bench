@@ -7,7 +7,6 @@ backbone: {d_model: 32, vocab: 256, n_layers: 1, l_max: 128}
 data:
   train_batch: 32
   test_batch: 32
-  cache_dir: /tmp/mqar-chain-smoke  # never read: a chunk makes its data in its own output
   protocol: {train_kv: [4], test_seq_lens: [64], test_kv_by_len: {64: [4]}, train_examples: 256, test_examples: 64}
 train:
   max_epochs: 4
