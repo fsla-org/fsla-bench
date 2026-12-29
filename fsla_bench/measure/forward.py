@@ -293,21 +293,35 @@ def _read(req, side, output, evidence, standard):
     m, = matches
     result = {"id": m["id"], "owner": owner, "cell": m["cell"], "status": m["status"]}
     if m["status"] != "ok":
-        error = str(m.get("error") or "")
+        error = str(m.get("error") or m.get("reason") or "")
         kinds = ("estimated_infeasible", "indexing_risk", "session_memory_pressure", "numerical_failure",
                  "KernelNotBuilt", "OutOfMemoryError", "illegal memory access")
-        return dict(result, error=error, failure=next((key for key in kinds if key in error), "member failure"))
+        failure = next((key for key in kinds if key in error), "member failure")
+        if "blocking kernel timed out" in error:
+            failure = "blocking kernel timeout"
+        result.update(error=error, failure=failure)
     if not standard:
-        return dict(result, status="wrong protocol")
+        return result if m["status"] != "ok" else dict(result, status="wrong protocol")
     if not m.get("id") or sum(other.get("id") == m["id"] for other in output["members"]) != 1:
         return dict(result, status="ambiguous match")
-    if m.get("settled") is not True:
-        return dict(result, status="unsettled")
     name = req["cell" if side == "left" else "reference_cell"]
-    if m["cell"] != name or not _matches(req, side, m["built"]):
+    if m["cell"] != name:
         return dict(result, status="workload mismatch")
     digest = output["bundles"][owner]["digest"]
-    result.update(digest=digest, built=m["built"])
+    result["digest"] = digest
+    # A failed call can still describe the realized workload for a separate memory pass.
+    # A setup refusal without that description can carry a reason but cannot establish a match.
+    built = m.get("built")
+    if built and not _matches(req, side, built):
+        return dict(result, status="workload mismatch")
+    if built:
+        result["built"] = built
+    if m["status"] != "ok":
+        return result
+    if not built:
+        return dict(result, status="workload mismatch")
+    if m.get("settled") is not True:
+        return dict(result, status="unsettled")
     validation = _evidence(m, digest, evidence)
     if isinstance(validation, str):
         return dict(result, status=validation)
@@ -390,7 +404,12 @@ def attach_memory(row, memory):
         measurement, = matches
         if measurement.get("protocol") != MEMORY_PROTOCOL:
             raise ValueError("incompatible member memory protocol")
+        if measurement.get("run", memory["run"]) != memory["run"]:
+            raise ValueError("memory member belongs to another run")
         if measurement["status"] == "ok":
+            if "built" not in member:
+                member["memory"] = {"status": "unmatched"}
+                continue
             if workload(member["built"]) != workload(measurement["built"]):
                 raise ValueError("memory pass measured a different workload or execution strategy")
             if (measurement.get("graph_status") not in ("ok", "failed") or not measurement.get("eager")

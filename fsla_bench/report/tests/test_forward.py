@@ -130,6 +130,55 @@ def test_preserve_valid_side_and_refusal(fixture):
     assert row["left"]["gpu_ms"] > 0 and row["left"]["peak_allocated_bytes"] > 0
 
 
+def test_blocking_timeout_after_setup_preserves_independent_eager_memory(fixture):
+    selection, output, memory, _ = fixture
+    member = output["members"][0]
+    error = ("Traceback (most recent call last):\n"
+             "fsla_devtools.timing.stopwatch.StopwatchError: the blocking kernel timed out after 5 s "
+             "before the host released the stream: the sample is rejected\n")
+    member.update(status="failed", error=error)
+    del member["pooled"], member["settled"]
+    output["samples"] = [s for s in output["samples"] if s["member"] != member["id"]]
+    selection["rows"][0]["records"].pop(0)
+    row = _row(selection)
+    left = row["left"]
+    assert left["status"] == "failed" and left["error"] == error
+    assert left["reason"] == "blocking kernel timeout"
+    assert left["memory"]["run"] == MEMORY and left["memory"]["status"] == "ok"
+    assert left["peak_allocated_bytes"] == 90 << 20 and left["state_bytes"] == 50 << 20
+    assert "gpu_ms" not in left and left["samples"] == 0 and row["right"]["gpu_ms"] > 0
+    assert row["ratio"] is row["ratio_iqr"] is None
+    memory["rows"][0]["built"]["head_blocks"] = []
+    with pytest.raises(ValueError, match="strategy"):
+        _row(selection)
+
+
+def test_setup_refusal_without_execution_plan_cannot_borrow_memory(fixture):
+    selection, output, memory, _ = fixture
+    member = output["members"][1]
+    member.update(status="failed", error="Traceback\nValueError: indexing_risk")
+    del member["built"]
+    selection["rows"][0]["records"].pop()
+    peer = _row(selection)["right"]
+    assert peer["memory"]["status"] == "unmatched" and peer["reason"] == "ValueError: indexing_risk"
+    assert peer["peak_allocated_bytes"] is peer["state_bytes"] is None
+    memory["rows"][1].update(status="failed", error="allocation refused")
+    peer = _row(selection)["right"]
+    assert peer["memory"]["error"] == "allocation refused" and peer["failure"] == "indexing_risk"
+    assert peer["peak_allocated_bytes"] is peer["state_bytes"] is None
+
+
+def test_failed_member_still_checks_the_requested_workload(fixture):
+    selection, output, memory, _ = fixture
+    member = output["members"][0]
+    member.update(status="failed", error="failed after setup")
+    selection["rows"][0]["records"].pop(0)
+    for source in (member, memory["rows"][0]):
+        source["built"]["tokens"] += 1
+    with pytest.raises(ValueError, match="workload mismatch"):
+        _row(selection)
+
+
 @pytest.mark.parametrize(("reference", "status"), [(1.0, "within spread"), (2.0, "unresolved")])
 def test_unresolved_comparison_retains_observations(fixture, reference, status):
     selection, output, _, _ = fixture

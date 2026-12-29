@@ -95,6 +95,9 @@ pair cannot support a ratio. Leave a gap there. For resolved pairs `ratio` is th
 the within-round ratios, left over right. Values below one favor the left member.
 
 `peak_allocated_bytes` is the maximum warmed eager PyTorch allocation from the separately selected
-memory run. Capture and replay diagnostics remain under `memory`. The timing member's
-`state_bytes` counts only physical retained storage in its inventory, excluding reset snapshots.
-Use the recorded per-side inventory to distinguish benchmark-only buffers from measured state.
+memory run. Capture and replay diagnostics remain under `memory`. A failed timed call can still
+supply its execution plan. When the independent memory pass matches that plan and succeeds,
+read the peak and `state_bytes` even if the timing failed. A setup refusal without a plan
+cannot establish this match. Read `reason` for a summary and `error` for the timing failure.
+A successful timing also supplies `state_bytes` without a memory run. The count uses physical
+retained storage in the inventory, excluding reset snapshots.

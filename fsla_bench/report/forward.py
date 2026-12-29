@@ -142,11 +142,17 @@ def _observed(req, point, repository, pins, session):
                       peak_allocated_bytes=_memory_peak(measurement, calls))
         if measurement and measurement["status"] == "unmatched" and "built" in member:
             raise ValueError("memory member does not match timing")
-        if member["status"] == "ok":
+        if measurement and measurement["status"] == "ok":
+            member["state_bytes"] = _retained(measurement["built"])
+        elif member["status"] == "ok":
             member["state_bytes"] = _retained(member["built"])
+        if member["status"] == "ok":
             member["product_support"] = _support(member["built"])
         else:
-            member["reason"] = member.get("error") or member["status"]
+            error = member.get("error", "").strip()
+            member["reason"] = error.splitlines()[-1] if error else member["status"]
+            if member.get("failure") == "blocking kernel timeout":
+                member["reason"] = member["failure"]
             for field in ("gpu_ms", "gpu_iqr_ms", "spread_ms", "processes", "calls", "sm_ghz"):
                 member.pop(field, None)
             member["validation"] = next((e for e in evidence if e["owner"] == owner), None)
