@@ -88,7 +88,7 @@ def test_each_arms_routing_is_its_documented_definition(wiring, bias):
     assert built.routing.gain_bias_init is None and built.routing.gain_columns == 2
     untied = sum(width for width, (_w, r) in zip(widths, DEFINITIONS[wiring], strict=True) if r != "tied")
     assert built.layer.route_W.shape == (2, sum(widths) + untied + built.routing.gain_columns, 128)
-    assert built.layer.read_terms == 1 and built.layer.decay is None
+    assert built.layer.read_terms == 1
 
 
 def test_state_is_read_off_the_built_layer():

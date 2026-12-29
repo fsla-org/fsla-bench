@@ -138,6 +138,19 @@ def _cpu(monkeypatch):
     monkeypatch.setattr(_fa4._fa4_import_module("flash_attn.cute.interface"), "flash_attn_func", attend)
 
 
+def test_reset_restores_the_selected_flash_implementation(monkeypatch):
+    _cpu(monkeypatch)
+    active = ["FA4"]
+    monkeypatch.setattr(torch.nn.attention, "current_flash_attention_impl", lambda: active[0])
+    monkeypatch.setattr(torch.nn.attention, "activate_flash_attention_impl", lambda name: active.__setitem__(0, name))
+    cell = Cell(kind="qkv", seed=11, tokens=7, H=4, dv=64, B=2)
+    entry = attention.flash(cell, {"scope": "op", "impl": "FA4", "native": 1})
+    active[0] = None
+    entry.reset()
+    assert active[0] == "FA4"
+    assert entry.launch().shape == (2, 4, 7, 64)
+
+
 @pytest.mark.parametrize("scope", ["op", "projected", "layer"])
 @pytest.mark.parametrize("case", [(0, 7, 0), (0, 7, 1), (5, 7, 1), (5, 1, 1)])
 def test_causal_boundaries(monkeypatch, scope, case):

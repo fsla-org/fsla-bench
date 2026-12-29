@@ -47,23 +47,6 @@ def test_activating_fa4_and_restoring_fa2_move_the_flash_kernel():
         restore_flash_attention_impl(_raise_warn=False)
 
 
-def test_the_entry_is_a_timed_of_its_launch_and_the_implementation_as_its_reset():
-    """`Timed` in devtools' form: a launch and a reset, no call and no instrument (devtools' stopwatch wraps the launch)."""
-    import ast
-    import inspect
-
-    from fsla_devtools.timing import Timed
-
-    from fsla_bench.measure import attention
-
-    assert "call" not in inspect.signature(Timed).parameters and "instrument" not in inspect.signature(Timed).parameters
-    built = [n for n in ast.walk(ast.parse(inspect.getsource(attention.flash)))
-             if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "Timed"]
-    assert len(built) == 1
-    assert sorted(k.arg for k in built[0].keywords) == ["built", "launch", "reset"]
-    assert {k.arg: k.value.id for k in built[0].keywords if k.arg != "built"} == {"launch": "launch", "reset": "use"}
-
-
 def test_fa4s_own_interface_takes_automatic_key_splits_and_torchs_registration_pins_one():
     """What `native` is for: FA4 splits the keys across the card when `num_splits` is below one (the swap-AB decode kernel
     for one query token), and torch's registered FA4 passes `num_splits or 1` to the kernel whatever the call."""
