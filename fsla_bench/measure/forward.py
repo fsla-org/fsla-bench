@@ -136,10 +136,18 @@ def _path(owner, built):
     return {key: built[key] for key in keys}
 
 
+def unique_fields(pairs):
+    """Reject ambiguous selectors, member maps and stored data before JSON drops an earlier value."""
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate JSON key")
+    return fields
+
+
 def _blob(repository, revision, path):
     result = subprocess.run(["git", "--no-replace-objects", "-C", str(repository), "cat-file", "blob",
                              f"{revision}:{path}"], capture_output=True, check=True)
-    return json.loads(result.stdout)
+    return json.loads(result.stdout, object_pairs_hook=unique_fields)
 
 
 def _pinned(repository, revision, family, run):
@@ -393,14 +401,37 @@ def attach_memory(row, memory):
 
 
 def _load(path):
-    record = json.loads(path.read_text())
+    def read(rel):
+        return json.loads((path.parent / rel).read_bytes(), object_pairs_hook=unique_fields)
+
+    return _session(read(path.name), read)
+
+
+def load_session(repository, revision, target, run):
+    """Read a specific timing or memory session from the same immutable store as its evidence."""
+    if not re.fullmatch("[0-9a-f]{40}", revision) or not re.fullmatch(r"[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9.-]+", run):
+        raise ValueError("session needs a full results commit and a run ID")
+    label = "@fsla_bench" + target
+    base = Path("records") / label_path(label)
+
+    def read(rel):
+        return _blob(repository, revision, base / rel)
+
+    record = read(f"{run}.json")
+    if record["run"] != run or record["label"] != label:
+        raise ValueError("session label or run differs from selection")
+    return _session(record, read)
+
+
+def _session(record, read):
+    """Check the envelope before following its output path, for both local and pinned records."""
     run, semantics, provenance = record["run"], record["semantics"], record["provenance"]
     if (record["format"] != FORMAT or record.get("ok") is not True or record["key"] != key(semantics)
             or record["label"] != "@fsla_bench" + semantics["session"] or provenance.get("run") != run
             or not re.fullmatch(r"[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9.-]+", run)
             or record.get("output") != f"{run}/output.json"):
         raise ValueError("inconsistent session envelope")
-    output = json.loads((path.parent / record["output"]).read_text())
+    output = read(record["output"])
     if run != output["run"] or any(semantics[k] != output[k] for k in ("session", "machine")):
         raise ValueError("record and output selectors differ")
     memory = semantics.get("mode") == "memory"

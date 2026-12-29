@@ -120,6 +120,8 @@ repo_checks(
         ":research_python",
         "//fsla_bench/measure/tests:test_attention",
         "//fsla_bench/models/tests:test_fsla",
+        "//fsla_bench/report:forward",
+        "//fsla_bench/report/tests:test_forward",
         "//fsla_bench/tests:test_records",
         "//tests/measure:test_sessions",
         "//measure:bundle",

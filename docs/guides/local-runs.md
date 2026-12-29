@@ -42,3 +42,59 @@ The bundles' wheels are this workspace's: their hubs (`candidate_pypi`, `baselin
 ship, so a bundle whose lock moved is a lock update here (`bazel mod deps --lockfile_mode=update`).
 
 Every measurement is made on a rented card through the router, and no session runs on this machine's card.
+
+## Export forward comparisons on the CPU
+
+The selection and the resulting table belong with the document that uses them. From a pinned
+fsla-bench checkout, give [the forward reader](../specs/measure/sessions.md#forward-comparisons)
+a Git clone of fsla-results containing the selected objects. It reads the named commit even when
+the checkout has moved. Set the bundle variables as above for the Bazel workspace. Output
+files are ordinary JSON.
+
+```bash
+bazel run --nogpu_work //fsla_bench/report:forward \
+  --repo_env=FSLA_CANDIDATE="${FSLA_CANDIDATE:?}" --repo_env=FSLA_BASELINE="${FSLA_BASELINE:?}" -- \
+  --selection /path/to/selection.json --results /path/to/fsla-results --out /path/to/table.json
+```
+
+For a reader without the build environment, put this checkout and the fsla-devtools checkout
+pinned in `MODULE.bazel` on the Python path. The same command-line arguments work with
+`python3 -m fsla_bench.report.forward` using Python 3.10 or newer. No worker, PyTorch or GPU is
+needed for this direct read. Run `python3 -m fsla_bench.measure.forward --manifest` to list the
+registered pairs.
+
+### Selection
+
+A `forward-selection/v1` JSON object has a `schema` field with that value, `results_commit`,
+`candidate`, `baseline` and `bench` (the four full commits), and a nonempty `rows` array.
+The bench revision identifies the measured reference and its validation. Pin the exporter
+checkout independently when recording the command.
+
+* Give each point a distinct `key`. Copy `group`, `left` and `right` from one manifest entry.
+  The last two are member owner labels. Optional `section` and `column` fields travel with the row.
+* Select the timing `run`, optional `memory_run` and a `records` array of evidence selectors as
+  described in the [session specification](../specs/measure/sessions.md#forward-comparisons).
+  Include one selector per validated owner. The results commit applies to every input.
+* For an unmeasured point, replace the run and evidence fields with a nonempty `reason`.
+  A roster consisting entirely of such gaps may use four null pins and omit `--results`.
+  Repeated keys, repeated pairs, unknown requests, mismatched revisions and conflicting joins
+  fail the export. A missing or malformed selected record is an error. The reader never picks a
+  replacement run.
+
+### Table
+
+The `forward-table/v1` object carries the four selection pins, the SHA-256 of the exact selection
+bytes in `selection_sha256` and one row per key in sorted order. Each measured row keeps the
+request, member and run IDs, bundle digests and environment hashes, validation bindings,
+actual execution plans, support observations, clock, timing protocol and paired decision.
+Read `gpu_ms` and `gpu_iqr_ms` on a side with status `ok`. The `calls` array gives accepted counts
+by process and `throttled` counts discarded calls. The `product_support` means pool each
+per-head product by its number of samples, separately for writes and for each read term.
+They describe active slots. They cannot identify visited tiles. A failed peer leaves its partner's observations visible. A null `ratio` means the
+pair cannot support a ratio. Leave a gap there. For resolved pairs `ratio` is the median of
+the within-round ratios, left over right. Values below one favor the left member.
+
+`peak_allocated_bytes` is the maximum warmed eager PyTorch allocation from the separately selected
+memory run. Capture and replay diagnostics remain under `memory`. The timing member's
+`state_bytes` counts only physical retained storage in its inventory, excluding reset snapshots.
+Use the recorded per-side inventory to distinguish benchmark-only buffers from measured state.

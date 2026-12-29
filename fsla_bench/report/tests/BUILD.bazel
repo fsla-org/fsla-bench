@@ -1,0 +1,31 @@
+"""Host fixtures for the forward table reader."""
+
+load("@bench_tree//:tree.bzl", "TRACKED")
+load("//bazel:defs.bzl", "pytest_tier", "tree_part")
+
+pytest_tier(
+    name = "test_forward",
+    visibility = ["//:__pkg__"],
+    size = "small",
+    tier = "unit",
+    candidate = False,
+    data = [
+        ":test_forward.py",
+        "//:pyproject.toml",
+        "//fsla_bench:__init__.py",
+        "//fsla_bench/measure:__init__.py",
+        "//fsla_bench/measure:forward.py",
+        "//fsla_bench/measure:groups.py",
+        "//fsla_bench/measure/tests:__init__.py",
+        "//fsla_bench/measure/tests:test_forward.py",
+        "//fsla_bench/report:__init__.py",
+        "//fsla_bench/report:forward.py",
+    ],
+    tests = ["fsla_bench/report/tests/test_forward.py"],
+)
+
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+    visibility = ["//:__pkg__"],
+)

@@ -1,0 +1,21 @@
+"""Readers of the benchmark records, separate from the measured implementations."""
+
+load("@bench_tree//:tree.bzl", "TRACKED")
+load("//bazel:defs.bzl", "bench_python", "tree_part")
+
+exports_files(
+    ["__init__.py", "forward.py"],
+    visibility = ["//fsla_bench/report/tests:__pkg__"],
+)
+
+bench_python(
+    name = "forward",
+    module = "fsla_bench.report.forward",
+    visibility = ["//:__pkg__"],
+)
+
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+    visibility = ["//:__pkg__"],
+)
