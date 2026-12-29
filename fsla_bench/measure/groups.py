@@ -242,8 +242,6 @@ def _standard(groups):
 STANDARD = _standard((
     *forward_groups(),
     *controls(),
-    attention(16, 256, 64, ("carry-dead-16x16-T16-carried-s12256", "carry-deposit-16x16-T16-s5783")),
-    attention(32, 256, 64, ("carry-dense-16x16-T32-s38382",)),
     attention(64, 256, 64, ("carry-alt-k4-16x16-T64-s45259",)),
     attention(128, 4096, 64, ("carry-dense-64x64-T128-carried-s24883",)),
     attention(256, 4096, 64, ("carry-dense-64x64-T256-sup0.25-carried-s48269", "carry-dense-64x64-T256-sup0.25-s59002",
@@ -267,8 +265,6 @@ STANDARD = _standard((
     producer("layer-dense-softmax-64x64-T512-s2", 512, 8),
     producer("layer-dense-softmax-64x64-T4096-s6", 512, 8),
     producer("layer-alt-entmax1.5-8x8x8x8-T512-g8-s3", 512, 8),
-    producer("layer-alt-entmax1.5-16x16-T128-h2-dec8-fp32-s4", 128, 2),
-    producer("layer-dense-softmax-256-T128-h2-dec8-fp32-s10", 128, 2),
     *steps("small", ("decode-dense-16x16-s7101", "decode-alt-k4-64x64-s7102", "decode-alt-k4-64x64-q2-s7102",
                     "decode-alt-k4-64x64-q4-s7102", "decode-alt-k4-64x64-dv32-s7102",
                     "decode-alt-k4-64x64-q2-dv32-s7102", "decode-alt-k4-64x64-q4-dv32-s7102",

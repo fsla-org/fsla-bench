@@ -36,7 +36,9 @@ def _session(group="decode-populated-layer-h2048-pilot", family="fa4", *, lost=(
         if not i or family == "routing":
             b.update(backend="decode" if spec.decode_steps else "prefill", seed=spec.seed, gain=spec.gain,
                      routing=json.loads(json.dumps(dataclasses.asdict(spec.routing))), prefix_source="production",
-                     terms=spec.group, slots=spec.routing.N)
+                     terms=spec.group, slots=spec.routing.N, cell_fields={"name": name},
+                     strategy=None, strategy_limits=None, segment_bounds=[[0, req["tokens"]]],
+                     head_blocks=[{"batch": [0, spec.B], "heads": [0, spec.H]}], prefix_plan=None)
         elif family == "fa4":
             b.update(backend="flash", native=True, implementation="FA4", num_splits=0, heads=16, kv_heads=4,
                      tail=[4096, 4097], state_bytes=4097 * 1024, producer="compiled_packed", static=True)
@@ -53,7 +55,7 @@ def _session(group="decode-populated-layer-h2048-pilot", family="fa4", *, lost=(
         assert settled([s["gpu_ms"] for s in samples], noise_history(samples))
         output["members"].append({"id": side, "owner": owner, "cell": name, "status": "ok", "built": b,
                                   "pooled": pooled(samples, 2), "settled": True})
-        path = {k: b[k] for k in ("scope", "backend", "segments", "dtype", "retained", "context", "tokens")}
+        path = forward._path(owner, b)
         evidence.append({"status": "passed", "digest": "sha", "owner": owner, "path": path, "target": "test",
                          "oracle_revision": "oracle1", "rule": "fixture", "cases": [name], "exact_checks": True,
                          "errors": {k: {"passed": True, "nonfinite": 0, "max_abs": 0, "error_sq": 0, "reference_sq": 1}
@@ -110,6 +112,17 @@ class Forward(unittest.TestCase):
                   "complete": True, "expected_cases": ["row"]}
         with self.assertRaisesRegex(ValueError, "representative"):
             forward._binding(select, output, report, "r", "c")
+        case["built"]["fixture"] = "seeded"
+        binding = forward._binding(select, output, report, "r", "c")
+        self.assertEqual(binding["status"], "passed")
+        for field, value in (("head_blocks", []), ("prefix_plan", {"strategy": "TokenFirst"})):
+            case["built"][field] = value
+            with self.assertRaisesRegex(ValueError, "traversal"):
+                forward._binding(select, output, report, "r", "c")
+            case["built"][field] = member["built"][field]
+            changed = dict(member, built=dict(member["built"], **{field: value}))
+            self.assertEqual(forward._evidence(changed, "sha", [binding]), "unverified")
+        case["built"]["fixture"] = "controlled"
         select.update(coverage="representative", reason="same path", size_checks=["dimensions"])
         self.assertEqual(forward._binding(select, output, report, "r", "c")["status"], "passed")
         case["built"]["execution"] = "eager"

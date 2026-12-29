@@ -128,6 +128,14 @@ _STORES = {
 _PATH = ("scope", "backend", "segments", "dtype", "retained", "context", "tokens")
 
 
+def _path(owner, built):
+    """Include the actual prefill and prefix traversal in the identity reused across timing sessions."""
+    keys = _PATH
+    if owner.startswith("@candidate"):
+        keys += ("cell_fields", "strategy", "strategy_limits", "segment_bounds", "head_blocks", "prefix_plan")
+    return {key: built[key] for key in keys}
+
+
 def _blob(repository, revision, path):
     result = subprocess.run(["git", "--no-replace-objects", "-C", str(repository), "cat-file", "blob",
                              f"{revision}:{path}"], capture_output=True, check=True)
@@ -176,8 +184,10 @@ def _binding(selection, output, report, revision, commit):
             raise ValueError("FSLA validation must exercise replay")
         if coverage == "exact" and tested.get("fixture") != "seeded":
             raise ValueError("controlled inputs are representative evidence only")
-        if coverage == "exact" and (built["cell_fields"] != tested["cell"] or built.get("segment_count") != 1):
-            raise ValueError("exact FSLA coverage needs the same cell and traversal")
+        if coverage == "exact":
+            expected = _path(owner, built)
+            if any(k not in tested or tested[k] != v for k, v in expected.items()):
+                raise ValueError("exact FSLA coverage needs the same cell and traversal")
         target = "//measure/tests:test_forward_oracle_device"
     else:
         target = "//fsla_bench/measure/tests:" + ("test_linear_device" if family == "fla" else "test_forward_attention_kernel")
@@ -203,7 +213,7 @@ def _binding(selection, output, report, revision, commit):
         status = "failed"
     elif any(r["status"] != "passed" or r["rule"] != row["rule"] for r in selected.values()):
         status = "incomplete"
-    return {"owner": owner, "path": {k: built[k] for k in _PATH}, "digest": bundle["digest"], "target": target,
+    return {"owner": owner, "path": _path(owner, built), "digest": bundle["digest"], "target": target,
             "run": selection["run"], "artifact": _STORES[family], "results_commit": revision, "oracle_revision": commit,
             "coverage": coverage, "reason": selection.get("reason"), "size_checks": selection.get("size_checks"),
             "cases": list(selected), "errors": {k: v for r in selected.values() for k, v in r["errors"].items()},
@@ -224,7 +234,7 @@ def load_evidence(repository, manifest, output):
 def _evidence(member, digest, evidence):
     """Validation is reusable across sessions of the same bundle, owner and realized execution path."""
     built = member["built"]
-    path = {k: built[k] for k in _PATH}
+    path = _path(member["owner"], built)
     matches = [e for e in evidence if e.get("owner") == member["owner"] and e.get("digest") == digest
                and e.get("path") == path]
     if not digest or len(matches) != 1:

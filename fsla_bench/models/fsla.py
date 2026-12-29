@@ -5,7 +5,7 @@ side's activation (`fsla.softmax()`, `fsla.entmax(alpha)`) and the read side's, 
 write side's routing on that level (one solve). A CELL is a wiring at a state count N: every level's width (the uniform
 factorization b**D = N unless widths are given) and the route projection's `bias`, declared as one
 `fsla.Routing(topology=widths, write=fsla.RoutingTerm(...), read=(fsla.RoutingTerm(...),), bias=...)` with one read
-term: the routing `fsla.FSLA`'s v1 layer takes, beside hidden_size, num_heads, d_v and layer_idx. Each term's gain is
+term: the routing `fsla.FSLA`'s v1 layer takes, beside hidden_size, num_heads and d_v. FLA owns layer_idx. Each term's gain is
 fsla's default (on where every activation of the term is scale-free, which every wiring's are).
 Every bench builds a cell one way -- `mixer_config` for
 zoology's MQAR model, `layer` for a bare fla layer -- and reads the logical state dimensions from the built layer
