@@ -12,10 +12,15 @@ from pathlib import Path
 
 from fsla_bench.measure import forward
 
-PINS = ("results_commit", "candidate", "baseline", "bench")
+REVISIONS = ("candidate", "baseline", "bench")
+PINS = ("results_commit", *REVISIONS)
 SIDES = ("left", "right")
 SELECTORS = ("group", *SIDES)
 METADATA = ("key", "column", "section")
+
+
+def _full_commits(pins):
+    return all(isinstance(value, str) and re.fullmatch("[0-9a-f]{40}", value) for value in pins.values())
 
 
 def _identity(owner, bundle, pins):
@@ -105,7 +110,7 @@ def _support(built):
 
 
 def _observed(req, point, repository, pins, session):
-    record, output, bundles = session(req["target"], point["run"])
+    record, output, bundles = session(req["target"], point["run"], **pins)
     selections = point["records"]
     _unique((s["owner"] for s in selections), "validation owner")
     if any(s["owner"] not in (req["left"], req["right"]) for s in selections):
@@ -118,7 +123,7 @@ def _observed(req, point, repository, pins, session):
     memory_run = point.get("memory_run")
     calls = None
     if memory_run is not None:
-        _, memory, identities = session(req["memory_target"], memory_run)
+        _, memory, identities = session(req["memory_target"], memory_run, **pins)
         for side in SIDES:
             owner = req[side]
             if identities[owner] != bundles[owner]:
@@ -170,7 +175,7 @@ def export(selection: bytes, repository: Path | None = None) -> dict:
     pins = {k: spec[k] for k in PINS}
     observed = any("reason" not in p for p in points)
     pinned = observed or any(value is not None for value in pins.values())
-    if pinned and any(not isinstance(value, str) or not re.fullmatch("[0-9a-f]{40}", value) for value in pins.values()):
+    if pinned and not _full_commits(pins):
         raise ValueError("expected full commit pins")
     if observed and repository is None:
         raise ValueError("measured rows require --results")
@@ -183,8 +188,9 @@ def export(selection: bytes, repository: Path | None = None) -> dict:
     roster = {selector(req): req for req in forward.requests()}
 
     @lru_cache(maxsize=2)
-    def session(target, run):
-        return _session(repository, pins, target, run)
+    def session(target, run, **selected):
+        # The cache key includes the expected revisions even for two pairs from the same session.
+        return _session(repository, selected, target, run)
 
     rows = []
     for point in sorted(points, key=selector):
@@ -195,11 +201,19 @@ def export(selection: bytes, repository: Path | None = None) -> dict:
         extra = set(point) - set(SELECTORS) - set(METADATA)
         if extra == {"reason"}:
             row = _gap(req, point["reason"])
-        elif extra in ({"run", "records"}, {"run", "memory_run", "records"}):
+        elif extra - {"revisions"} in ({"run", "records"}, {"run", "memory_run", "records"}):
+            selected = pins
+            if "revisions" in point:
+                revisions = point["revisions"]
+                if not isinstance(revisions, dict) or set(revisions) != set(REVISIONS) or not _full_commits(revisions):
+                    raise ValueError(f"{key}: revisions must supply full candidate, baseline and bench commits")
+                selected = pins | revisions
             try:
-                row = _observed(req, point, repository, pins, session)
+                row = _observed(req, point, repository, selected, session)
             except (KeyError, TypeError, ValueError, subprocess.CalledProcessError) as exc:
                 raise ValueError(f"{key}: {exc}") from exc
+            if "revisions" in point:
+                row["revisions"] = point["revisions"]
         else:
             raise ValueError(f"{key}: select a run and records, or supply only a reason")
         row.update({k: point[k] for k in METADATA if k in point})

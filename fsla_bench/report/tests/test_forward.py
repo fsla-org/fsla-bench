@@ -210,6 +210,52 @@ def test_other_revision_never_enters_table(fixture, pin):
         _row(selection)
 
 
+def test_explicit_replacement_keeps_table_pins_and_all_observations(fixture):
+    selection, *_ = fixture
+    inherited = _row(selection)
+    assert "revisions" not in inherited
+    revisions = {k: PINS[k] for k in ("candidate", "baseline", "bench")}
+    selection.update(candidate="1" * 40, baseline="2" * 40, bench="3" * 40)
+    selection["rows"][0]["revisions"] = revisions
+    table = export(json.dumps(selection).encode(), Path("results"))
+    assert all(table[k] == selection[k] for k in PINS)
+    assert table["rows"] == [dict(inherited, revisions=revisions)]
+
+
+@pytest.mark.parametrize("role", ["candidate", "baseline", "bench"])
+def test_replacement_cannot_reuse_default_revision_for_one_role(fixture, role):
+    selection, *_ = fixture
+    revisions = {k: PINS[k] for k in ("candidate", "baseline", "bench")}
+    selection["rows"][0]["revisions"] = revisions
+    revisions[role] = "f" * 40
+    with pytest.raises(ValueError, match=f"wrong {role} revision"):
+        _row(selection)
+
+
+@pytest.mark.parametrize("invalid", [None, {}, {"candidate": "a" * 40}, PINS,
+                                     {"candidate": "ABC", "baseline": "b" * 40, "bench": "c" * 40}])
+def test_replacement_requires_all_three_code_pins_and_no_results_pin(fixture, invalid):
+    selection, *_ = fixture
+    selection["rows"][0]["revisions"] = invalid
+    with pytest.raises(ValueError, match="revisions"):
+        _row(selection)
+
+
+def test_replacement_checks_numerical_and_memory_revisions(fixture):
+    selection, _, memory, reports = fixture
+    point = selection["rows"][0]
+    point["revisions"] = {k: PINS[k] for k in ("candidate", "baseline", "bench")}
+    selection["bench"] = "f" * 40
+    stamp, = reports[1][0]["provenance"]["checkouts"].values()
+    stamp["git_sha"] = selection["bench"]
+    with pytest.raises(ValueError, match="numerical revision"):
+        _row(selection)
+    stamp["git_sha"] = PINS["bench"]
+    memory["bundles"][point["right"]]["stamp"]["git_sha"] = selection["bench"]
+    with pytest.raises(ValueError, match="bundle"):
+        _row(selection)
+
+
 def test_wrong_numerical_commit_and_bundle(fixture):
     selection, _, _, reports = fixture
     record, data = reports[0]

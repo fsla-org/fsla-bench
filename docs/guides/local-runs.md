@@ -75,6 +75,11 @@ checkout independently when recording the command.
 * Select the timing `run`, optional `memory_run` and a `records` array of evidence selectors as
   described in the [session specification](../specs/measure/sessions.md#forward-comparisons).
   Include one selector per validated owner. The results commit applies to every input.
+* A measured point can select a different set of code revisions by including a `revisions`
+  object with exactly three full lowercase commit hashes, `candidate`, `baseline` and `bench`.
+  That set applies to the entire comparison, including both members, the memory run and the
+  numerical evidence. The table includes the object only on rows where the selection supplied
+  it. All other rows use the top-level pins. Choose the run explicitly in either case.
 * For an unmeasured point, replace the run and evidence fields with a nonempty `reason`.
   A roster consisting entirely of such gaps may use four null pins and omit `--results`.
   Repeated keys, repeated pairs, unknown requests, mismatched revisions and conflicting joins
