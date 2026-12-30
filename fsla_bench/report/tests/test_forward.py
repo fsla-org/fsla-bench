@@ -49,7 +49,7 @@ def fixture(monkeypatch, request):
 
     monkeypatch.setattr(forward, "_blob", blob)
     entries, stamps, reports = [], {}, []
-    memory = {"session": req["memory_target"], "machine": output["machine"], "run": MEMORY, "calls": 2,
+    memory = {"session": req["memory_target"], "machine": output["machine"], "run": MEMORY, "calls": 5,
               "protocol": forward.MEMORY_PROTOCOL, "rows": [], "bundles": {}}
     for i, member in enumerate(output["members"]):
         owner, built = member["owner"], member["built"]
@@ -66,8 +66,9 @@ def fixture(monkeypatch, request):
         output["bundles"][owner] = dict(bundle, stamp=stamp)
         memory["rows"].append({"owner": owner, "cell": member["cell"], "built": deepcopy(built), "status": "ok",
                                "protocol": forward.MEMORY_PROTOCOL, "graph_status": "failed", "peak_allocated_bytes": 90 << 20,
-                               "eager": [{"peak": {"allocated": n << 20}} for n in (80, 90)]})
-        entries.append({"owner": owner, "cells": [{"name": member["cell"]}], "bundle": bundle})
+                               "eager": [{"peak": {"allocated": n << 20}} for n in (80, 87, 90, 85, 84)]})
+        memory["rows"][-1]["executor"] = member["executor"]
+        entries.append(dict(record["semantics"]["entries"][i], bundle=bundle))
         run = f"20261101T000000Z-{family}-{i}"
         label = forward._STORES[family]
         source = "//" + label.split("//")[1].replace(":store_", ":")
@@ -537,3 +538,161 @@ def test_one_worker_cannot_meet_the_other_workers_minimum(independent):
     row = _row(selection)
     assert row["ratio"] is None and row["left"]["status"] == "insufficient samples"
     assert row["right"]["status"] == "ok" and row["left"]["peak_allocated_bytes"] > 0
+
+
+@pytest.fixture
+def split(fixture, monkeypatch):
+    """Give each owner an immutable timing and memory label in addition to the original group."""
+    selection, grouped, _, reports = fixture
+    point, = selection["rows"]
+    sources = point["sources"] = {}
+    results = Path("results")
+    base = PINS["results_commit"]
+    stored = {}
+    original = forward._blob
+
+    def blob(repo, revision, path):
+        if path in stored:
+            assert repo == results and revision == base
+            return deepcopy(stored[path])
+        return original(repo, revision, path)
+
+    snapshots = {}
+    # A replacement B200 may have a different UUID but has the same environment contract.
+    for key, data_key, target in (("run", "members", grouped["session"]),
+                                  ("memory_run", "rows", grouped["session"].replace(":session.", ":memory."))):
+        original_run = point.pop(key)
+        label = "@fsla_bench" + target
+        folder = Path("records") / forward.label_path(label)
+        for side in ("left", "right"):
+            owner = point[side]
+            targets = forward.member_targets(owner)
+            actual = targets["target" if key == "run" else "memory_target"]
+            stamp = {"git_sha": PINS["candidate" if side == "left" else "bench"]}
+            src = sources.setdefault(side, {})
+            run = src[key] = original_run + "-" + side
+            envelope = original(results, base, folder / f"{original_run}.json")
+            output = original(results, base, folder / envelope["output"])
+            output.update(run=run, session=actual, bundles={owner: output["bundles"][owner]})
+            output[data_key] = [m for m in output[data_key] if m["owner"] == owner]
+            semantics = dict(envelope["semantics"], session=actual, machine=output["machine"])
+            semantics["entries"] = [e for e in semantics["entries"] if e["owner"] == owner]
+            record = _record("@fsla_bench" + actual, run, semantics, {owner: stamp})
+            if key == "run":
+                record["provenance"]["box"] = output["box"] = side + "-gpu"
+                _observations(output)
+            root = Path("records") / forward.label_path(record["label"])
+            stored[root / (run + ".json")] = record
+            stored[root / record["output"]] = output
+            snapshots[side, key] = record, output
+    monkeypatch.setattr(forward, "_blob", blob)
+    return selection, snapshots, reports
+
+
+def test_join_two_single_owner_runs_and_separate_memory(split):
+    selection, _, _ = split
+    row = _row(selection)
+    assert row["speedup"] == 2.0 and row["run"] is row["memory_run"] is None
+    for side in ("left", "right"):
+        member = row[side]
+        assert member["source"]["run"] == RUN + "-" + side
+        assert member["memory"]["run"] == MEMORY + "-" + side
+        assert member["source"]["box"] == side + "-gpu"
+        assert member["source"]["clock"]["locked"] is False
+        assert len(member["workers"]) == 2 and member["peak_allocated_bytes"] == 90 << 20
+
+
+def test_reuse_reference_from_a_group_with_another_candidate(split):
+    selection, snapshots, reports = split
+    point, = selection["rows"]
+    # Pick the old group for the peer. Its FSLA stamp is irrelevant to the selected reference.
+    req = next(r for r in forward.requests() if r["group"] == point["group"])
+    point["sources"]["right"] = {"run": RUN, "target": req["target"], "memory_run": MEMORY,
+                                 "memory_target": req["memory_target"]}
+    for key in ("run", "memory_run"):
+        record, data = snapshots["left", key]
+        record["provenance"]["checkouts"][point["left"]]["git_sha"] = "f" * 40
+        data["bundles"][point["left"]]["stamp"]["git_sha"] = "f" * 40
+    evidence = reports[0][0]
+    next(iter(evidence["provenance"]["checkouts"].values()))["git_sha"] = selection["candidate"] = "f" * 40
+    row = _row(selection)
+    assert row["speedup"] == 2 and row["right"]["source"]["run"] == RUN
+    assert row["left"]["bundle"]["git_sha"] == "f" * 40
+
+
+@pytest.mark.parametrize("field", ["driver", "compute_cap", "name"])
+def test_split_sessions_require_a_matching_platform(split, field):
+    selection, snapshots, _ = split
+    for key in ("run", "memory_run"):
+        record, data = snapshots["right", key]
+        data["machine"]["devices"][0][field] += "x"
+        record["key"] = forward.key(record["semantics"])
+    row = _row(selection)
+    assert row["status"] == "device or driver mismatch" and row["ratio"] is None
+    assert all(row[s]["gpu_ms"] > 0 for s in ("left", "right"))
+
+
+def test_reference_only_diagnostic_and_later_completion(split):
+    selection, _, _ = split
+    point, = selection["rows"]
+    point["sources"]["left"] = {"reason": "candidate unavailable"}
+    point["records"].pop(0)
+    row = _row(selection)
+    assert row["status"] == "missing" and row["ratio"] is None
+    assert row["left"]["reason"] == "candidate unavailable"
+    assert row["right"]["status"] == "ok" and row["right"]["gpu_ms"] == 12
+
+
+def test_split_must_validate_the_selected_member(split):
+    selection, snapshots, reports = split
+    _, output = snapshots["right", "run"]
+    output["clock"]["locked"] = True
+    assert _row(selection)["ratio"] is None
+    output["clock"]["locked"] = False
+    reports[1][1]["bundle"]["environment"] = "different build"
+    with pytest.raises(ValueError, match="implementation"):
+        _row(selection)
+
+
+def test_single_member_collection_rejects_extra_members(split):
+    selection, snapshots, _ = split
+    _, output = snapshots["right", "run"]
+    output["members"].append(deepcopy(output["members"][0]))
+    with pytest.raises(ValueError, match="roster"):
+        _row(selection)
+
+
+def test_split_rejects_short_memory_protocol_even_with_consistent_envelope(split):
+    selection, snapshots, _ = split
+    record, output = snapshots["right", "memory_run"]
+    record["semantics"]["calls"] = output["calls"] = 4
+    output["rows"][0]["eager"].pop()
+    record["key"] = forward.key(record["semantics"])
+    with pytest.raises(ValueError, match="five calls"):
+        _row(selection)
+
+
+def test_split_rejects_unregistered_target_before_reading(split):
+    selection, *_ = split
+    selection["rows"][0]["sources"]["right"]["target"] = "//measure:reference_session.unknown"
+    with pytest.raises(ValueError, match="does not collect"):
+        _row(selection)
+
+
+def test_changed_draw_implementation_cannot_supply_a_comparison(split):
+    selection, snapshots, _ = split
+    for key in ("run", "memory_run"):
+        record, _ = snapshots["right", key]
+        record["semantics"]["entries"][0]["cells"][0]["draw"] = "9" * 64
+        record["key"] = forward.key(record["semantics"])
+    row = _row(selection)
+    assert row["ratio"] is None and row["status"] == "draw implementation mismatch"
+
+
+def test_independent_entry_must_match_its_registered_parameters(split):
+    selection, snapshots, _ = split
+    record, _ = snapshots["right", "run"]
+    record["semantics"]["entries"][0]["params"]["native"] = 0
+    record["key"] = forward.key(record["semantics"])
+    with pytest.raises(ValueError, match="workload declaration"):
+        _row(selection)

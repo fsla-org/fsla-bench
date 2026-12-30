@@ -51,6 +51,27 @@ sessions(
     workspace = module_name(),
 )
 
+# Collect either side independently, with one label per distinct configuration.
+sessions(
+    name = "candidate_session",
+    workspace = module_name(),
+)
+
+memory(
+    name = "candidate_memory",
+    workspace = module_name(),
+)
+
+sessions(
+    name = "reference_session",
+    workspace = module_name(),
+)
+
+memory(
+    name = "reference_memory",
+    workspace = module_name(),
+)
+
 #: the gate groups' session programs
 gate_sessions(name = "sessions")
 

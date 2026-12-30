@@ -42,11 +42,14 @@ def _unique(values, what):
         seen.add(value)
 
 
-def _session(repository, pins, target, run):
+def _session(repository, pins, target, run, selected=None):
     record, output = forward.load_session(repository, pins["results_commit"], target, run)
-    memory = target.startswith(("//measure:memory.", forward.PAPER_MEMORY))
+    memory = target.startswith(("//measure:memory.", forward.PAPER_MEMORY,
+                                "//measure:candidate_memory.", "//measure:reference_memory."))
     if memory != (record["semantics"].get("mode") == "memory"):
         raise ValueError("wrong session mode")
+    if memory and output["calls"] != 5:
+        raise ValueError("memory protocol requires five calls per phase")
     owners = [entry["owner"] for entry in record["semantics"]["entries"]]
     _unique(owners, "entry")
     for entry in record["semantics"]["entries"]:
@@ -58,7 +61,10 @@ def _session(repository, pins, target, run):
         ids = {m["id"] for m in members}
         if any(sample["member"] not in ids for sample in output["samples"]):
             raise ValueError("unknown sample member")
-    identities = {owner: _identity(owner, output["bundles"][owner], pins) for owner in owners}
+    if selected is not None and selected not in owners:
+        raise ValueError(f"missing requested owner {selected}")
+    identities = {owner: _identity(owner, output["bundles"][owner], pins) for owner in owners
+                  if selected is None or owner == selected}
     return record, output, identities
 
 
@@ -110,40 +116,90 @@ def _support(built):
             "read": {str(t): weighted("read", t) for t in range(built["terms"])}}
 
 
+def _sources(req, point):
+    """Expand the original grouped selector into a source for each side."""
+    if "sources" not in point:
+        source = {"target": req["target"], "run": point["run"], "memory_target": req["memory_target"],
+                  "memory_run": point.get("memory_run")}
+        return dict.fromkeys(SIDES, source)
+    sources = point["sources"]
+    if not isinstance(sources, dict) or set(sources) != set(SIDES):
+        raise ValueError("sources must name left and right")
+    resolved = {}
+    for side, source in sources.items():
+        if not isinstance(source, dict):
+            raise ValueError(f"{side}: expected an explicit run or a reason")
+        if set(source) == {"reason"}:
+            _gap(req, source["reason"])
+            continue
+        if ("run" not in source or set(source) - {"target", "run", "memory_target", "memory_run"}
+                or ("memory_target" in source and not source.get("memory_run"))):
+            raise ValueError(f"{side}: invalid source fields")
+        resolved[side] = dict(source, target=forward.source_target(req, side, source.get("target")),
+                              memory_target=forward.source_target(req, side, source.get("memory_target"), memory=True))
+    if not resolved:
+        raise ValueError("use a row reason for a wholly missing comparison")
+    return resolved
+
+
 def _observed(req, point, repository, pins, session):
-    record, output, bundles = session(req["target"], point["run"], **pins)
+    selectors = _sources(req, point)
+    split = "sources" in point
     selections = point["records"]
     _unique((s["owner"] for s in selections), "validation owner")
-    if any(s["owner"] not in (req["left"], req["right"]) for s in selections):
+    if any(s["owner"] not in {req[k] for k in selectors} for s in selections):
         raise ValueError("evidence outside this pair")
-    evidence = forward.load_evidence(repository, {"results_commit": pins["results_commit"], "records": selections}, output)
-    for binding in evidence:
-        if binding["oracle_revision"] != bundles[binding["owner"]]["git_sha"]:
-            raise ValueError("wrong numerical revision")
-    row = forward.compare(req, record, output, evidence)
-    if any(row[side]["status"] == "workload mismatch" for side in SIDES):
-        raise ValueError("workload mismatch")
-    memory_run = point.get("memory_run")
-    calls = None
-    if memory_run is not None:
-        _, memory, identities = session(req["memory_target"], memory_run, **pins)
-        for side in SIDES:
-            owner = req[side]
-            if identities[owner] != bundles[owner]:
-                raise ValueError("memory bundle differs from timing")
-        forward.attach_memory(row, memory)
-        calls = memory["calls"]
-    row.update(memory_run=memory_run, clock=output["clock"], timer=record["semantics"]["timer"],
-               sampling=output["sampling"], session_seed=output.get("seed"), trace=output["trace"],
-               reason=None if row["status"] == "ok" else row["status"])
-    for side in SIDES:
-        member = row[side]
+    identities, sources = {}, {}
+    for side, source in selectors.items():
         owner = req[side]
-        if member["status"] in ("ambiguous match", "workload mismatch"):
-            raise ValueError(f"{owner}: {member['status']}")
+        record, output, bundles = session(source["target"], source["run"], owner if split else None, **pins)
+        identities[side] = bundles[owner]
+        evidence = forward.load_evidence(repository, {"results_commit": pins["results_commit"],
+                                         "records": [s for s in selections if s["owner"] == owner]}, output)
+        if any(binding["oracle_revision"] != bundles[owner]["git_sha"] for binding in evidence):
+            raise ValueError("wrong numerical revision")
+        sources[side] = record, output, evidence
+
+    if split:
+        row = forward.compare_members(req, sources)
+        row.update(run=None, memory_run=None, protocol=forward.INDEPENDENT)
+    else:
+        record, output, _ = sources["left"]
+        evidence = {e["owner"]: e for _, _, rows in sources.values() for e in rows}
+        row = forward.compare(req, record, output, list(evidence.values()))
+        row.update(memory_run=point.get("memory_run"), clock=output["clock"], timer=record["semantics"]["timer"],
+                   sampling=output["sampling"], session_seed=output.get("seed"), trace=output["trace"])
+    row["reason"] = None if row["status"] == "ok" else row["status"]
+    for side in sources:
+        if row[side]["status"] in ("ambiguous match", "workload mismatch"):
+            raise ValueError(f"{req[side]}: {row[side]['status']}")
+    for side in SIDES:
+        if side not in sources:
+            row[side] = _gap(req, point["sources"][side]["reason"])[side]
+            continue
+        record, output, evidence = sources[side]
+        member = row[side]
+        owner, selector = req[side], selectors[side]
+        calls = None
+        if split:
+            entry = forward.source_entry(req, side, record, output)
+            member["source"] = dict(selector, entry=entry, box=output["box"], devices=output["machine"]["devices"],
+                                    clock=output["clock"], timer=record["semantics"]["timer"],
+                                    sampling=output["sampling"], session_seed=output["seed"], exit=output["exit"],
+                                    attempts_per_round=output["reps"], stopping=output["stopping"])
+        if selector.get("memory_run") is not None:
+            mem_record, memory, bundles = session(selector["memory_target"], selector["memory_run"],
+                                                  owner if split else None, **pins)
+            if identities[side] != bundles[owner]:
+                raise ValueError("memory bundle differs from timing")
+            if split and forward.source_entry(req, side, mem_record, memory) != entry:
+                raise ValueError("memory entry differs from timing")
+            if split or side == "left":
+                forward.attach_memory(row, memory, side_only=side if split else None)
+            calls = memory["calls"]
         measurement = member.setdefault("memory", None)
         source = next((m for m in output["members"] if m["owner"] == owner), {})
-        member.update(bundle=bundles[owner], samples=sum(s["member"] == member.get("id") for s in output["samples"]),
+        member.update(bundle=identities[side], samples=sum(s["member"] == member.get("id") for s in output["samples"]),
                       throttled=source.get("throttled", 0), reason=None, state_bytes=None,
                       peak_allocated_bytes=_memory_peak(measurement, calls))
         if measurement and measurement["status"] == "unmatched" and "built" in member:
@@ -193,9 +249,9 @@ def export(selection: bytes, repository: Path | None = None) -> dict:
     roster = {selector(req): req for req in forward.requests(collection)}
 
     @lru_cache(maxsize=2)
-    def session(target, run, **selected):
+    def session(target, run, owner, **selected):
         # The cache key includes the expected revisions even for two pairs from the same session.
-        return _session(repository, selected, target, run)
+        return _session(repository, selected, target, run, owner)
 
     rows = []
     for point in sorted(points, key=selector):
@@ -206,7 +262,7 @@ def export(selection: bytes, repository: Path | None = None) -> dict:
         extra = set(point) - set(SELECTORS) - set(METADATA)
         if extra == {"reason"}:
             row = _gap(req, point["reason"])
-        elif extra - {"revisions"} in ({"run", "records"}, {"run", "memory_run", "records"}):
+        elif extra - {"revisions"} in ({"run", "records"}, {"run", "memory_run", "records"}, {"sources", "records"}):
             selected = pins
             if "revisions" in point:
                 revisions = point["revisions"]
@@ -220,7 +276,7 @@ def export(selection: bytes, repository: Path | None = None) -> dict:
             if "revisions" in point:
                 row["revisions"] = point["revisions"]
         else:
-            raise ValueError(f"{key}: select a run and records, or supply only a reason")
+            raise ValueError(f"{key}: select sources and records, or supply only a reason")
         row.update({k: point[k] for k in METADATA if k in point})
         rows.append(row)
     return dict(schema="forward-table/v2", policy=forward.PAPER_POLICY,

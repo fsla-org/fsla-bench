@@ -41,7 +41,8 @@ class Sessions(unittest.TestCase):
         programs = {p.name.removesuffix(".program.session.json"): json.loads(p.read_text()) for p in paths}
         families = {"paper_session": groups.PAPER, "paper_memory": groups.PAPER, "pilot_session": groups.PILOT}
         expected = {f"{kind}.{name}" for kind, roster in families.items() for name in roster}
-        self.assertEqual(set(programs), expected | {"session." + name for name in groups.GATE})
+        singles = {name for name in programs if name.startswith(("candidate_", "reference_"))}
+        self.assertEqual(set(programs) - singles, expected | {"session." + name for name in groups.GATE})
         targets = {label.rpartition(":")[2] for label in self.labels}
         self.assertEqual({t for t in targets if t.startswith(("paper_", "pilot_"))}, expected)
         for target in sorted(expected):
@@ -64,6 +65,31 @@ class Sessions(unittest.TestCase):
                     self.assertEqual(manifest["processes_per_member"], 2)
                     self.assertEqual((manifest["rounds"], manifest["reps"]), (8, 3 if kind == "pilot_session" else 11))
                     self.assertEqual((manifest["first_round"], manifest["warmup"], manifest["stopping"]), (0, 10, "stdrel"))
+                    self.assertEqual((manifest["clock"], manifest["trace"]), (None, []))
+
+        # Every distinct owner has exactly one timing and one memory program, even at shared centres.
+        expected_singles = {}
+        for name in groups.PAPER:
+            for entry in programs["paper_session." + name]["entries"]:
+                role = "candidate" if entry.rsplit("+", 1)[-1].startswith("candidate/") else "reference"
+                key = entry.rsplit("/", 1)[-1].removesuffix(".entry.json")
+                for mode in ("session", "memory"):
+                    target = f"{role}_{mode}.{key}"
+                    expected_singles[target] = entry
+        self.assertEqual(singles, set(expected_singles))
+        self.assertEqual({t for t in targets if t.startswith(("candidate_", "reference_"))}, singles)
+        for target, entry in expected_singles.items():
+            manifest = programs[target]
+            with self.subTest(target=target):
+                self.assertEqual(manifest["entries"], [entry])
+                self.assertEqual(manifest["session"], "//measure:" + target)
+                self.assertEqual(manifest["label"], "@fsla_bench//measure:" + target)
+                self.assertNotIn("baseline/", entry)
+                if "_memory." in target:
+                    self.assertEqual((manifest["mode"], manifest["calls"]), ("memory", 5))
+                else:
+                    self.assertEqual((manifest["mode"], manifest["processes_per_member"]), ("session", 2))
+                    self.assertEqual((manifest["rounds"], manifest["reps"]), (8, 11))
                     self.assertEqual((manifest["clock"], manifest["trace"]), (None, []))
 
     def test_collection_eligibility(self):

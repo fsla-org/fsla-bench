@@ -20,7 +20,8 @@ reference (`attention.py`); it defines no measurement of fsla's.
 
 ### The bundles
 
-A cross-commit comparison times both commits independently in one session.
+A cross-commit comparison uses independently timed configurations. A group schedules
+configurations together for convenience. The reader can also join independent records.
 `MODULE.bazel` names two BUNDLES (fsla-devtools' `bundle` tag): `candidate`, the fsla checkout a run names
 (`--repo_env=FSLA_CANDIDATE=PATH`: a module names no machine path), built in place with the machine's fsla-devtools, and
 `baseline`, a commit of fsla, checked out under the machine's store and built by its own pins, which a run names when it
@@ -39,15 +40,24 @@ prefix from this table. The target prefix is part of the stored session name and
 
 | Timing target | Memory target | Members | Minimum sampling per worker |
 | --- | --- | --- | --- |
+| `candidate_session.<entry>` | `candidate_memory.<entry>` | One registered FSLA configuration | 8 rounds × 11 attempts |
+| `reference_session.<entry>` | `reference_memory.<entry>` | One registered attention reference | 8 rounds × 11 attempts |
 | `session.<group>` | `memory.<group>` | Engineering comparison with candidate, available baseline entries and requested references | 8 rounds × 11 attempts |
 | `paper_session.<group>` | `paper_memory.<group>` | Candidate and requested references or controls | 8 rounds × 11 attempts |
 | `pilot_session.<group>` | No separate memory target | Same members as the corresponding paper session | 8 rounds × 3 attempts |
+
+The single-member collections use one label per distinct entry across the paper groups. A
+configuration shared by several sweeps can supply all its comparisons. A reference collection
+issues zero FSLA device calls. Neither single-member collection schedules an older FSLA
+baseline. Loading the shared Bazel package still resolves the bundle declarations on the host.
+An all-failed session can end before storing any result. Record the gap explicitly and keep
+successful peer measurements.
 
 The `PAPER` groups are the matched forward comparisons and the gain controls defined by the group
 registry. The gain sweep times four candidate entries independently. For controlled parameter sweeps,
 keep random draws fixed wherever geometry permits. All four logit gains (1, 4, 8 and 16) use
 the same initial weights and inputs from seed 7401 in the 2,048-wide sweep. Only the routing
-projection is scaled. The paper manifest compares each gain to gain 4 in that session, including a self-comparison. Report support, mask density,
+projection is scaled. The paper manifest compares each gain to gain 4, including a self-comparison. Report support, mask density,
 execution plans and latencies separately from the centre's FA4 comparison. The `PILOT`
 subset covers the 524,288- and 1,048,576-token prompt lengths at op, projected and layer scope,
 both stateless and retaining. Prefix length and total tokens across a batch do not qualify a group.
@@ -168,7 +178,7 @@ FSLA with native FA4 at the same prefix length and includes the state or cache u
 FSLA populates state by production prefill outside timing. FA4 starts from a drawn populated KV cache. Missing prefill is a setup failure.
 Empty decode draws the token at one fixed offset with no prefix computation. Its groups have no FA peer.
 Synthetic controls preserve their declared state source. Dense and alternating comparisons share a
-seed, geometry, state source and session. The pilot selects one prefix for validation.
+seed, geometry and state source. The pilot selects one prefix for validation.
 
 An explicit FA4 `scope` uses the native causal call with automatic splits. `op` starts from ready Q, K and V.
 For a retaining call the new K and V enter the cache inside timing. `projected` includes the QKV projection and `layer` also restores
@@ -188,7 +198,8 @@ python -m fsla_bench.measure.forward "$record" --memory "$memory_record" --evide
 ```
 
 The session and optional memory arguments name the store's run JSON files. Their output paths resolve beside
-those records. Match exactly one owner and cell per side from the same run. Check the actual workload, backend,
+those records. Match exactly one owner and cell per side. For cross-run joins use the
+[selection reader](../../guides/local-runs.md#selection). Check the actual workload, backend,
 unlocked B200, untraced protocol and state policy. Each member needs an independent passing validation.
 Recompute settling from the accepted calls and their round history. Check the sampling policy,
 process assignment and unique round and repetition coordinates before pooling. Timing and memory
@@ -248,8 +259,9 @@ FA4 groups exercise sequence length, batch, hidden width, topology and read term
 controls isolate gain. FLA comparisons use the same number of write heads and the same state width
 per head. A whole call and a segmented experiment have distinct labels. The single-head FLA feature sweep
 uses the same normalized implementation and explicit scope. Reference-only implementation and fill
-diagnostics stay outside the forward report. A session that failed on an entire side has no
-cross-system ratio (`fsla_bench.results.comparable`). The successful members retain their own rows.
+diagnostics stay outside the forward report. The discovery filter `fsla_bench.results.comparable`
+retains a record with any successful measurement. Only a validated pair of selected members
+can establish a ratio. A peer failure does not invalidate the successful members.
 
 Each engineering session includes all matching baseline entries. Missing candidate entries fail
 analysis. A baseline that predates an arm or cell contributes only the entries it exports for the
@@ -274,7 +286,7 @@ A memory pass starts a fresh worker for each member, with five calls per measure
 replay samples and teardown. An eager result can survive a graph failure. Compare the allocated and reserved
 peaks separately. The inventory counts shared tensor backing once, including packed KV. A retained cache
 or FLA recurrence belongs to state. A preallocated cache used only between segments belongs to workspace.
-The forward report requires the same group, member, cell, bundle digest, GPU model, driver, compute capability
+The forward report requires the same member, cell, bundle digest, GPU model, driver, compute capability
 and realized workload including strategy and storage layout. Numerical diagnostics
 can differ. A matching memory record never makes an ineligible time eligible.
 
@@ -316,6 +328,15 @@ repository). The collection targets above store their own timing and memory pass
 verdicts use `store_diff.<surface>`. The store writes through `fsla_devtools.results`. Read the raw
 samples by worker index and then by round and repetition. Use the reported medians for
 independent comparisons. Both timing envelopes and outputs must declare `independent/v1`.
+
+For separately selected members, bind each source by its actual owner, cell, executor,
+parameters, draw code, measured implementation revision, bundle digest, dependency environment
+and passing numerical evidence. Require the same draw implementation, sampling protocol,
+GPU model, compute capability and driver across runs. Keep both physical GPU identities
+and measured clocks. Treat mismatches as diagnostics without a speedup. A changed candidate
+alone does not invalidate a measured reference from an earlier group. Its own timing, memory
+and validation must still describe the same implementation and workload. Choose all records
+explicitly. A missing or malformed selected artifact fails the export.
 
 ### Tests
 

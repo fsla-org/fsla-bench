@@ -61,7 +61,10 @@ For a reader without the build environment, put this checkout and the fsla-devto
 pinned in `MODULE.bazel` on the Python path. The same command-line arguments work with
 `python3 -m fsla_bench.report.forward` using Python 3.10 or newer. No worker, PyTorch or GPU is
 needed for this direct read. Run `python3 -m fsla_bench.measure.forward --manifest` to list the
-registered pairs.
+registered pairs. Use `--members reference` or `--members candidate` to list one timing
+and memory target per distinct configuration, or `--members all` for both lists. Each
+entry includes the groups that can reuse it. The reference list schedules no FSLA device
+calls. These commands only list labels.
 
 ### Selection
 
@@ -73,16 +76,16 @@ checkout independently when recording the command.
 The default collection is `regression`. For a baseline-free roster use
 `python3 -m fsla_bench.measure.forward --manifest --collection paper` or select `pilot` for
 the reduced long-prompt experiment. Set the matching top-level `collection` in the selection
-and omit `baseline` throughout, including from row revisions. The report binds all declared
-owners to their respective revisions, including failed peers, and rejects an incomplete roster.
+and omit `baseline` throughout, including from row revisions. The report checks each
+declared roster and binds selected members to their respective revisions.
 The timing records must declare `independent/v1` in both the output and the stored semantics.
 Both collections use `paper_memory` for an explicitly selected matching memory pass.
 The paper manifest includes candidate-only gain sweeps. Each sweep compares gains 1, 4, 8
-and 16 to the same run’s gain 4. Select a single validation owner for the gain 4 self-comparison.
+and 16 to gain 4. Select a single validation owner for the gain 4 self-comparison.
 
 * Give each point a distinct `key`. Copy `group`, `left` and `right` from one manifest entry.
   The last two are member owner labels. Optional `section` and `column` fields travel with the row.
-* Select the timing `run`, optional `memory_run` and a `records` array of evidence selectors as
+* Supply `sources` for independent collection and a `records` array of evidence selectors as
   described in the [session specification](../specs/measure/sessions.md#forward-comparisons).
   Include one selector per validated owner. The results commit applies to every input.
 * A measured point can select a different set of code revisions by including a `revisions`
@@ -96,12 +99,34 @@ and 16 to the same run’s gain 4. Select a single validation owner for the gain
   fail the export. A missing or malformed selected record is an error. The reader never picks a
   replacement run.
 
+Each of `sources.left` and `sources.right` names a timing `run` and optionally a
+`memory_run`. By default the exporter reads the single-member targets listed above.
+To reuse a member collected in a group, also specify that side's exact `target` and, if
+needed, `memory_target`. The following fragment selects an independently collected
+candidate and an earlier reference that shared a session with a different candidate.
+
+```json
+{
+  "sources": {
+    "left": {"run": "20261230T120000Z-candidate", "memory_run": "20261230T121000Z-memory"},
+    "right": {"run": "20261229T120000Z-reference", "target": "//measure:paper_session.prefill-stateless-layer-h2048-t65536"}
+  }
+}
+```
+
+Replace a missing side with `{"reason": "candidate unavailable"}` and omit its evidence.
+The other member keeps its observations. The compact row form with `run` and optional
+`memory_run` still selects both sides from the original group. In that form all
+declared owners must match their pins.
+
 ### Table
 
 The `forward-table/v2` object carries the selection pins, the SHA-256 of the exact selection
 bytes in `selection_sha256` and one row per key in sorted order. Each measured row keeps the
 request, member and run IDs, bundle digests and environment hashes, validation bindings,
-actual execution plans, support observations and clocks. Use `forward-selection/v2` for
+actual execution plans, support observations and clocks. Rows selected by `sources` keep
+each side's run IDs, targets, device, clock and sampling metadata in that member's
+`source`. Shared row IDs are null. Use `forward-selection/v2` for
 independent records. Require `paper-forward/v2` in the table. A configuration's `gpu_ms`
 is the median of its two worker medians. Read each worker's calls, rounds, GPU time and
 exit separately. The reported `ratio` divides left time by right time. The `speedup`

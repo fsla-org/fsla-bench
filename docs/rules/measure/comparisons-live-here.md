@@ -16,13 +16,14 @@ Use `<scope>_<operation>_<state>` for a forward subject in every implementation.
 `projected` for input projections through attention and `layer` for public forward through output projection.
 Use `kernel_` for an isolated kernel and `prepared_` for an internal sequence. Record the implementation
 separately. Pair like workloads only. Empty or synthetic state is a control and cannot stand in for a
-populated prefix. Give each group one session and the corresponding memory pass. Diagnostics add a
-trace to a separate session.
+populated prefix. Collect independent configurations and keep each timing and memory
+source explicit. A group can schedule several configurations together. Their comparison
+does not require a shared run. Diagnostics add a trace to a separate session.
 
 ## Good
 
 ```
-`flash.<cell>`, an entry of the bench's own bundle, timed beside fsla's entries in one session
+`flash.<cell>`, an entry of the bench's own bundle, timed separately and joined by workload
 ```
 
 ## Bad

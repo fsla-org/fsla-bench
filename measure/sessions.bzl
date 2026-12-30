@@ -115,9 +115,12 @@ def _members(group):
             members += _fsla_members(group, bundle, entries, arm, expected)
     return members
 
+_SINGLE = ("candidate_session", "candidate_memory", "reference_session", "reference_memory")
+
 def _plan():
     """One roster per group, shared by its timing and memory targets. The gate reads program manifests only."""
-    programs = {kind: {} for kind in ("session", "memory", "paper_session", "paper_memory", "pilot_session")}
+    programs = {kind: {} for kind in ("session", "memory", "paper_session", "paper_memory", "pilot_session") + _SINGLE}
+    origins = {}
     for name, group in sorted(GROUPS.items()):
         members = _members(group)
         if not members:
@@ -130,11 +133,19 @@ def _plan():
             paper = [entry for entry in members if not entry.startswith("@baseline//")]
             programs["paper_session"][name] = paper
             programs["paper_memory"][name] = paper
+            # A configuration shared by several comparisons has one timing and one memory label.
+            for entry in paper:
+                role = "candidate" if entry.startswith("@candidate//") else "reference"
+                key = entry.split(":")[1]
+                for mode in ("session", "memory"):
+                    kind = role + "_" + mode
+                    programs[kind][key] = [entry]
+                    origins[(kind, key)] = group
             if group["pilot"]:
                 programs["pilot_session"][name] = paper
-    return programs
+    return programs, origins
 
-_PROGRAMS = _plan()
+_PROGRAMS, _ORIGINS = _plan()
 
 def _flash_impl(name, visibility):
     declared = {}
@@ -193,19 +204,20 @@ def _timing_timeout(group, members, paper):
 
 def _sessions_impl(name, visibility, workspace):
     for group, members in _PROGRAMS[name].items():
+        spec = _ORIGINS[(name, group)] if name in _SINGLE else GROUPS[group]
         _device_session(
             name = name + "." + group,
             entries = members,
             needs = TIMING_NEEDS,
-            timeout_s = _timing_timeout(GROUPS[group], members, name == "paper_session"),
+            timeout_s = _timing_timeout(spec, members, name == "paper_session" or name in _SINGLE),
             processes_per_member = PROCESSES,
             rounds = ROUNDS,
             reps = PILOT_REPS if name == "pilot_session" else REPS,
             actions = ACTIONS,
             workspace = workspace,
             venv = VENV,
-            trace = list(GROUPS[group]["trace"]),
-            python_headers = PYTHON_HEADERS if GROUPS[group]["jit"] else None,
+            trace = list(spec["trace"]),
+            python_headers = PYTHON_HEADERS if spec["jit"] else None,
             visibility = visibility,
         )
 
@@ -217,12 +229,13 @@ sessions = macro(
 
 def _memory_impl(name, visibility, workspace):
     for group, members in _PROGRAMS[name].items():
+        spec = _ORIGINS[(name, group)] if name in _SINGLE else GROUPS[group]
         _device_session(
             name = name + "." + group,
             entries = members,
             memory = True,
-            timeout_s = 300 if name == "paper_memory" else 1800,
-            python_headers = PYTHON_HEADERS if GROUPS[group]["jit"] else None,
+            timeout_s = 300 if name == "paper_memory" or name in _SINGLE else 1800,
+            python_headers = PYTHON_HEADERS if spec["jit"] else None,
             needs = TIMING_NEEDS,
             workspace = workspace,
             venv = VENV,
@@ -237,7 +250,7 @@ memory = macro(
 
 def _gate_sessions_impl(name, visibility):
     programs = [":session.%s.program" % group for group in GATE]
-    for kind in ("paper_session", "paper_memory", "pilot_session"):
+    for kind in ("paper_session", "paper_memory", "pilot_session") + _SINGLE:
         programs.extend([":%s.%s.program" % (kind, group) for group in _PROGRAMS[kind]])
     native.filegroup(name = name, srcs = programs, visibility = visibility)
 

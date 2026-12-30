@@ -1,4 +1,4 @@
-"""Requested forward comparisons and the reader for one stored session at a time.
+"""Requested forward comparisons and independently selected stored members.
 
 Run with --manifest to list the requests. With a session record, read its sibling output and a manifest of
 pinned validation records. No validation records means diagnostic coverage only. Never choose a different run on a miss.
@@ -13,7 +13,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from fsla_devtools.cells import cell
+from fsla_devtools.cells import cell, central
 from fsla_devtools.cells.streams import PROTOCOL as DRAW_PROTOCOL
 from fsla_devtools.compare.evidence import complete
 from fsla_devtools.results.store import FORMAT, key, label_path
@@ -38,6 +38,79 @@ from .groups import GAIN_CELLS, PAPER, PILOT, STANDARD
 COLLECTIONS = {"regression": STANDARD, "paper": PAPER, "pilot": PILOT}
 TIMING = {"regression": "//measure:session.", "paper": "//measure:paper_session.", "pilot": "//measure:pilot_session."}
 PAPER_MEMORY = "//measure:paper_memory."
+
+
+def member_targets(owner):
+    """A stored owner identifies one method, boundary, configuration and registered cell."""
+    prefix, sep, name = owner.partition(":")
+    if not sep or prefix not in ("@candidate//", "//measure") or not name:
+        raise ValueError(f"unknown measurement owner {owner}")
+    role = "candidate" if prefix == "@candidate//" else "reference"
+    return {"target": f"//measure:{role}_session.{name}", "memory_target": f"//measure:{role}_memory.{name}"}
+
+
+def _roster(group):
+    cells = group.cells[:-1] if group.forward else group.cells
+    result = {f"@candidate//:{group.arms[0]}_{name}": name for name in cells}
+    for ref, _ in group.flash_arms or group.linear_arms:
+        result[f"//measure:{ref.replace('@', '.')}.{group.cells[-1]}"] = group.cells[-1]
+    return result
+
+
+def members():
+    """Deduplicate configurations shared by workload sweeps, retaining every comparison group."""
+    entries = {}
+    for name, group in sorted(PAPER.items()):
+        for owner, spec in _roster(group).items():
+            role = "candidate" if owner.startswith("@candidate//") else "reference"
+            row = entries.setdefault(owner, dict(owner=owner, cell=spec, role=role, groups=[], **member_targets(owner)))
+            if row["cell"] != spec:
+                raise ValueError(f"conflicting cells for {owner}")
+            row["groups"].append(name)
+    return entries
+
+
+_MEMBERS = members()
+_SINGLE = {row[key]: {row["owner"]: row["cell"]} for row in _MEMBERS.values() for key in ("target", "memory_target")}
+
+
+def source_target(req, side, target=None, *, memory=False):
+    """Allow a single-member label or a registered group containing that exact owner and cell."""
+    owner = req[side]
+    key = "memory_target" if memory else "target"
+    expected = member_targets(owner)[key]
+    if target is None:
+        return expected
+    if target == expected or target == req[key]:
+        return target
+    prefix = PAPER_MEMORY if memory else TIMING["paper"]
+    if target not in {prefix + name for name in _MEMBERS[owner]["groups"]}:
+        raise ValueError(f"{side}: {target} does not collect {owner}")
+    return target
+
+
+def source_entry(req, side, record, output):
+    """Bind the selected worker to the registered workload and executor, independent of its peers."""
+    owner = req[side]
+    name = req["cell" if side == "left" else "reference_cell"]
+    entry, = [e for e in record["semantics"]["entries"] if e["owner"] == owner]
+    declared, = entry["cells"]
+    roster = output["rows"] if "rows" in output else output["members"]
+    member, = [m for m in roster if m["owner"] == owner and m["cell"] == name]
+    if owner.startswith("@candidate//"):
+        executor = "measure.provider:timed"
+        params = {"arm": req["subject"], "scope": req["scope"]}
+    else:
+        group = STANDARD[req["group"]]
+        executor = "fsla_bench.measure." + ("attention:flash" if group.flash_arms else "linear:fla_linear")
+        params, = [p for arm, p in group.flash_arms or group.linear_arms
+                   if owner == f"//measure:{arm.replace('@', '.')}.{name}"]
+    draw = declared.get("draw")
+    if (entry.get("kind") != "timed" or entry.get("params") != params or entry.get("executor") != executor
+            or member.get("executor") != executor or not isinstance(draw, str) or not re.fullmatch("[0-9a-f]{64}", draw)
+            or declared != dict(central().cell(name), draw=draw)):
+        raise ValueError(f"{owner}: workload declaration or executor mismatch")
+    return {"draw": draw, "executor": executor, "params": params}
 
 
 def _request(group, name, ref, kind, collection):
@@ -90,26 +163,28 @@ SAMPLING = {"min_calls": MIN_CALLS, "min_gpu_ms": MIN_TIME_S * 1000, "calls_inst
 
 
 def _paper_roster(record, output):
-    """Bind the complete prospective roster, including failed members and candidate-only gain controls."""
+    """Bind the prospectively declared roster even when some members failed."""
     target = output["session"]
+    expected = _SINGLE.get(target)
     for prefix, groups in ((TIMING["paper"], PAPER), (TIMING["pilot"], PILOT), (PAPER_MEMORY, PAPER)):
         if target.startswith(prefix):
             group = groups.get(target.removeprefix(prefix))
             if group is None:
                 raise ValueError("unregistered paper session")
-            cells = group.cells[:-1] if group.forward else group.cells
-            expected = {f"@candidate//:{group.arms[0]}_{name}": name for name in cells}
-            for ref, _ in group.flash_arms or group.linear_arms:
-                expected[f"//measure:{ref.replace('@', '.')}.{group.cells[-1]}"] = group.cells[-1]
-            entries = record["semantics"]["entries"]
-            members = output["rows" if prefix == PAPER_MEMORY else "members"]
-            if (len(entries) != len(expected) or len(members) != len(expected)
-                    or {e["owner"]: [c["name"] for c in e["cells"]] for e in entries} != {k: [v] for k, v in expected.items()}
-                    or {m["owner"]: m["cell"] for m in members} != expected
-                    or output["bundles"].keys() != expected.keys()
-                    or record["provenance"]["checkouts"].keys() != expected.keys()):
-                raise ValueError("unexpected paper session roster")
-            return
+            expected = _roster(group)
+            break
+    if expected is None:
+        if target.startswith(("//measure:candidate_", "//measure:reference_")):
+            raise ValueError("unregistered single-member collection")
+        return
+    entries = record["semantics"]["entries"]
+    roster = output["rows" if record["semantics"].get("mode") == "memory" else "members"]
+    if (len(entries) != len(expected) or len(roster) != len(expected)
+            or {e["owner"]: [c["name"] for c in e["cells"]] for e in entries} != {k: [v] for k, v in expected.items()}
+            or {m["owner"]: m["cell"] for m in roster} != expected
+            or output["bundles"].keys() != expected.keys()
+            or record["provenance"]["checkouts"].keys() != expected.keys()):
+        raise ValueError("unexpected paper session roster")
 
 
 def _isolated_roster(output):
@@ -153,7 +228,8 @@ def _standard(record, output):
             and semantics.get("sampling") == output.get("sampling") == SAMPLING
             and semantics.get("timer") == protocol() and semantics.get("clock") == "unlocked"
             and semantics.get("trace") == output.get("trace") == []
-            and output.get("clock", {}).get("locked") is False
+            and output.get("clock", {}).get("locked") is False and semantics.get("clock_mhz") is None
+            and output["clock"].get("declared") is None and output["clock"].get("mhz") is None
             and semantics.get("warmup") == output.get("warmup") == 10
             and output.get("instrument") == protocol()["instrument"]
             and output.get("first_round") == 0 and type(output.get("rounds")) is int
@@ -555,27 +631,52 @@ def _read(req, side, output, evidence, standard):
     return result
 
 
+def compare_members(req, sources):
+    """Validate and pool each side in its own session before computing a ratio."""
+    row = {"request": req, "ratio": None, "policy": PAPER_POLICY, "stopping_target": TARGET}
+    for side in ("left", "right"):
+        if side not in sources:
+            row[side] = {"owner": req[side], "status": "missing", "settled": None, "sampling_limited": False}
+            continue
+        record, output, evidence = sources[side]
+        source_target(req, side, output["session"])
+        row[side] = _read(req, side, output, evidence, _standard(record, output))
+    row["sampling_limited"] = row["left"]["sampling_limited"] or row["right"]["sampling_limited"]
+    for side in ("left", "right"):
+        if row[side]["status"] != "ok":
+            return dict(row, status=row[side]["status"])
+    a, b = (sources[side][1] for side in ("left", "right"))
+    if a.get("machine") != b.get("machine"):
+        return dict(row, status="device or driver mismatch")
+    devices = a.get("machine", {}).get("devices", [])
+    if len(devices) != 1 or not all(devices[0].get(k) for k in ("driver", "compute_cap")):
+        return dict(row, status="incomplete device identity")
+    draws = {source_entry(req, side, record, output)["draw"]
+             for side, (record, output, _) in sources.items()}
+    if len(draws) != 1:
+        return dict(row, status="draw implementation mismatch")
+    if req["family"] in ("routing", "gain") and (
+            a["bundles"][req["left"]]["environment"] != b["bundles"][req["right"]]["environment"]):
+        return dict(row, status="dependency environment mismatch")
+    if a.get("reps") != b.get("reps"):
+        return dict(row, status="sampling protocol mismatch")
+    return _comparison(req, row)
+
+
 def compare(req, record, output, evidence):
-    """One explicit request, with separate member eligibility even when a peer failed or the session timed out."""
+    """The compact shared-run selection resolves both sides in the same envelope."""
     if output["session"] != req["target"]:
         raise ValueError("requested target and stored session differ")
-    standard = _standard(record, output)
-    left, right = (_read(req, s, output, evidence, standard) for s in ("left", "right"))
-    row = {"request": req, "run": record["run"], "exit": output.get("exit"), "protocol": output.get("protocol"),
-           "devices": output.get("machine", {}).get("devices"), "left": left, "right": right, "ratio": None}
-    row.update(policy=PAPER_POLICY, sampling_limited=left["sampling_limited"] or right["sampling_limited"],
-               stopping_target=TARGET,
-               attempts_per_round=output.get("reps"), stopping=output.get("stopping"),
-               arms=[{"id": m.get("id"), "owner": m["owner"], "status": m["status"],
-                      "settled": m.get("settled")} for m in output["members"]])
-    return _comparison(req, row)
+    row = compare_members(req, dict.fromkeys(("left", "right"), (record, output, evidence)))
+    return dict(row, run=record["run"], exit=output.get("exit"), protocol=output.get("protocol"),
+                devices=output.get("machine", {}).get("devices"), attempts_per_round=output.get("reps"),
+                stopping=output.get("stopping"),
+                arms=[{"id": m.get("id"), "owner": m["owner"], "status": m["status"],
+                       "settled": m.get("settled")} for m in output["members"]])
 
 
 def _comparison(req, row):
     left, right = row["left"], row["right"]
-    for member in (left, right):
-        if member["status"] != "ok":
-            return dict(row, status=member["status"])
     if req["family"] == "gain" and (left["digest"] != right["digest"] or any(
             left["built"].get(k) != right["built"].get(k) for k in ("seed", "routing", "heads", "terms", "tokens"))):
         return dict(row, status="gain control mismatch")
@@ -593,16 +694,19 @@ def _workload(built):
     return {k: v for k, v in built.items() if k not in ("checks", "support")}
 
 
-def attach_memory(row, memory):
+def attach_memory(row, memory, *, side_only=None):
     """Join an explicitly selected memory pass. Never borrow another shape, scope, or checkout's allocation."""
-    if memory["session"] != row["request"]["memory_target"]:
+    if side_only is None and memory["session"] != row["request"]["memory_target"]:
         raise ValueError("wrong memory target")
+    if side_only is not None:
+        source_target(row["request"], side_only, memory["session"], memory=True)
     if memory.get("protocol") != MEMORY_PROTOCOL:
         raise ValueError("incompatible memory protocol")
-    if not row.get("devices") or row["devices"] != memory.get("machine", {}).get("devices"):
+    source = row if side_only is None else row[side_only]["source"]
+    if not source.get("devices") or source["devices"] != memory.get("machine", {}).get("devices"):
         raise ValueError("memory pass used a different device or driver")
 
-    for side in ("left", "right"):
+    for side in (("left", "right") if side_only is None else (side_only,)):
         member = row[side]
         owner = member["owner"]
         matches = [m for m in memory["rows"] if m["owner"] == owner and m["cell"] == member.get("cell")]
@@ -690,13 +794,17 @@ def _session(record, read):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", action="store_true")
+    parser.add_argument("--members", choices=("candidate", "reference", "all"),
+                        help="List deduplicated timing and memory targets, one per configuration")
     parser.add_argument("--collection", choices=COLLECTIONS, default="regression")
     parser.add_argument("--evidence", type=Path)
     parser.add_argument("--results", type=Path, help="fsla-results Git checkout")
     parser.add_argument("--memory", type=Path)
     parser.add_argument("record", type=Path, nargs="?")
     args = parser.parse_args()
-    if args.manifest:
+    if args.members:
+        rows = [r for r in _MEMBERS.values() if args.members in ("all", r["role"])]
+    elif args.manifest:
         rows = list(requests(args.collection))
     else:
         if not args.record:

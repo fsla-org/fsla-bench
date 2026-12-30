@@ -92,19 +92,19 @@ def session(*members: dict, ok: bool = True) -> dict:
 
 
 class Comparisons(unittest.TestCase):
-    """A session whose FSLA side all failed is no comparison; the members that measured stay readable alone."""
+    """An independently measured configuration remains available when every peer failed."""
 
     def test_a_member_stands_on_its_bundle_or_the_reference(self):
         self.assertEqual(side_of("@candidate//:projected_prefill_stateless_c"), "@candidate")
         self.assertEqual(side_of("@baseline//:projected_prefill_stateless_c"), "@baseline")
         self.assertEqual(side_of("//measure:flash.FA4,kv=4.qkv-L65536-dv64-h16"), "reference")
 
-    def test_a_session_whose_fsla_side_all_failed_is_no_comparison(self):
+    def test_references_remain_available_when_the_fsla_side_failed(self):
         failed = session(member("@candidate//:a", "failed"), member("@candidate//:b", "failed"),
                          member("@baseline//:a", "failed"), member("//measure:flash.x", "ok"),
                          member("//measure:flash.y", "ok"))
         self.assertEqual(unmeasured(failed), ["@baseline", "@candidate"])
-        self.assertEqual(comparable([failed]), [])
+        self.assertEqual(comparable([failed]), [failed])
         #: its reference rows are standalone rows: the session's members stay in its record
         reference = [m["status"] for m in failed["summary"]["members"] if side_of(m["owner"]) == "reference"]
         self.assertEqual(reference, ["ok", "ok"])
@@ -116,9 +116,12 @@ class Comparisons(unittest.TestCase):
         self.assertEqual(comparable([some]), [some])
         self.assertEqual(comparable([dict(some, semantics={})]), [])
 
-    def test_a_reference_that_failed_whole_is_no_comparison_either(self):
-        self.assertEqual(unmeasured(session(member("@candidate//:a", "ok"), member("//measure:linear.x", "failed"))),
-                         ["reference"])
+    def test_one_side_can_supply_an_independent_observation(self):
+        candidate = session(member("@candidate//:a", "ok"), member("//measure:linear.x", "failed"))
+        reference = session(member("//measure:linear.x", "ok"))
+        self.assertEqual(unmeasured(candidate), ["reference"])
+        self.assertEqual(comparable([candidate, reference]), [candidate, reference])
+        self.assertEqual(comparable([session(), session(member("@candidate//:a", "failed"))]), [])
         self.assertEqual(comparable([session(member("@candidate//:a", "ok"), ok=False)]), [])
 
 

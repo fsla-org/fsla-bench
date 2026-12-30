@@ -10,7 +10,7 @@ from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 
-from fsla_devtools.cells import cell
+from fsla_devtools.cells import cell, central
 from fsla_devtools.timing import session
 from fsla_devtools.timing.stopwatch import protocol
 
@@ -65,7 +65,8 @@ def _session(group="decode-populated-layer-h2048-pilot", family="fa4", *, run="a
               "sampling": dict(forward.SAMPLING), "stopping": "stdrel"}
     record = {"run": run, "label": "@fsla_bench" + req["target"],
               "semantics": dict(common, timer=protocol(), clock="unlocked", rounds=8, stopping="stdrel")}
-    output = dict(common, run=run, box="gpu", machine={"devices": [{"name": "NVIDIA B200"}]}, clock={"locked": False},
+    device = {"name": "NVIDIA B200", "driver": "600", "compute_cap": "10.0"}
+    output = dict(common, run=run, box="gpu", machine={"devices": [device]}, clock={"locked": False},
                   members=[], bundles={}, first_round=0,
                   instrument=protocol()["instrument"], warmup=10)
     record["semantics"]["warmup"] = 10
@@ -93,8 +94,18 @@ def _session(group="decode-populated-layer-h2048-pilot", family="fa4", *, run="a
             b.update(backend="chunk_linear_attn", library="fla", d_k=req["slots"], normalize=True, feature_map="elu+1")
             if group.endswith("-s1024"):
                 b.update(segments=[1024] * 64)
-        output["bundles"][owner] = {"digest": "sha"}
-        output["members"].append({"id": side, "owner": owner, "cell": name, "status": "ok", "built": b})
+        bundle = output["bundles"][owner] = {"digest": "sha", "environment": "env"}
+        if owner.startswith("@candidate"):
+            executor = "measure.provider:timed"
+            params = {"arm": req["subject"], "scope": req["scope"]}
+        else:
+            executor = "fsla_bench.measure." + ("attention:flash" if family == "fa4" else "linear:fla_linear")
+            params = (STANDARD[group].flash_arms or STANDARD[group].linear_arms)[0][1]
+        record["semantics"].setdefault("entries", []).append(
+            {"owner": owner, "cells": [dict(central().cell(name), draw="1" * 64)], "bundle": bundle,
+             "kind": "timed", "executor": executor, "params": deepcopy(params)})
+        output["members"].append({"id": side, "owner": owner, "cell": name, "status": "ok", "built": b,
+                                  "executor": executor})
         path = forward._path(owner, b)
         evidence.append({"status": "passed", "digest": "sha", "owner": owner, "path": path, "target": "test",
                          "oracle_revision": "oracle1", "rule": "fixture", "cases": [name], "exact_checks": True,
@@ -144,6 +155,22 @@ class Forward(unittest.TestCase):
         self.assertEqual({r["scope"] for r in pairs if r["group"].endswith("-pilot")}, {"op", "projected", "layer"})
         self.assertEqual({r["slots"] for r in pairs if r["family"] == "routing"}, {256, 4096, 65536, 1048576})
         self.assertEqual(len({(r["target"], r["left"], r["right"]) for r in pairs}), len(pairs))
+
+    def test_member_manifest_covers_each_distinct_paper_configuration_once(self):
+        entries = forward.members()
+        owners = set()
+        for req in requests("paper"):
+            for side, field in (("left", "cell"), ("right", "reference_cell")):
+                owner = req[side]
+                owners.add(owner)
+                entry = entries[owner]
+                self.assertEqual(entry["cell"], req[field])
+                self.assertIn(req["group"], entry["groups"])
+                self.assertEqual(forward.source_target(req, side), entry["target"])
+                self.assertEqual(forward.source_target(req, side, memory=True), entry["memory_target"])
+        self.assertEqual(owners, entries.keys())
+        self.assertEqual(len({row["target"] for row in entries.values()}), len(entries))
+        self.assertTrue(any(len(row["groups"]) > 1 for row in entries.values()))
 
     def test_dense_populated_decode_uses_the_same_prefix_and_seed_in_each_scope(self):
         pairs = [r for r in requests() if r["family"] == "routing" and r["tokens"] == 1]

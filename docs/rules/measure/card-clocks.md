@@ -6,8 +6,9 @@ applies-to:
   - "fsla_bench/measure/**"
 enforced-by: review: whether a session claims a real-world number from a locked clock is a reading, not a pattern
 ---
-Two builds are compared in one independent timing session with each member's clock recorded. A session takes no clock lock; a
-number measured under one attributes or targets a unit and is never reported as a real-world number.
+Compare independent samples with each member's actual clocks recorded. Sessions can differ.
+Require the same device model, compute capability and driver across runs. Keep both GPU
+identities and run IDs. A locked measurement is only for attribution or isolation.
 
 ## Good
 

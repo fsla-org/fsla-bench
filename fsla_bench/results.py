@@ -60,9 +60,9 @@ def unmeasured(sample: dict) -> list[str]:
 
 
 def comparable(samples: list[dict]) -> list[dict]:
-    """Independent sessions with measurements from each side. Check the selected workers before reporting a ratio."""
+    """Discover independent records with at least one observed member. The reader checks each selected pair."""
     return [sample for sample in samples if sample.get("ok") and sample.get("semantics", {}).get("protocol") == INDEPENDENT
-            and not unmeasured(sample)]
+            and any(member["status"] == "ok" for member in sample["summary"]["members"])]
 
 
 __all__ = ["BUNDLES", "MQAR", "REFERENCE", "comparable", "grid_of", "rows", "side_of", "unmeasured"]
