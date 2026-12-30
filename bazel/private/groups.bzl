@@ -15,6 +15,8 @@ _GROUPS_BZL = """\
 GROUPS = {groups}
 
 GATE = {gate}
+
+TRAINING = {training}
 """
 
 def _groups_impl(rctx):
@@ -30,12 +32,12 @@ def _groups_impl(rctx):
         "groups = sys.modules['groups'] = importlib.util.module_from_spec(spec)",
         "spec.loader.exec_module(groups)",
         "d = groups.described()",
-        "print(json.dumps({'groups': repr(d['GROUPS']), 'gate': repr(d['GATE'])}))",
+        "print(json.dumps({'groups': repr(d['GROUPS']), 'gate': repr(d['GATE']), 'training': repr(d['TRAINING'])}))",
     ]), str(devtools), str(groups)])
     if found.return_code != 0:
         fail("fsla_bench/measure/groups.py did not describe its groups:\n" + found.stderr)
     described = json.decode(found.stdout)
-    rctx.file("groups.bzl", _GROUPS_BZL.format(groups = described["groups"], gate = described["gate"]))
+    rctx.file("groups.bzl", _GROUPS_BZL.format(groups = described["groups"], gate = described["gate"], training = described["training"]))
     rctx.file("BUILD.bazel", 'exports_files(["groups.bzl"], visibility = ["//visibility:public"])\n')
 
 _groups_repo = repository_rule(

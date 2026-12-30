@@ -105,7 +105,7 @@ def _project(x, weights, heads):
     return F.elu(q, inplace=True).add_(1), F.elu(k, inplace=True).add_(1), v
 
 
-def _layer(plan, weights):
+def _layer(plan, weights, *, trainable=False):
     import torch
     from fla.layers import LinearAttention
 
@@ -122,8 +122,8 @@ def _layer(plan, weights):
     for proj, w in zip(projections, weights, strict=True):
         if proj.weight.shape != w.shape or not w.is_contiguous():
             raise ValueError("FLA projection weight layout mismatch")
-        proj.weight = torch.nn.Parameter(w, requires_grad=False)
-    return layer.eval()
+        proj.weight = torch.nn.Parameter(w, requires_grad=trainable)
+    return layer.train(trainable)
 
 
 def _state_sizes(state):

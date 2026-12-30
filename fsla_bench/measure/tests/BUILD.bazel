@@ -1,5 +1,6 @@
 """THE ATTENTION REFERENCE'S TESTS (docs/guides/testing.md): its flash implementations and its `Timed`, on the host."""
 
+load("@bench_groups//:groups.bzl", "TRAINING")
 load("@bench_env//:flags.bzl", "VENV")
 load("@fsla_devtools//bazel:defs.bzl", "instrument", "results_store")
 load("@bench_tree//:tree.bzl", "TRACKED")
@@ -303,4 +304,64 @@ tree_part(
     name = "tracked",
     files = TRACKED[package_name()],
     visibility = ["//:__pkg__"],
+)
+
+_TRAIN_DATA = [
+    "//:pyproject.toml",
+    "//fsla_bench:__init__.py",
+    "//fsla_bench/measure:__init__.py",
+    "//fsla_bench/measure:groups.py",
+    "//fsla_bench/measure:linear.py",
+    "//fsla_bench/measure:training.py",
+    ":__init__.py",
+    ":training_checks.py",
+]
+
+pytest_tier(
+    name = "test_training_device",
+    visibility = ["//:__pkg__"],
+    size = "large",
+    tier = "oracle",
+    candidate = False,
+    data = _TRAIN_DATA + [":test_training_device.py"],
+    needs = ["card_b200", "gpu_exclusive"],
+    python_headers = "@python_3_11_x86_64-unknown-linux-gnu//:python_headers",
+    tests = ["fsla_bench/measure/tests/test_training_device.py"],
+)
+
+[
+    instrument(
+        name = "training." + key,
+        arguments = [key],
+        data = _TRAIN_DATA + ["//measure:bundle"],
+        needs = ["card_b200", "gpu_exclusive"],
+        python_headers = "@python_3_11_x86_64-unknown-linux-gnu//:python_headers",
+        timeout_s = 1800,
+        tool = "training_checks.py",
+        venv = VENV,
+    )
+    for key, m in TRAINING.items()
+    if m["method"] != "fsla"
+]
+
+[
+    results_store(
+        name = "store_training." + key,
+        src = ":training." + key,
+        python = "@bench_env//:python",
+        venv = VENV,
+        workspace = module_name(),
+    )
+    for key, m in TRAINING.items()
+    if m["method"] != "fsla"
+]
+
+pytest_tier(
+    name = "test_training",
+    visibility = ["//:__pkg__"],
+    size = "small",
+    tier = "unit",
+    candidate = False,
+    data = _TRAIN_DATA + [":test_training.py"],
+    tests = ["fsla_bench/measure/tests/test_training.py"],
 )

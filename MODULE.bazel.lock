@@ -203,7 +203,7 @@
   "moduleExtensions": {
     "//bazel:private/groups.bzl%groups": {
       "general": {
-        "bzlTransitiveDigest": "Soso+x17ejTvp3DT9o4BTY1HSLEiKaOmpPctKKfyXMc=",
+        "bzlTransitiveDigest": "EAP9i5bvpvKFXRB4PT4hX+XeLEoL6LZRfQ5szaAALsw=",
         "usagesDigest": "tUSgEhmRc0ScAuCHWAaeXqlYjkVeOeWv+vQaNnhkcIw=",
         "recordedInputs": [],
         "generatedRepoSpecs": {

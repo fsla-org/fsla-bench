@@ -59,6 +59,7 @@ filegroup(
         "//fsla_bench/measure:__init__.py",
         "//fsla_bench/measure:attention.py",
         "//fsla_bench/measure:linear.py",
+        "//fsla_bench/measure:training.py",
     ],
     visibility = ["//measure:__pkg__"],
 )

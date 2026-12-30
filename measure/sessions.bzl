@@ -16,7 +16,7 @@ since a verdict produces both commits' sides. A verdict over a side on the devic
 built on the platform those needs route it to.
 """
 
-load("@bench_groups//:groups.bzl", "GATE", "GROUPS")
+load("@bench_groups//:groups.bzl", "GATE", "GROUPS", "TRAINING")
 load("@baseline//:exports.bzl", BASELINE = "ENTRIES")
 load("@candidate//:exports.bzl", CANDIDATE = "ENTRIES")
 load("@fsla_cells//:cells.bzl", "CELLS")
@@ -115,7 +115,7 @@ def _members(group):
             members += _fsla_members(group, bundle, entries, arm, expected)
     return members
 
-_SINGLE = ("candidate_session", "candidate_memory", "reference_session", "reference_memory")
+_SINGLE = ("training_session", "training_memory", "candidate_session", "candidate_memory", "reference_session", "reference_memory")
 
 def _plan():
     """One roster per group, shared by its timing and memory targets. The gate reads program manifests only."""
@@ -143,9 +143,35 @@ def _plan():
                     origins[(kind, key)] = group
             if group["pilot"]:
                 programs["pilot_session"][name] = paper
+    for key, spec in TRAINING.items():
+        owner = spec["owner"]
+        if spec["method"] == "fsla":
+            entry = CANDIDATE.get(owner.split(":")[1])
+            if not entry or entry["params"] != spec["params"] or entry["cells"] != [spec["cell"]]:
+                fail("candidate lacks training entry %s" % owner)
+        for kind in ("training_session", "training_memory"):
+            programs[kind][key] = [owner.replace("//measure:", ":")]
+            origins[(kind, key)] = {"cells": [spec["cell"]], "jit": spec["method"] != "fsla", "trace": []}
     return programs, origins
 
 _PROGRAMS, _ORIGINS = _plan()
+
+def _training_impl(name, visibility):
+    for key, spec in TRAINING.items():
+        if spec["method"] != "fsla":
+            _timing_entry(
+                name = name + "." + key,
+                bundle = Label("//measure:bundle"),
+                cells = ["@fsla_cells//:" + spec["cell"]],
+                executor = spec["executor"],
+                params = json.encode(spec["params"]),
+                visibility = visibility,
+            )
+
+training = macro(
+    doc = "Native stateless training entries with independent phase and geometry labels.",
+    implementation = _training_impl,
+)
 
 def _flash_impl(name, visibility):
     declared = {}
@@ -196,7 +222,7 @@ linear = macro(
 
 def _timing_timeout(group, members, paper):
     """Cover process startup, adaptive budgets and the minimum rounds on long prompts."""
-    tokens = max([CELLS[c]["tokens"] for c in _qkv(group)] + [0])
+    tokens = max([CELLS[c]["tokens"] for c in group["cells"]] + [0])
     floor = 1800
     if paper:
         floor = 1200 if tokens >= 1048576 else 600 if tokens >= 524288 else 360

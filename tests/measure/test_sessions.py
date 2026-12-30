@@ -42,7 +42,8 @@ class Sessions(unittest.TestCase):
         families = {"paper_session": groups.PAPER, "paper_memory": groups.PAPER, "pilot_session": groups.PILOT}
         expected = {f"{kind}.{name}" for kind, roster in families.items() for name in roster}
         singles = {name for name in programs if name.startswith(("candidate_", "reference_"))}
-        self.assertEqual(set(programs) - singles, expected | {"session." + name for name in groups.GATE})
+        training = {name for name in programs if name.startswith("training_")}
+        self.assertEqual(set(programs) - singles - training, expected | {"session." + name for name in groups.GATE})
         targets = {label.rpartition(":")[2] for label in self.labels}
         self.assertEqual({t for t in targets if t.startswith(("paper_", "pilot_"))}, expected)
         for target in sorted(expected):
@@ -91,6 +92,28 @@ class Sessions(unittest.TestCase):
                     self.assertEqual((manifest["mode"], manifest["processes_per_member"]), ("session", 2))
                     self.assertEqual((manifest["rounds"], manifest["reps"]), (8, 11))
                     self.assertEqual((manifest["clock"], manifest["trace"]), (None, []))
+
+    def test_training_members_and_phases(self):
+        from collections import Counter
+        members, pairs = self.groups.training_matrix()
+        self.assertEqual(Counter(m["method"] for m in members.values()), {"fsla": 75, "fa4": 54, "fla": 12})
+        self.assertEqual(len(pairs), 78)
+        self.assertEqual(set(members), {p[k] for p in pairs for k in ("candidate", "reference")})
+        paths = Path(os.environ["SESSIONS"]).glob("*/measure/training_*.program.session.json")
+        programs = {p.name.removesuffix(".program.session.json"): json.loads(p.read_text()) for p in paths}
+        self.assertEqual(len(programs), 282)
+        for m in members.values():
+            prefix = "candidate/" if m["method"] == "fsla" else "_main/measure/"
+            expected = prefix + m["owner"].split(":")[1] + ".entry.json"
+            for measurement in ("timing", "memory"):
+                program = programs[m[measurement].split(":")[1]]
+                self.assertEqual(program["label"], "@fsla_bench" + m[measurement])
+                self.assertEqual([s.rsplit("+", 1)[-1] for s in program["entries"]], [expected])
+                if measurement == "memory":
+                    self.assertEqual((program["mode"], program["calls"]), ("memory", 5))
+                else:
+                    self.assertEqual((program["processes_per_member"], program["rounds"], program["reps"]), (2, 8, 11))
+                    self.assertEqual((program["clock"], program["trace"]), (None, []))
 
     def test_collection_eligibility(self):
         groups = self.groups

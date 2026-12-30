@@ -394,4 +394,84 @@ def described() -> dict:
     for group in GROUPS.values():
         check(group, central())
     return {"GROUPS": {name: dict(dataclasses.asdict(group), paper=name in PAPER, pilot=name in PILOT)
-                       for name, group in GROUPS.items()}, "GATE": list(GATE)}
+                       for name, group in GROUPS.items()}, "GATE": list(GATE), "TRAINING": training_matrix()[0]}
+
+
+TRAINING_PHASES = ("step", "forward", "backward")
+
+
+def training_matrix():
+    """One entry per method, geometry and phase. Comparisons may reuse either endpoint."""
+    from fsla_devtools.cells import cell
+
+    members, pairs = {}, []
+
+    def add(method, name, phase, dk=None):
+        c = cell(name)
+        if (c.B, c.dv, c.dtype) != (1, 64, "bf16"):
+            raise ValueError(f"unexpected training cell {name}")
+        key = f"{method}.{phase}." + (f"dk{dk}." if dk is not None else "") + name
+        subject = f"layer_training_{phase}_stateless"
+        if method == "fsla":
+            if (c.hidden_size, c.H, c.gain, c.seed) != (CENTRE_HIDDEN, 4, 4, 7401):
+                raise ValueError(f"unexpected training layer {name}")
+            owner = f"@candidate//:{subject}_{name}"
+            executor = "measure.provider:timed"
+            params = {"arm": subject, "scope": "layer"}
+        else:
+            if not c.causal or c.seed != 0:
+                raise ValueError(f"unexpected training reference {name}")
+            owner = f"//measure:training.{key}"
+            executor = "fsla_bench.measure.training:timed"
+            params = {"method": method, "phase": phase, "hidden": CENTRE_HIDDEN, "kv_heads": 4}
+            if dk is not None:
+                params["dk"] = dk
+        members[key] = {
+            "method": method,
+            "phase": phase,
+            "cell": name,
+            "owner": owner,
+            "params": params,
+            "executor": executor,
+            "subject": subject,
+            "tokens": c.tokens,
+            "timing": "//measure:training_session." + key,
+            "memory": "//measure:training_memory." + key,
+        }
+        return key
+
+    for phase in TRAINING_PHASES:
+        for terms in (4, 1):
+            for tokens in sorted((*LENGTHS, 65536)):
+                layer = length_cell(tokens)
+                if terms == 1:
+                    layer = layer.replace("-q4-", "-")
+                if cell(layer).group != terms or cell(layer).routing.N != 16**4:
+                    raise ValueError(layer)
+                left = add("fsla", layer, phase)
+                right = add("fa4", f"qkv-L{tokens}-dv64-h{terms * 4}", phase)
+                pairs.append({
+                    "sweep": "length",
+                    "phase": phase,
+                    "terms": terms,
+                    "tokens": tokens,
+                    "slots": 16**4,
+                    "candidate": left,
+                    "reference": right,
+                })
+        for layer in STATE_CELLS:
+            c = cell(layer)
+            if c.group != 4 or c.tokens != 65536:
+                raise ValueError(layer)
+            left = add("fsla", layer, phase)
+            right = add("fla", "qkv-L65536-dv64-h4", phase, c.routing.N)
+            pairs.append({
+                "sweep": "state",
+                "phase": phase,
+                "terms": 4,
+                "slots": c.routing.N,
+                "tokens": c.tokens,
+                "candidate": left,
+                "reference": right,
+            })
+    return members, pairs

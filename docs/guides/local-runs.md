@@ -150,3 +150,38 @@ supply its execution plan. When the independent memory pass matches that plan an
 read the peak and `state_bytes` even if the timing failed. For a setup refusal, check the separate memory run against the registered request. Read `reason` for a summary and `error` for the timing failure.
 A successful timing also supplies `state_bytes` without a memory run. The count uses physical
 retained storage in the inventory, excluding reset snapshots.
+
+## Training measurements
+
+List the exact labels and 78 comparisons with the [training matrix](../specs/measure/sessions.md#stateless-layer-training).
+
+```bash
+bazel run //fsla_bench/report:training -- --out /tmp/training-manifest.json
+```
+
+Select keys beginning with `fa4.` or `fla.` for a reference collection and `fsla.` for
+a candidate collection. Run each distinct timing and memory label once. Build the
+validation label in the repository it names. Pin the resulting records to a results
+commit containing all selected runs.
+
+```bash
+bazel test --gpu_work //fsla_bench/measure/tests:test_training_device
+bazel build --gpu_work //measure:training_session.fa4.step.qkv-L4096-dv64-h16
+bazel build --gpu_work //measure:training_memory.fa4.step.qkv-L4096-dv64-h16
+bazel build --gpu_work //fsla_bench/measure/tests:store_training.fa4.step.qkv-L4096-dv64-h16
+```
+
+Use a JSON selection with schema `training-selection/v1`, full commit IDs in
+`results_commit`, `candidate` and `bench`, and a `members` object keyed by manifest ID.
+Each member can supply individual `timing`, `memory` and `validation` run IDs and a
+`reason` for missing observations. Unselected members appear as unmeasured. Export a
+`training-table/v1` report with the following command.
+
+```bash
+bazel run //fsla_bench/report:training -- --selection /tmp/training-selection.json \
+    --results /path/to/fsla-results --out /tmp/training-table.json
+```
+
+Read the step rows first. Each speedup is reference latency divided by candidate latency.
+Use the worker spread and uncertainty flags when interpreting small changes. Keep the
+reported allocation peaks separate from the layer's planning estimates.

@@ -338,6 +338,60 @@ alone does not invalidate a measured reference from an earlier group. Its own ti
 and validation must still describe the same implementation and workload. Choose all records
 explicitly. A missing or malformed selected artifact fails the export.
 
+### Stateless layer training
+
+The training matrix is independent of the forward table. Each member owns one
+`training_session` and one `training_memory` target. Both select a single entry and cell.
+A reference program has no FSLA launch. A candidate program uses the selected FSLA bundle
+alone. Two fresh sequential workers time the entry at unlocked clocks. The allocator pass
+uses five eager and five replay samples. A shared configuration has one record per mode.
+
+All calls are causal BF16 with batch one, hidden size 2,048, value width 64, input and
+output projections, no dropout, no optimizer and no gradient accumulation. The phases are
+measured separately. Step runs a fresh forward and one pullback, returning output and
+all gradients. Forward builds a gradient-enabled graph and returns the output. Backward
+reuses an eager graph with its saves already live at baseline. The latter two phases
+explain the work. Neither their times nor their peaks are additive.
+
+The length sweeps double from 4,096 to 1,048,576 tokens. FSLA uses four writers, 16⁴
+slots each, alternating entmax 1.5 routing and logit multiplier four. Compare one term
+with four query heads and four terms with sixteen. FA4 always has four KV heads and
+uses one packed projection, native CuTe attention and a trainable output map. The output
+map takes 256 FSLA channels and 256 or 1,024 FA4 channels respectively. At 65,536 tokens
+compare four-term alternating and dense FSLA against normalized FLA for 16², 16³, 16⁴
+and 32⁴ slots per writer. FLA has four heads, one feature per slot, ELU+1, identity
+output normalization and four trainable projections. Its native whole layer materializes
+Q and K together. Their BF16 storage alone is 1 TiB at the largest width. Refuse if a
+proven simultaneous lower bound exceeds device capacity. There is no automatic split
+or element-count cutoff. Segmented FLA is outside this native matrix.
+
+The reference root seed is zero and the FSLA root seed is 7,401. Named streams separate
+hidden states, projection weights and the BF16 output cotangent at every token. FSLA
+initializes its biases to zero. The reference projections have no bias. Workloads match
+in geometry where stated, with different draws and parameterizations.
+
+The training evidence records the phase, actual executable, gradient targets, plan and
+bundle. The reference checks compare each named tensor with its own FP64 projection and
+causal equations. The small suite uses all 129 outputs. Long checks first exercise the
+full draw, then restrict the output cotangent to positions 0, 63, 64, the midpoint and
+the last token. They include all causal keys and values for those outputs and differentiate
+through every contributing input and projection. They use block recomputation to bound
+intermediate storage. This restricted check does not verify the full long-context derivative.
+The provisional screen is relative L2 at most 0.04 per tensor, with exact zero for a zero
+reference norm. Record native FA4 reduction variation separately. Check both eager and
+captured arithmetic against FP64. The deterministic control is a separate test. Timing keeps
+the default native reductions. FSLA uses its own stored-operand oracle on a compact sequence
+and checks full-size replay. Distinguish representative evidence from a full numerical check.
+
+The training export requires one explicitly selected timing run and matching numerical
+evidence per side for a speedup. Check the revision, dependency environment, actual entry,
+draw, device and driver, protocol, two worker histories and phase. A new candidate revision
+alone leaves an independently validated reference reusable. Keep memory separate with its
+own run ID, absolute and incremental peaks, capture residency and eager observations if
+capture fails. Preserve member errors, missing records and rejected comparisons without
+a speedup. If no worker reaches setup, the runner can refuse a singleton before storing
+a timing record. Supply that refusal as the member's reason.
+
 ### Tests
 
 The groups are checked against the central cells at every fetch of `@bench_groups`; fsla-devtools' own tests check the
