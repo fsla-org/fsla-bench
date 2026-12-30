@@ -73,55 +73,53 @@ def flash_controls(tokens: int, dv: int, hidden: int):
 
 
 HIDDENS = (1024, 2048, 4096, 8192)
-DECODE_SEEDS = {1024: "s7434", 2048: "s7430", 4096: "s7435", 8192: "s7436"}
-PREFILL_SEEDS = {1024: "s7437", 2048: "s7431", 4096: "s7438", 8192: "s7439"}
 #: the hidden width the groups' standard names and the hidden-free arms (the decode step, attention alone) belong to
 CENTRE_HIDDEN = 2048
 
 
 SWEEP_CELLS = (
-    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7401", "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7402",
-    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7403", "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7404",
-    "layer-alt-entmax1.5-256x256-T65536-q4-h4-g4-s7405", "layer-alt-entmax1.5-32x64x32-T65536-q4-h4-g4-s7406",
-    "layer-alt-entmax1.5-16x16x16x16-T65536-h4-g4-s7407", "layer-alt-entmax1.5-16x16x16x16-T65536-q16-h4-g4-s7408",
-    "layer-dense-softmax-16x16x16x16-T65536-q4-h4-g4-s7401",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-w2048-q4-h4-g4-s7401",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-w1024-q4-h4-g4-s7401",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-w4096-q4-h4-g4-s7401",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-w8192-q4-h4-g4-s7401",
+    "layer-alt-entmax1.5-256x256-T65536-w2048-q4-h4-g4-s7401", "layer-alt-entmax1.5-32x64x32-T65536-w2048-q4-h4-g4-s7401",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-w2048-h4-g4-s7401",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-w2048-q16-h4-g4-s7401",
+    "layer-dense-softmax-16x16x16x16-T65536-w2048-q4-h4-g4-s7401",
 )
 
-#: THE MATCHED SWEEP'S OTHER AXES (fsla-devtools' `layer.json`), each through the centre (s7401), 4 write heads, hidden 2,048:
-#: the state a head holds by depth (16 x 16, 16 x 16 x 16, 32 x 32 x 32 x 32; alternating then dense, a dense cell of its
-#: alternating partner's seed: s7410, s7412, s7414, and the centre's s7401), the
-#: prefill length (4,096 to 262,144 and the extensions 524,288 and 1,048,576; s7416-s7423), 2 and 8 read terms (s7424,
-#: s7425), batch 4 and 16 (s7426, s7427) and logit gain 1 and 16 (s7428, s7429)
-CENTRE = "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7401"
-CENTRE_DENSE = "layer-dense-softmax-16x16x16x16-T65536-q4-h4-g4-s7401"
+# The centre draw is fixed across length, batch, width, grid, state size, gain and read terms.
+CENTRE = "layer-alt-entmax1.5-16x16x16x16-T65536-w2048-q4-h4-g4-s7401"
+CENTRE_DENSE = "layer-dense-softmax-16x16x16x16-T65536-w2048-q4-h4-g4-s7401"
 STATE_CELLS = (CENTRE, CENTRE_DENSE,
-               "layer-alt-entmax1.5-16x16-T65536-q4-h4-g4-s7410", "layer-dense-softmax-16x16-T65536-q4-h4-g4-s7410",
-               "layer-alt-entmax1.5-16x16x16-T65536-q4-h4-g4-s7412", "layer-dense-softmax-16x16x16-T65536-q4-h4-g4-s7412",
-               "layer-alt-entmax1.5-32x32x32x32-T65536-q4-h4-g4-s7414",
-               "layer-dense-softmax-32x32x32x32-T65536-q4-h4-g4-s7414")
-LENGTH_CELLS = {4096: "s7416", 8192: "s7417", 16384: "s7418", 32768: "s7419", 131072: "s7420", 262144: "s7421",
-                524288: "s7422", 1048576: "s7423"}
-READ_CELLS = {2: "layer-alt-entmax1.5-16x16x16x16-T65536-q2-h4-g4-s7424",
-              8: "layer-alt-entmax1.5-16x16x16x16-T65536-q8-h4-g4-s7425"}
-BATCH_CELLS = {4: ("layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7426", "qkv-L65536-dv64-h16-s7426"),
-               16: ("layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7427", "qkv-L65536-dv64-h16-s7427")}
-GAIN_CELLS = ("layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-s7428", CENTRE,
-              "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g16-s7429")
+               "layer-alt-entmax1.5-16x16-T65536-w2048-q4-h4-g4-s7401",
+               "layer-dense-softmax-16x16-T65536-w2048-q4-h4-g4-s7401",
+               "layer-alt-entmax1.5-16x16x16-T65536-w2048-q4-h4-g4-s7401",
+               "layer-dense-softmax-16x16x16-T65536-w2048-q4-h4-g4-s7401",
+               "layer-alt-entmax1.5-32x32x32x32-T65536-w2048-q4-h4-g4-s7401",
+               "layer-dense-softmax-32x32x32x32-T65536-w2048-q4-h4-g4-s7401")
+LENGTHS = (4096, 8192, 16384, 32768, 131072, 262144, 524288, 1048576)
+READ_CELLS = {2: "layer-alt-entmax1.5-16x16x16x16-T65536-w2048-q2-h4-g4-s7401",
+              8: "layer-alt-entmax1.5-16x16x16x16-T65536-w2048-q8-h4-g4-s7401"}
+BATCH_CELLS = {4: ("layer-alt-entmax1.5-16x16x16x16-T65536-w2048-b4-q4-h4-g4-s7401", "qkv-L65536-dv64-h16-b4"),
+               16: ("layer-alt-entmax1.5-16x16x16x16-T65536-w2048-b16-q4-h4-g4-s7401", "qkv-L65536-dv64-h16-b16")}
+GAIN_CELLS = tuple(CENTRE.replace("-g4-", suffix) for suffix in ("-", "-g4-", "-g8-", "-g16-"))
+GAIN_EQUAL = ("seed", "routing", "tokens", "B", "dv", "dtype")
 
 
 def length_cell(tokens: int) -> str:
-    return f"layer-alt-entmax1.5-16x16x16x16-T{tokens}-q4-h4-g4-{LENGTH_CELLS[tokens]}"
+    return f"layer-alt-entmax1.5-16x16x16x16-T{tokens}-w2048-q4-h4-g4-s7401"
 
 
 PREFIXES = (4096, 16384, 65536, 262144, 1048576)
 SCOPES = ("op", "projected", "layer")
 
 
-def _flash_groups(mode, cells, hidden, tokens, *, terms=4, prefixes=(0,), suffix="", qkv=None, breakdown=False):
+def _flash_groups(mode, cells, hidden, tokens, *, terms=4, prefixes=(0,), suffix="", qkv=None, breakdown=False, scopes=SCOPES):
     """One native FA4 member per prefix. The QKV cell identifies the new tokens and query heads."""
     operation = "decode" if mode == "populated" else "prefill"
     qkv = qkv or f"qkv-L{tokens}-dv64-h{4 * terms}"
-    for scope in SCOPES:
+    for scope in scopes:
         subject = f"{scope}_{operation}_{mode}"
         width = 0 if scope == "op" else hidden
         arms = tuple((f"flash@{subject}_h{width}_p{prefix}",
@@ -150,17 +148,17 @@ def _linear_groups(cells, hidden, slots, *, terms=(4,), scopes=SCOPES):
                         jit=True, forward=True)
 
 
-def _control_groups(operation, mode, cells, hidden, *, heads=4, terms=4, suffix=""):
+def _control_groups(operation, mode, cells, hidden, *, heads=4, terms=4, suffix="", equal=()):
     """Use the same layer input at all three boundaries without a cross-system reference."""
     for scope in SCOPES:
         subject = f"{scope}_{operation}_{mode}"
         yield Group(f"{operation}-{mode}-{scope}-h{hidden}{suffix}", f"FSLA {subject} control",
-                    (), cells, (subject,), heads=heads, layers=((hidden, heads, terms),), breakdown=True)
+                    equal, cells, (subject,), heads=heads, layers=((hidden, heads, terms),), breakdown=True)
 
 
 def forward_groups():
     for hidden in HIDDENS:
-        cells = tuple(f"layer-alt-entmax1.5-16x16x16x16-T{p}-q4-h4-g4-dec1-{DECODE_SEEDS[hidden]}" for p in PREFIXES)
+        cells = tuple(f"layer-alt-entmax1.5-16x16x16x16-T{p}-w{hidden}-q4-h4-g4-dec1-s7430" for p in PREFIXES)
         dense = tuple(c.replace("alt-entmax1.5", "dense-softmax") for c in cells) if hidden == CENTRE_HIDDEN else ()
         # A single input offset suffices for a zero-state control. No history is constructed.
         yield from _control_groups("decode", "empty", cells[:1] + dense[:1], hidden)
@@ -168,15 +166,20 @@ def forward_groups():
         if hidden == CENTRE_HIDDEN:
             yield from _flash_groups("populated", cells[:1], hidden, 1, prefixes=PREFIXES[:1], suffix="-pilot")
         for chunk in (128, 256, 1024, 4096):
-            sources = tuple(f"layer-alt-entmax1.5-16x16x16x16-T{chunk}-q4-h4-g4-ctx{p}-{PREFILL_SEEDS[hidden]}"
+            sources = tuple(f"layer-alt-entmax1.5-16x16x16x16-T{chunk}-w{hidden}-q4-h4-g4-ctx{p}-s7431"
                             for p in PREFIXES)
             yield from _flash_groups("continued", sources, hidden, chunk, prefixes=PREFIXES, suffix=f"-c{chunk}",
                                      breakdown=True)
 
-    for tokens in sorted((*LENGTH_CELLS, 65536)):
+    for tokens in sorted((*LENGTHS, 65536)):
         cells = (CENTRE, CENTRE_DENSE) if tokens == 65536 else (length_cell(tokens),)
         for mode in ("stateless", "retaining"):
             yield from _flash_groups(mode, cells, CENTRE_HIDDEN, tokens, suffix=f"-t{tokens}", breakdown=True)
+
+    for tokens in LENGTHS:
+        cell = f"layer-alt-entmax1.5-16x16x16x16-T{tokens}-w2048-h4-g4-s7401"
+        yield from _flash_groups("stateless", (cell,), CENTRE_HIDDEN, tokens, terms=1,
+                                 suffix=f"-t{tokens}-terms1", scopes=("layer",))
 
     # Preserve the individual geometry, batch, read-term and gain experiments as single-scope groups.
     for i, cell in enumerate(SWEEP_CELLS[1:-1], 1):
@@ -192,7 +195,7 @@ def forward_groups():
             yield from _flash_groups(mode, (cell,), CENTRE_HIDDEN, 65536, terms=terms, suffix=f"-t65536-terms{terms}")
         for batch, (cell, qkv) in BATCH_CELLS.items():
             yield from _flash_groups(mode, (cell,), CENTRE_HIDDEN, 65536, suffix=f"-t65536-b{batch}", qkv=qkv)
-        yield from _control_groups("prefill", mode, GAIN_CELLS, CENTRE_HIDDEN, suffix="-t65536-gain")
+        yield from _control_groups("prefill", mode, GAIN_CELLS, CENTRE_HIDDEN, suffix="-t65536-gain", equal=GAIN_EQUAL)
     for i, slots in enumerate((65536, 256, 4096, 1048576)):
         cells = STATE_CELLS[2 * i:2 * i + 2]
         if slots == 65536:
@@ -211,10 +214,10 @@ def controls():
                     (), ("qkv-L65536-dv64",), tuple(dict(arms)), linear_arms=arms, jit=True, breakdown=True)
     for hidden, heads, gain in ((256, 4, 1), (256, 4, 4), (4096, 64, 4)):
         suffix = "" if gain == 1 else f"-g{gain}"
-        cell = f"layer-alt-entmax1.5-256x256-T65536-h{heads}{suffix}-dec1-s12"
+        cell = f"layer-alt-entmax1.5-256x256-T65536-w{hidden}-h{heads}{suffix}-dec1-s12"
         yield from _control_groups("decode", "empty", (cell,), hidden, heads=heads, terms=1, suffix=f"-gain{gain}")
-    cells = tuple(f"layer-alt-entmax1.5-256x256-T65536-h4{g}-s11" for g in ("", "-g4", "-g16"))
-    yield from _control_groups("prefill", "stateless", cells, 256, terms=1, suffix="-t65536-gain")
+    cells = tuple(f"layer-alt-entmax1.5-256x256-T65536-w256-h4{g}-s11" for g in ("", "-g4", "-g16"))
+    yield from _control_groups("prefill", "stateless", cells, 256, terms=1, suffix="-t65536-gain", equal=GAIN_EQUAL)
     for arm in ("kernel_carry_plan", "kernel_carry"):
         yield Group(arm.replace("_", "-"), arm, (), ("carry-alt-k4-256x256-T65536-s6276",), (arm,))
 
@@ -261,10 +264,10 @@ STANDARD = _standard((
                                  "carry-alt-k4-256x256-T16384-s39770", "carry-cohort-k16-c64-256x256-T16384-s35771")),
     attention(65536, 65536, 64, ("carry-dense-256x256-T65536-s36208", "carry-alt-k4-256x256-T65536-s6276")),
     attention(65536, 65536, 64, ("carry-dense-256x256-T65536-h4-s41917", "carry-alt-k4-256x256-T65536-h4-s28843"), heads=4),
-    producer("layer-alt-entmax1.5-64x64-T2048-s0", 512, 8),
-    producer("layer-dense-softmax-64x64-T512-s2", 512, 8),
-    producer("layer-dense-softmax-64x64-T4096-s6", 512, 8),
-    producer("layer-alt-entmax1.5-8x8x8x8-T512-g8-s3", 512, 8),
+    producer("layer-alt-entmax1.5-64x64-T2048-w512-b2-s0", 512, 8),
+    producer("layer-dense-softmax-64x64-T512-w512-b2-s2", 512, 8),
+    producer("layer-dense-softmax-64x64-T4096-w512-b2-s6", 512, 8),
+    producer("layer-alt-entmax1.5-8x8x8x8-T512-w512-b2-g8-s3", 512, 8),
     *steps("small", ("decode-dense-16x16-s7101", "decode-alt-k4-64x64-s7102", "decode-alt-k4-64x64-q2-s7102",
                     "decode-alt-k4-64x64-q4-s7102", "decode-alt-k4-64x64-dv32-s7102",
                     "decode-alt-k4-64x64-q2-dv32-s7102", "decode-alt-k4-64x64-q4-dv32-s7102",
@@ -277,6 +280,13 @@ STANDARD = _standard((
     *(incremental(c, 64, (0, 4096, 16384, 65536, 262144), hidden=2048, heads=16) for c in (1024, 4096)),
     *flash_controls(65536, 64, 256),
 ))
+
+
+# Gain sweeps are candidate-only controls. The pilot covers per-sequence prompt length,
+# independently of batch size or the length of a populated prefix.
+PAPER = {name: g for name, g in STANDARD.items() if g.forward or g.cells == GAIN_CELLS}
+_LONG_PROMPTS = {length_cell(tokens) for tokens in LENGTHS if tokens >= 524288}
+PILOT = {name: g for name, g in PAPER.items() if g.cells[0] in _LONG_PROMPTS}
 
 
 def diagnostic(group: Group) -> Group:
@@ -382,4 +392,5 @@ def described() -> dict:
     check_labels(GROUPS.values())
     for group in GROUPS.values():
         check(group, central())
-    return {"GROUPS": {name: dataclasses.asdict(group) for name, group in GROUPS.items()}, "GATE": list(GATE)}
+    return {"GROUPS": {name: dict(dataclasses.asdict(group), paper=name in PAPER, pilot=name in PILOT)
+                       for name, group in GROUPS.items()}, "GATE": list(GATE)}

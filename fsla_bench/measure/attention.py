@@ -7,6 +7,9 @@ new slot. Standalone implementation and cache diagnostics also exercise torch di
 """
 from __future__ import annotations
 
+from fsla_devtools.cells.streams import PROTOCOL as DRAW_PROTOCOL
+from fsla_devtools.cells.streams import Stream
+
 PARAMS = ("context", "hidden", "heads", "impl", "kv_heads", "native", "scope", "retain", "segment")
 DEVICE = "cuda"
 COMPILE_MODE = "max-autotune-no-cudagraphs"
@@ -168,16 +171,16 @@ def flash(cell, params, *, validate=None):
     #: cell's tensors would stay live, three of them at the cell's size, in every process that holds the entry. Its cache,
     #: input and weights come from the entry's own generator, which `realize` does not touch
     q, k, v = realize(cell) if not hidden and heads == cell.H else (None, None, None)
-    generator = torch.Generator(device=DEVICE).manual_seed(cell.seed + 1)
 
-    def draw(*shape, scale=1.0):
+    def draw(role, *shape, scale=1.0):
+        generator = role.generator(cell.seed, DEVICE)
         return (torch.randn(*shape, device=DEVICE, dtype=torch.float32, generator=generator) * scale).to(dtype)
 
     tail_k = tail_v = x = w = out_weight = None
     if append:
         tail_k, tail_v = (t[:, :kv_heads].clone(memory_format=torch.contiguous_format) for t in (k, v))
-        cache_k = draw(b, kv_heads, context + c, dv)
-        cache_v = draw(b, kv_heads, context + c, dv)
+        cache_k = draw(Stream.CACHE_KEY, b, kv_heads, context + c, dv)
+        cache_v = draw(Stream.CACHE_VALUE, b, kv_heads, context + c, dv)
     elif direct and hidden:
         cache_k = cache_v = None
     elif not hidden and not context:
@@ -187,21 +190,25 @@ def flash(cell, params, *, validate=None):
     elif projected_decode:
         cache = torch.empty((2, b, kv_heads, context + c, dv), device=DEVICE, dtype=dtype)
         cache_k, cache_v = cache.unbind(0)
-        cache_k.copy_(draw(b, kv_heads, context + c, dv))
-        cache_v.copy_(draw(b, kv_heads, context + c, dv))
+        cache_k.copy_(draw(Stream.CACHE_KEY, b, kv_heads, context + c, dv))
+        cache_v.copy_(draw(Stream.CACHE_VALUE, b, kv_heads, context + c, dv))
     else:
-        cache_k = draw(b, kv_heads, context + c, dv)
-        cache_v = draw(b, kv_heads, context + c, dv)
+        cache_k = draw(Stream.CACHE_KEY, b, kv_heads, context + c, dv)
+        cache_v = draw(Stream.CACHE_VALUE, b, kv_heads, context + c, dv)
         if q is not None:
             cache_k[:, :, context:] = k[:, :kv_heads]
             cache_v[:, :, context:] = v[:, :kv_heads]
     del k, v
     if hidden:
-        x = draw(b, c, hidden)
-        w = draw(hidden, (heads + 2 * kv_heads) * dv, scale=hidden ** -0.5)
+        x = draw(Stream.HIDDEN, b, c, hidden)
+        w = torch.empty((hidden, (heads + 2 * kv_heads) * dv), device=DEVICE, dtype=dtype)
+        # Keep the single packed GEMM. Changing the query count must not move K or V.
+        roles = (Stream.QUERY_WEIGHT, Stream.KEY_WEIGHT, Stream.VALUE_WEIGHT)
+        for block, role in zip(w.split((heads * dv, kv_heads * dv, kv_heads * dv), dim=1), roles, strict=True):
+            block.copy_(draw(role, *block.shape, scale=hidden ** -0.5))
 
         if scope == "layer":
-            out_weight = draw(hidden, heads * dv, scale=(heads * dv) ** -0.5)
+            out_weight = draw(Stream.OUTPUT_WEIGHT, hidden, heads * dv, scale=(heads * dv) ** -0.5)
 
     #: the chunk over the cache: torch's own flash op, whose `is_causal` is bottom-right -- the op torch's
     #: `causal_lower_right` dispatches to, called directly because that bias is a tensor subclass whose construction
@@ -290,7 +297,7 @@ def flash(cell, params, *, validate=None):
         built.update(producer="compiled_packed", packed=True, compile_mode=COMPILE_MODE, static=True, checks=checks)
     if scope is not None:
         lengths = [min(segment, c - i) for i in range(0, c, segment)] if segment else [c]
-        built.update(retained=retained, seed=cell.seed, draw_seed=cell.seed + 1,
+        built.update(retained=retained, seed=cell.seed, draw_protocol=DRAW_PROTOCOL,
                      input_projection=bool(hidden), output_width=hidden if out_weight is not None else heads * dv,
                      prefix_source="drawn" if context else "empty" if retained else "none",
                      tail=[context, context + c] if retained else None, num_splits=0,

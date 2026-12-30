@@ -242,6 +242,44 @@ results_store(
     workspace = module_name(),
 )
 
+instrument(
+    name = "reference_variations",
+    arguments = ["variations"],
+    data = _SIZE_DATA + ["//measure:bundle"],
+    needs = ["card_b200", "gpu_exclusive"],
+    python_headers = "@python_3_11_x86_64-unknown-linux-gnu//:python_headers",
+    timeout_s = 1200,
+    tool = "size_checks.py",
+    venv = VENV,
+)
+
+results_store(
+    name = "store_reference_variations",
+    src = ":reference_variations",
+    python = "@bench_env//:python",
+    venv = VENV,
+    workspace = module_name(),
+)
+
+instrument(
+    name = "reference_one_term_lengths",
+    arguments = ["one_term_lengths"],
+    data = _SIZE_DATA + ["//measure:bundle"],
+    needs = ["card_b200", "gpu_exclusive"],
+    python_headers = "@python_3_11_x86_64-unknown-linux-gnu//:python_headers",
+    timeout_s = 1200,
+    tool = "size_checks.py",
+    venv = VENV,
+)
+
+results_store(
+    name = "store_reference_one_term_lengths",
+    src = ":reference_one_term_lengths",
+    python = "@bench_env//:python",
+    venv = VENV,
+    workspace = module_name(),
+)
+
 #: this package's part of the tree the checks read
 tree_part(
     name = "tracked",

@@ -35,6 +35,22 @@ memory(
     workspace = module_name(),
 )
 
+#: Paper collection uses only the candidate and its references. The pilot has a separate timing label.
+sessions(
+    name = "paper_session",
+    workspace = module_name(),
+)
+
+memory(
+    name = "paper_memory",
+    workspace = module_name(),
+)
+
+sessions(
+    name = "pilot_session",
+    workspace = module_name(),
+)
+
 #: the gate groups' session programs
 gate_sessions(name = "sessions")
 

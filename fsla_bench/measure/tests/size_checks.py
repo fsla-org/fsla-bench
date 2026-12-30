@@ -11,12 +11,25 @@ import torch
 from fsla_devtools.cells import cell
 
 from fsla_bench.measure import attention, forward, linear
-from fsla_bench.measure.groups import STANDARD
+from fsla_bench.measure.groups import LENGTHS, STANDARD
 from fsla_bench.measure.tests.linear_reference import errors, screen
 from fsla_bench.measure.tests.test_forward_attention import _validate
 
 # Each selector names an existing comparison group and the prefix it should consume.
 SUITES = {
+    "one_term_lengths": tuple((f"prefill-stateless-layer-h2048-t{tokens}-terms1", 0) for tokens in LENGTHS),
+    "variations": (
+        ("prefill-continued-layer-h2048-c128", 1048576),
+        ("prefill-continued-layer-h2048-c256", 1048576),
+        ("prefill-continued-layer-h2048-c1024", 1048576),
+        ("prefill-continued-layer-h2048-c4096", 1048576),
+        ("prefill-stateless-layer-h2048-t65536-d2", 0),
+        ("prefill-stateless-layer-h2048-t65536-d3", 0),
+        ("prefill-stateless-layer-h2048-t65536-b4", 0),
+        ("prefill-stateless-layer-h2048-t65536-b16", 0),
+        ("prefill-stateless-layer-h2048-t65536-terms2", 0),
+        ("prefill-stateless-layer-h2048-t65536-terms8", 0),
+    ),
     "centre": (
         ("prefill-stateless-layer-h2048-t65536", 0),
         ("prefill-retaining-layer-h2048-t65536", 0),

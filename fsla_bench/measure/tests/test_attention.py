@@ -145,25 +145,21 @@ def test_a_projected_entry_draws_and_holds_no_qkv_where_the_plain_entry_holds_th
     assert plain_bytes == 3 * cell.B * cell.H * cell.tokens * cell.dv * 2
 
 
-def test_a_projected_entrys_cache_input_and_weights_are_the_seeded_draws_in_their_order(monkeypatch):
-    calls = []
-    cell, entry = _cpu_entry(monkeypatch, {"hidden": 256, "kv_heads": 2, "context": 512}, calls)
-    generator = torch.Generator(device="cpu").manual_seed(cell.seed + 1)
+def test_projection_weights_and_inputs_are_independent_of_cache_size(monkeypatch):
+    def operands(context, heads):
+        _, entry = _cpu_entry(monkeypatch, {"hidden": 256, "kv_heads": 2, "context": context, "heads": heads}, [])
+        held = _held(entry.launch)
+        x, = (t for t in held if t.shape == (1, 1024, 256))
+        w, = (t for t in held if t.shape == (256, (heads + 4) * 64))
+        q, k, v = w.split((heads * 64, 128, 128), dim=1)
+        caches = [t for t in held if t.shape == (1, 2, context + 1024, 64)]
+        assert len(caches) == 2 and not torch.equal(caches[0][:, :, :context], caches[1][:, :, :context])
+        return x, q, k, v
 
-    def draw(*shape, scale=1.0):
-        return (torch.randn(*shape, device="cpu", dtype=torch.float32, generator=generator) * scale).to(torch.bfloat16)
-
-    cache_k, cache_v = draw(1, 2, 512 + 1024, 64), draw(1, 2, 512 + 1024, 64)
-    x, w = draw(1, 1024, 256), draw(256, (4 + 2 * 2) * 64, scale=256 ** -0.5)
-    held = _held(entry.launch)
-    caches = [t for t in held if t.shape == cache_k.shape]
-    assert len(caches) == 2
-    #: the context is the drawn cache untouched; the first launch has written the projection into the tail
-    for expected in (cache_k, cache_v):
-        assert any(torch.equal(t[:, :, :512], expected[:, :, :512]) for t in caches)
-    assert any(torch.equal(t, x) for t in held if t.shape == x.shape)
-    assert any(torch.equal(t, w) for t in held if t.shape == w.shape)
-    assert calls == []
+    a, b, c = operands(512, 4), operands(1024, 4), operands(512, 8)
+    assert all(torch.equal(x, y) for x, y in zip(a, b, strict=True))
+    assert all(torch.equal(a[i], c[i]) for i in (0, 2, 3))
+    assert not torch.equal(a[2], a[3])
 
 
 def test_packed_projection_writes_only_the_new_slot_for_each_batch():

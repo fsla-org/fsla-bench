@@ -13,7 +13,7 @@ from pathlib import Path
 from fsla_bench.measure import forward
 
 REVISIONS = ("candidate", "baseline", "bench")
-PINS = ("results_commit", *REVISIONS)
+PAPER_REVISIONS = ("candidate", "bench")
 SIDES = ("left", "right")
 SELECTORS = ("group", *SIDES)
 METADATA = ("key", "column", "section")
@@ -28,7 +28,7 @@ def _identity(owner, bundle, pins):
     stamp = bundle["stamp"]
     if not re.fullmatch("[a-f0-9]{64}", bundle["digest"]):
         raise ValueError("invalid bundle digest")
-    if stamp["git_sha"] != pins[role] or stamp.get("diff_sha256"):
+    if role not in pins or stamp["git_sha"] != pins[role] or stamp.get("diff_sha256"):
         raise ValueError(f"{owner} has the wrong {role} revision")
     return {"git_sha": stamp["git_sha"], "digest": bundle["digest"],
             "environment_sha256": hashlib.sha256(bundle["environment"].encode()).hexdigest()}
@@ -44,7 +44,7 @@ def _unique(values, what):
 
 def _session(repository, pins, target, run):
     record, output = forward.load_session(repository, pins["results_commit"], target, run)
-    memory = target.startswith("//measure:memory.")
+    memory = target.startswith(("//measure:memory.", forward.PAPER_MEMORY))
     if memory != (record["semantics"].get("mode") == "memory"):
         raise ValueError("wrong session mode")
     owners = [entry["owner"] for entry in record["semantics"]["entries"]]
@@ -66,10 +66,11 @@ def _gap(req, reason):
     if not isinstance(reason, str) or not reason.strip():
         raise ValueError("a missing comparison needs a reason")
     row = {"request": req, "run": None, "memory_run": None, "status": "missing", "reason": reason,
-           "ratio": None, "ratio_iqr": None, "rounds": []}
+           "ratio": None, "ratio_iqr": None, "rounds": [], "sampling_limited": False, "prior_status": "missing"}
     for side in SIDES:
         row[side] = {"owner": req[side], "status": "missing", "reason": reason, "samples": 0, "bundle": None,
-                     "memory": None, "state_bytes": None, "peak_allocated_bytes": None}
+                     "memory": None, "state_bytes": None, "peak_allocated_bytes": None,
+                     "settled": None, "sampling_limited": False, "prior_status": "missing"}
     return row
 
 
@@ -167,12 +168,18 @@ def _observed(req, point, repository, pins, session):
 def export(selection: bytes, repository: Path | None = None) -> dict:
     """One row per explicit request, including named gaps. Reuse only identical session selectors."""
     spec = json.loads(selection, object_pairs_hook=forward.unique_fields)
-    if set(spec) != {"schema", "rows", *PINS} or spec["schema"] != "forward-selection/v1":
+    collection = spec.get("collection", "regression")
+    if collection not in forward.COLLECTIONS:
+        raise ValueError("unknown collection")
+    roles = REVISIONS if collection == "regression" else PAPER_REVISIONS
+    fields = {"schema", "rows", "results_commit", *roles}
+    metadata = {"collection": collection} if "collection" in spec else {}
+    if set(spec) != fields | metadata.keys() or spec["schema"] != "forward-selection/v1":
         raise ValueError("expected forward-selection/v1 and its exact revision fields")
     points = spec["rows"]
     if not isinstance(points, list) or not points:
         raise ValueError("empty selection")
-    pins = {k: spec[k] for k in PINS}
+    pins = {k: spec[k] for k in ("results_commit", *roles)}
     observed = any("reason" not in p for p in points)
     pinned = observed or any(value is not None for value in pins.values())
     if pinned and not _full_commits(pins):
@@ -185,7 +192,7 @@ def export(selection: bytes, repository: Path | None = None) -> dict:
 
     _unique((p["key"] for p in points), "row key")
     _unique(map(selector, points), "comparison")
-    roster = {selector(req): req for req in forward.requests()}
+    roster = {selector(req): req for req in forward.requests(collection)}
 
     @lru_cache(maxsize=2)
     def session(target, run, **selected):
@@ -205,8 +212,8 @@ def export(selection: bytes, repository: Path | None = None) -> dict:
             selected = pins
             if "revisions" in point:
                 revisions = point["revisions"]
-                if not isinstance(revisions, dict) or set(revisions) != set(REVISIONS) or not _full_commits(revisions):
-                    raise ValueError(f"{key}: revisions must supply full candidate, baseline and bench commits")
+                if not isinstance(revisions, dict) or set(revisions) != set(roles) or not _full_commits(revisions):
+                    raise ValueError(f"{key}: revisions must supply full {', '.join(roles)} commits")
                 selected = pins | revisions
             try:
                 row = _observed(req, point, repository, selected, session)
@@ -218,8 +225,8 @@ def export(selection: bytes, repository: Path | None = None) -> dict:
             raise ValueError(f"{key}: select a run and records, or supply only a reason")
         row.update({k: point[k] for k in METADATA if k in point})
         rows.append(row)
-    return dict(schema="forward-table/v1", selection_sha256=hashlib.sha256(selection).hexdigest(),
-                rows=sorted(rows, key=lambda r: r["key"]), **pins)
+    return dict(schema="forward-table/v1", policy=forward.PAPER_POLICY, selection_sha256=hashlib.sha256(selection).hexdigest(),
+                rows=sorted(rows, key=lambda r: r["key"]), **metadata, **pins)
 
 
 def main(argv=None):

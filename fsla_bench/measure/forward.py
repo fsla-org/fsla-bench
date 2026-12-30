@@ -12,38 +12,56 @@ import math
 import re
 import subprocess
 from pathlib import Path
+from statistics import median
 
 from fsla_devtools.cells import cell
+from fsla_devtools.cells.streams import PROTOCOL as DRAW_PROTOCOL
 from fsla_devtools.compare.evidence import complete
 from fsla_devtools.results import verdict
 from fsla_devtools.results.store import FORMAT, key, label_path
 from fsla_devtools.timing.memory import PROTOCOL as MEMORY_PROTOCOL
-from fsla_devtools.timing.session import CALLS_INSTEAD_OF_TIME, MIN_CALLS, MIN_TIME_S, noise_history, pooled, settled
+from fsla_devtools.timing.session import (
+    CALLS_INSTEAD_OF_TIME,
+    MAX_NOISE,
+    MIN_CALLS,
+    MIN_TIME_S,
+    STABLE_NOISE,
+    STABLE_WINDOW,
+    TIMEOUT_S,
+    noise_history,
+    pooled,
+    settled,
+)
 from fsla_devtools.timing.stopwatch import protocol
 
-from .groups import STANDARD
+from .groups import PAPER, PILOT, STANDARD
+
+COLLECTIONS = {"regression": STANDARD, "paper": PAPER, "pilot": PILOT}
+TIMING = {"regression": "//measure:session.", "paper": "//measure:paper_session.", "pilot": "//measure:pilot_session."}
+PAPER_MEMORY = "//measure:paper_memory."
 
 
-def _request(group, name, ref, kind):
+def _request(group, name, ref, kind, collection):
     subject = group.arms[0]
     spec = cell(name)
     p, c = (spec.tokens, 1) if spec.decode_steps else (spec.context, spec.tokens)
     left = f"@candidate//:{subject}_{name}"
     right = (f"@candidate//:{subject}_{ref}" if kind == "routing" else
              f"//measure:{ref.replace('@', '.')}.{group.cells[-1]}")
-    return {"target": "//measure:session." + group.name,
-            "memory_target": "//measure:memory." + group.name, "group": group.name,
+    reference = ref if kind == "routing" else group.cells[-1]
+    memory = "//measure:memory." if collection == "regression" else PAPER_MEMORY
+    return {"target": TIMING[collection] + group.name, "memory_target": memory + group.name, "group": group.name,
             "family": kind, "left": left, "right": right, "cell": name,
-            "reference_cell": ref if kind == "routing" else group.cells[-1],
+            "reference_cell": reference, "reference_seed": cell(reference).seed, "seed": spec.seed,
             "subject": subject, "scope": subject.partition("_")[0], "context": p, "tokens": c,
             "hidden": spec.hidden_size, "batch": spec.B,
             "heads": spec.H, "terms": spec.group, "slots": spec.routing.N, "d_v": spec.dv,
             "retained": bool(p or subject.endswith("_retaining"))}
 
 
-def requests():
+def requests(collection="regression"):
     """The candidate roster and central cells determine the expected pairs independently of successful runs."""
-    for group in STANDARD.values():
+    for group in COLLECTIONS[collection].values():
         if not group.forward:
             continue
         refs = group.flash_arms or group.linear_arms
@@ -52,28 +70,64 @@ def requests():
             p = spec.tokens if spec.decode_steps else spec.context
             for ref, params in refs:
                 if params.get("context", 0) == p:
-                    yield _request(group, name, ref, "fa4" if group.flash_arms else "fla")
+                    yield _request(group, name, ref, "fa4" if group.flash_arms else "fla", collection)
         for dense in group.cells[:-1]:
             if dense.startswith("layer-dense-softmax-"):
                 alternating = dense.replace("layer-dense-softmax-", "layer-alt-entmax1.5-", 1)
                 if alternating not in group.cells:
                     raise ValueError(f"{group.name} lacks the matching alternating cell for {dense}")
-                yield _request(group, alternating, dense, "routing")
+                yield _request(group, alternating, dense, "routing", collection)
 
 
+PAPER_POLICY = "paper-forward/v1"
+MIN_ROUNDS = 8
+ORDER_FIELDS = ("round", "rep", "process", "position", "generation", "previous_member")
+TARGET = {"relative_sd": MAX_NOISE, "stability": STABLE_NOISE, "window": STABLE_WINDOW,
+          "wall_seconds_per_live_member": TIMEOUT_S, "min_rounds": MIN_ROUNDS}
 SAMPLING = {"min_calls": MIN_CALLS, "min_gpu_ms": MIN_TIME_S * 1000, "calls_instead_of_time": CALLS_INSTEAD_OF_TIME}
+
+
+def _paper_roster(record, output):
+    """Bind the complete prospective roster, including failed members and candidate-only gain controls."""
+    target = output["session"]
+    for prefix, groups in ((TIMING["paper"], PAPER), (TIMING["pilot"], PILOT), (PAPER_MEMORY, PAPER)):
+        if target.startswith(prefix):
+            group = groups.get(target.removeprefix(prefix))
+            if group is None:
+                raise ValueError("unregistered paper session")
+            cells = group.cells[:-1] if group.forward else group.cells
+            expected = {f"@candidate//:{group.arms[0]}_{name}": name for name in cells}
+            for ref, _ in group.flash_arms or group.linear_arms:
+                expected[f"//measure:{ref.replace('@', '.')}.{group.cells[-1]}"] = group.cells[-1]
+            entries = record["semantics"]["entries"]
+            members = output["rows" if prefix == PAPER_MEMORY else "members"]
+            if (len(entries) != len(expected) or len(members) != len(expected)
+                    or {e["owner"]: [c["name"] for c in e["cells"]] for e in entries} != {k: [v] for k, v in expected.items()}
+                    or {m["owner"]: m["cell"] for m in members} != expected
+                    or output["bundles"].keys() != expected.keys()
+                    or record["provenance"]["checkouts"].keys() != expected.keys()):
+                raise ValueError("unexpected paper session roster")
+            return
 
 
 def _standard(record, output):
     semantics = record["semantics"]
     devices = output.get("machine", {}).get("devices", [])
+    pilot = output["session"].startswith(TIMING["pilot"])
+    if pilot and output["session"].removeprefix(TIMING["pilot"]) not in PILOT:
+        return False
     return (record["run"] == output["run"] and semantics.get("session") == output["session"]
             and record["label"] == "@fsla_bench" + output["session"]
             and semantics.get("sampling") == output.get("sampling") == SAMPLING
             and semantics.get("timer") == protocol() and semantics.get("clock") == "unlocked"
             and semantics.get("trace") == output.get("trace") == []
             and output.get("clock", {}).get("locked") is False
-            and semantics.get("rounds") == 8 and semantics.get("reps") == output.get("reps") == 11
+            and semantics.get("warmup") == output.get("warmup") == 10
+            and output.get("instrument") == protocol()["instrument"]
+            and output.get("first_round") == 0 and type(output.get("rounds")) is int
+            and output["rounds"] >= MIN_ROUNDS and output.get("exit") in ("settled", "timeout")
+            and semantics.get("rounds") == MIN_ROUNDS and type(output.get("reps")) is int
+            and semantics.get("reps") == output.get("reps") == (3 if pilot else 11)
             and semantics.get("processes_per_bundle") == output.get("processes_per_bundle") == 2
             and semantics.get("stopping") == output.get("stopping") == "stdrel"
             and len(devices) == 1 and "B200" in devices[0].get("name", ""))
@@ -96,11 +150,13 @@ def _matches(req, side, built):
         return False
     if scope == "op" and len(lengths) != 1:
         return False
+    if built.get("draw_protocol") != DRAW_PROTOCOL or built.get("seed") != req["seed" if side == "left" else "reference_seed"]:
+        return False
     if side == "left" or req["family"] == "routing":
         spec = cell(req["cell" if side == "left" else "reference_cell"])
         routing = json.loads(json.dumps(dataclasses.asdict(spec.routing)))
         return (all(built.get(k) == req[k] for k in ("heads", "terms", "slots", "hidden"))
-                and built.get("routing") == routing and built.get("seed") == spec.seed and built.get("gain") == spec.gain
+                and built.get("routing") == routing and built.get("gain") == spec.gain
                 and built["backend"] == ("decode" if spec.decode_steps else "prefill")
                 and (not req["context"] or built.get("prefix_source") == "production"))
     if req["family"] == "fla":
@@ -285,7 +341,7 @@ def _evidence(member, digest, evidence):
     return e
 
 
-def _read(req, side, output, evidence, standard):
+def _member(req, side, output, evidence, standard):
     owner = req[side]
     matches = [m for m in output["members"] if m["owner"] == owner]
     if len(matches) != 1:
@@ -320,35 +376,133 @@ def _read(req, side, output, evidence, standard):
         return result
     if not built:
         return dict(result, status="workload mismatch")
-    if m.get("settled") is not True:
-        return dict(result, status="unsettled")
     validation = _evidence(m, digest, evidence)
     if isinstance(validation, str):
         return dict(result, status=validation)
-    samples = [s for s in output["samples"] if s["member"] == m["id"]]
-    if not samples or any(not math.isfinite(s["gpu_ms"]) or s["gpu_ms"] <= 0 for s in samples):
+    result["validation"] = validation
+    return _observations(result, m, output)
+
+
+def _positive(value):
+    return type(value) in (int, float) and math.isfinite(value) and value > 0
+
+
+def _observations(result, member, output):
+    """Reproduce the recorded stop independently of the paper's observation rule."""
+    samples = [s for s in output["samples"] if s["member"] == member["id"]]
+    if not samples:
         return dict(result, status="invalid samples")
     seen = set()
     for sample in samples:
-        rnd, rep, process = (sample.get(k) for k in ("round", "rep", "process"))
-        if (any(type(v) is not int for v in (rnd, rep, process)) or rnd < 0 or not 0 <= rep < output["reps"]
-                or process != (rnd * output["reps"] + rep) % 2 or (rnd, rep) in seen):
+        rnd, rep, process, pos, generation = (sample.get(k) for k in ORDER_FIELDS[:-1])
+        if (any(type(v) is not int for v in (rnd, rep, process, pos, generation))
+                or not 0 <= rnd < output["rounds"] or not 0 <= rep < output["reps"]
+                or not 0 <= pos < len(output["members"]) or generation < 0
+                or process != (rnd * output["reps"] + rep) % 2 or (rnd, rep) in seen
+                or not _positive(sample.get("gpu_ms")) or not _positive(sample.get("sm_ghz"))):
             return dict(result, status="invalid samples")
         seen.add((rnd, rep))
-    if not settled([s["gpu_ms"] for s in samples], noise_history(samples)):
-        return dict(result, status="unsettled")
-    pool = m["pooled"]
+    samples.sort(key=lambda s: (s["round"], s["rep"]))
+    times = [s["gpu_ms"] for s in samples]
+    history = noise_history(samples)
+    minimum = (len(times) >= MIN_CALLS and
+               (sum(times) >= MIN_TIME_S * 1000 or len(times) >= CALLS_INSTEAD_OF_TIME))
+    if not minimum or len(history) < MIN_ROUNDS:
+        return dict(result, status="insufficient samples")
+    converged = settled(times, history)
+    if member.get("settled") is not converged:
+        return dict(result, status="inconsistent convergence")
+    if not converged and output["exit"] != "timeout":
+        return dict(result, status="inconsistent stopping outcome")
+    pool = member.get("pooled") or {}
     actual = pooled(samples, 2)
-    if any(pool.get(k) != actual[k] for k in ("gpu_ms", "gpu_iqr_ms")):
+    # Python's stdev implementation can round the last bits differently across versions.
+    # Retain the verified recorded value so replay emits identical JSON on each interpreter.
+    noise = pool.get("gpu_noise")
+    if (type(noise) not in (float, int) or not math.isfinite(noise) or noise < 0
+            or abs(noise - actual["gpu_noise"]) > 4 * math.ulp(actual["gpu_noise"])
+            or any(pool.get(k) != actual[k] for k in ("gpu_ms", "gpu_iqr_ms", "sm_ghz", "generations"))):
         return dict(result, status="inconsistent samples")
-    result.update(validation=validation, gpu_ms=pool["gpu_ms"], gpu_iqr_ms=pool["gpu_iqr_ms"],
-                  calls=pool.get("calls"), processes=pool.get("processes"), spread_ms=pool.get("spread_ms"),
-                  sm_ghz=pool.get("sm_ghz"))
+    calls = actual["calls"]
     if (any(pool.get(k) != actual[k] for k in ("calls", "processes", "spread_ms"))
-            or min(actual["calls"]) <= 0 or sum(actual["calls"]) != len(samples)
+            or min(calls) <= 0 or sum(calls) != len(samples)
             or actual["spread_ms"] is None or not math.isfinite(actual["spread_ms"])):
         return dict(result, status="missing process evidence")
+    rejected = member.get("throttled", 0)
+    if type(rejected) is not int or rejected < 0 or len(samples) + rejected != output["rounds"] * output["reps"]:
+        return dict(result, status="incomplete samples")
+    previous = _predecessors(output)
+    owners = {m["id"]: m["owner"] for m in output["members"] if "id" in m}
+    after_fsla, after_fa4, order = [], [], []
+    for s in samples:
+        key = (s["round"], s["rep"], s["position"])
+        if key not in previous:
+            return dict(result, status="invalid samples")
+        order.append([*(s[k] for k in ORDER_FIELDS[:-1]), previous[key]])
+        owner = owners.get(previous[key], "")
+        if owner.startswith(("@candidate//", "@baseline//")):
+            after_fsla.append(s["gpu_ms"])
+        elif owner.startswith("//measure:flash."):
+            after_fa4.append(s["gpu_ms"])
+    result.update({k: actual[k] for k in ("gpu_ms", "gpu_iqr_ms", "gpu_noise", "sm_ghz",
+                                           "processes", "spread_ms", "calls")})
+    result.update(order=order, samples=len(samples), sampling_limited=not converged, gpu_noise=noise,
+                  after_fsla_ms=median(after_fsla) if after_fsla else None, after_fsla_n=len(after_fsla),
+                  after_fa4_ms=median(after_fa4) if after_fa4 else None, after_fa4_n=len(after_fa4))
     return result
+
+
+def _predecessors(output):
+    """Order of accepted calls across all arms. Duplicate positions invalidate those samples."""
+    slots = {}
+    for s in output["samples"]:
+        key = (s.get("round"), s.get("rep"), s.get("position"))
+        if all(type(i) is int for i in key):
+            slots[key] = s["member"] if key not in slots else None
+    previous, prior = {}, None
+    for key, ident in sorted(slots.items()):
+        if ident is not None:
+            previous[key] = prior
+        prior = ident
+    return previous
+
+
+def _read(req, side, output, evidence, standard):
+    result = _member(req, side, output, evidence, standard)
+    recorded = next((m.get("settled") for m in output["members"] if m["owner"] == req[side]), None)
+    result["settled"] = recorded
+    result.setdefault("sampling_limited", False)
+    result["prior_status"] = "unsettled" if recorded is False else result["status"]
+    return result
+
+
+def _order_effects(output, members, rounds):
+    """Compare paired round medians and stratify matching repetitions by which side ran first."""
+    matched = {}
+    for sample in output["samples"]:
+        if sample["member"] in members:
+            key = sample["round"], sample["rep"]
+            matched.setdefault(key, {})[sample["member"]] = sample
+    left, right = members
+    strata = {"left_first": {}, "right_first": {}}
+    for (rnd, _), pair in matched.items():
+        if len(pair) == 2:
+            a, b = pair[left], pair[right]
+            by_round = strata["left_first" if a["position"] < b["position"] else "right_first"]
+            x, y = by_round.setdefault(rnd, ([], []))
+            x.append(a["gpu_ms"])
+            y.append(b["gpu_ms"])
+    summaries = {}
+    for name, entries in strata.items():
+        ratios = [median(x) / median(y) for x, y in entries.values()]
+        summaries[name] = {"ratio": median(ratios) if ratios else None, "rounds": len(ratios),
+                           "pairs": sum(len(x) for x, _ in entries.values())}
+    ratios = [median(rounds[0][i]) / median(rounds[1][i]) for i in sorted(rounds[0])]
+    by_order = [s["ratio"] for s in summaries.values() if s["ratio"] is not None]
+    by_round = min(ratios) < 1 < max(ratios)
+    reversal = len(by_order) == 2 and min(by_order) < 1 < max(by_order)
+    return {"ratio_range": [min(ratios), max(ratios)], "order_strata": summaries,
+            "round_sensitive": by_round, "order_sensitive": reversal, "direction_sensitive": by_round or reversal}
 
 
 def compare(req, record, output, evidence):
@@ -359,6 +513,21 @@ def compare(req, record, output, evidence):
     left, right = (_read(req, s, output, evidence, standard) for s in ("left", "right"))
     row = {"request": req, "run": record["run"], "exit": output.get("exit"), "restarts": output.get("restarts", []),
            "devices": output.get("machine", {}).get("devices"), "left": left, "right": right, "ratio": None}
+    row.update(policy=PAPER_POLICY, sampling_limited=left["sampling_limited"] or right["sampling_limited"],
+               stopping_target=TARGET, order_fields=ORDER_FIELDS, executed_rounds=output.get("rounds"),
+               attempts_per_round=output.get("reps"), stopping=output.get("stopping"),
+               arms=[{"id": m.get("id"), "owner": m["owner"], "status": m["status"],
+                      "settled": m.get("settled")} for m in output["members"]])
+    prior = next((m["prior_status"] for m in (left, right) if m["prior_status"] != "ok"), None)
+    row["prior_status"] = prior
+    verdict_row = _paired(req, row, output)
+    if prior is None:
+        verdict_row["prior_status"] = verdict_row["status"]
+    return verdict_row
+
+
+def _paired(req, row, output):
+    left, right = row["left"], row["right"]
     for member in (left, right):
         if member["status"] != "ok":
             return dict(row, status=member["status"])
@@ -370,11 +539,12 @@ def compare(req, record, output, evidence):
         for i, member in enumerate((left, right)):
             if sample["member"] == member["id"]:
                 rounds[i].setdefault(sample["round"], []).append(sample["gpu_ms"])
-    if len(rounds[0]) < verdict.MIN_ROUNDS or rounds[0].keys() != rounds[1].keys():
+    if len(rounds[0]) < max(MIN_ROUNDS, verdict.MIN_ROUNDS) or rounds[0].keys() != rounds[1].keys():
         return dict(row, status="insufficient matching rounds")
     row["rounds"] = sorted(rounds[0])
     stats = verdict.session(*[[r[key] for key in row["rounds"]] for r in rounds],
                             spread_ms=max(left["spread_ms"], right["spread_ms"]))
+    row.update(_order_effects(output, (left["id"], right["id"]), rounds))
     if not stats["resolved"] or stats["within_spread"]:
         return dict(row, status="within spread" if stats["within_spread"] else "unresolved")
     return dict(row, status="ok", ratio=stats["ratio"], ratio_iqr=stats["ratio_iqr"])
@@ -468,19 +638,21 @@ def _session(record, read):
     for member in output["rows" if memory else "members"]:
         if (member["owner"], member["cell"]) not in declared:
             raise ValueError("session contains an undeclared member")
+    _paper_roster(record, output)
     return record, output
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", action="store_true")
+    parser.add_argument("--collection", choices=COLLECTIONS, default="regression")
     parser.add_argument("--evidence", type=Path)
     parser.add_argument("--results", type=Path, help="fsla-results Git checkout")
     parser.add_argument("--memory", type=Path)
     parser.add_argument("record", type=Path, nargs="?")
     args = parser.parse_args()
     if args.manifest:
-        rows = list(requests())
+        rows = list(requests(args.collection))
     else:
         if not args.record:
             parser.error("supply a stored session record or --manifest")
@@ -488,7 +660,7 @@ def main():
         if args.evidence and not args.results:
             parser.error("--evidence requires --results")
         evidence = load_evidence(args.results, json.loads(args.evidence.read_text()), output) if args.evidence else []
-        rows = [compare(r, record, output, evidence) for r in requests() if r["target"] == output["session"]]
+        rows = [compare(r, record, output, evidence) for r in requests(args.collection) if r["target"] == output["session"]]
         if args.memory:
             _, memory = _load(args.memory)
             for row in rows:

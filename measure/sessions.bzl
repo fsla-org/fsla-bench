@@ -5,11 +5,12 @@ Each session and memory pass is a DEVICE SESSION (fsla-devtools' `device_session
 measures it on the platform its needs (`TIMING_NEEDS`) route it to, its worker holding what they name, and its store step
 stores it at its own label.
 
-For each group, ONE SESSION (`session.<group>`) over every bundle's entry of
+Each group's cross-commit session (`session.<group>`) covers every bundle's entry of
 those arms on the group's cells and the attention reference's, each entry's calls spread over `PROCESSES` processes of its
 bundle and pooled, so every pair the session compares carries its members' spread across processes and the verdict
 refuses a difference under it, and tracing nothing (`trace = []`: the GPU time of each graph replay alone) unless its group is a DIAGNOSTIC form (`diag-<group>`, `trace = ["cuda"]`: the per-kernel breakdown, stored at its own labels); one
-MEMORY pass a group (`memory.<group>`). An FSLA arm is a label: an arm the candidate does not export, or lacks an
+MEMORY pass a group (`memory.<group>`). The untraced paper and pilot targets select only candidate and
+reference entries. A paper memory pass uses the identical roster. An FSLA arm is a label: an arm the candidate does not export, or lacks an
 entry of on a cell the arm takes, fails this package's analysis; a baseline contributes the entries it exports, since a commit may
 predate an arm or a cell (a gap in its coverage, apart from a member that is run and refused). For each diff surface both bundles export and this bench holds a rule for (`RULES`), one verdict across the two
 commits (`diff.<surface>`), its gate and its store; they are manual, run on purpose (`bazel test --gpu_work //measure:diffs`),
@@ -53,6 +54,7 @@ PROCESSES = 2
 #: per-round ratios are over the rounds. `ACTIONS = k` would split them over k independent actions, k setups
 ROUNDS = 8
 REPS = 11
+PILOT_REPS = 3
 ACTIONS = 1
 
 #: WHAT A VERDICT OVER A SIDE ON THE DEVICE NEEDS of its platform (fsla-devtools' `diff_verdict(needs)`: a device action,
@@ -123,19 +125,25 @@ def _members(group):
     return members
 
 def _plan():
-    """Every session and memory pass, in order, each `(name, members, is_memory, trace, jit)`, and the gate groups' session programs."""
-    planned, gate = [], []
+    """One roster per group, shared by its timing and memory targets. The gate reads program manifests only."""
+    programs = {kind: {} for kind in ("session", "memory", "paper_session", "paper_memory", "pilot_session")}
     for name, group in sorted(GROUPS.items()):
         members = _members(group)
         if not members:
             fail("empty timing group %s" % name)
-        target = "session." + name
-        planned.append((target, members, False, group["trace"], group["jit"]))
-        if name in GATE:
-            gate += [":%s%s.program" % (target, ".action%d" % i if ACTIONS > 1 else "") for i in range(ACTIONS)]
-        if not group["trace"]:
-            planned.append(("memory." + name, members, True, [], group["jit"]))
-    return planned, gate
+        programs["session"][name] = members
+        if group["trace"]:
+            continue
+        programs["memory"][name] = members
+        if group["paper"]:
+            paper = [entry for entry in members if not entry.startswith("@baseline//")]
+            programs["paper_session"][name] = paper
+            programs["paper_memory"][name] = paper
+            if group["pilot"]:
+                programs["pilot_session"][name] = paper
+    return programs
+
+_PROGRAMS = _plan()
 
 def _flash_impl(name, visibility):
     declared = {}
@@ -184,22 +192,30 @@ linear = macro(
     implementation = _linear_impl,
 )
 
+def _paper_timeout(group):
+    """Reserve for the longest attention query, independently of the sampling policy."""
+    tokens = max([CELLS[c]["tokens"] for c in _qkv(group)] + [0])
+    if tokens >= 1048576:
+        return 900
+    if tokens >= 524288:
+        return 480
+    return 360
+
 def _sessions_impl(name, visibility, workspace):
-    for target, members, memory, trace, jit in _plan()[0]:
-        if memory:
-            continue
+    for group, members in _PROGRAMS[name].items():
         _device_session(
-            name = target,
+            name = name + "." + group,
             entries = members,
             needs = TIMING_NEEDS,
+            timeout_s = _paper_timeout(GROUPS[group]) if name == "paper_session" else 1800,
             processes_per_bundle = PROCESSES,
             rounds = ROUNDS,
-            reps = REPS,
+            reps = PILOT_REPS if name == "pilot_session" else REPS,
             actions = ACTIONS,
             workspace = workspace,
             venv = VENV,
-            trace = list(trace),
-            python_headers = PYTHON_HEADERS if jit else None,
+            trace = list(GROUPS[group]["trace"]),
+            python_headers = PYTHON_HEADERS if GROUPS[group]["jit"] else None,
             visibility = visibility,
         )
 
@@ -210,18 +226,18 @@ sessions = macro(
 )
 
 def _memory_impl(name, visibility, workspace):
-    for target, members, memory, _trace, jit in _plan()[0]:
-        if memory:
-            _device_session(
-                name = target,
-                entries = members,
-                memory = True,
-                python_headers = PYTHON_HEADERS if jit else None,
-                needs = TIMING_NEEDS,
-                workspace = workspace,
-                venv = VENV,
-                visibility = visibility,
-            )
+    for group, members in _PROGRAMS[name].items():
+        _device_session(
+            name = name + "." + group,
+            entries = members,
+            memory = True,
+            timeout_s = 300 if name == "paper_memory" else 1800,
+            python_headers = PYTHON_HEADERS if GROUPS[group]["jit"] else None,
+            needs = TIMING_NEEDS,
+            workspace = workspace,
+            venv = VENV,
+            visibility = visibility,
+        )
 
 memory = macro(
     doc = "Each group's memory pass, `<name>.<group>`, stored at its own label.",
@@ -230,7 +246,10 @@ memory = macro(
 )
 
 def _gate_sessions_impl(name, visibility):
-    native.filegroup(name = name, srcs = _plan()[1], visibility = visibility)
+    programs = [":session.%s.program" % group for group in GATE]
+    for kind in ("paper_session", "paper_memory", "pilot_session"):
+        programs.extend([":%s.%s.program" % (kind, group) for group in _PROGRAMS[kind]])
+    native.filegroup(name = name, srcs = programs, visibility = visibility)
 
 gate_sessions = macro(
     doc = "The gate groups' session programs, every bundle built.",
@@ -240,7 +259,7 @@ gate_sessions = macro(
 def _labels_impl(name, visibility, prefix):
     session_labels_file(
         name = name,
-        labels = ["%s:%s" % (prefix, target) for target, _members, _memory, _trace, _jit in _plan()[0]],
+        labels = ["%s:%s.%s" % (prefix, kind, group) for kind, groups in _PROGRAMS.items() for group in groups],
         visibility = visibility,
     )
 

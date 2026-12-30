@@ -6,6 +6,9 @@ a retaining call copies both state components into stable storage for graph repl
 """
 from __future__ import annotations
 
+from fsla_devtools.cells.streams import PROTOCOL as DRAW_PROTOCOL
+from fsla_devtools.cells.streams import Stream
+
 
 def prefill_plan(cell, params):
     """The plan a host can check before any device allocation. One explicit plan per label, never an implicit retry."""
@@ -47,7 +50,7 @@ def prefill_plan(cell, params):
             "context": 0, "tokens": c, "batch": b, "heads": h, "d_k": dk, "d_v": dv, "hidden": hidden,
             "dtype": "bfloat16", "causal": True, "retained": bool(retain), "normalize": True,
             "feature_map": "elu+1", "feature_source": "seeded_projection", "projection": scope != "op",
-            "output_projection": scope == "layer", "seed": cell.seed, "draw_seed": cell.seed + 1,
+            "output_projection": scope == "layer", "seed": cell.seed, "draw_protocol": DRAW_PROTOCOL,
             "segments": segments, "segment_count": len(segments), "split_owner": "caller" if segment else "none",
             "head_blocks": [[0, h]], "backend": backends[0] if len(set(backends)) == 1 else "mixed",
             "backends": backends, "state_per_head": dk * dv, "qk_bytes": qk_bytes,
@@ -72,23 +75,26 @@ def _inputs(plan, device):
     """Same BF16 operands across scopes. Draw each weight in [in,out] order, store only Linear's [out,in]."""
     import torch
 
-    generator = torch.Generator(device=device).manual_seed(plan["draw_seed"])
+    seed = plan["seed"]
     d, h, dk, dv = plan["hidden"], plan["heads"], plan["d_k"], plan["d_v"]
-    options = {"generator": generator, "device": device, "dtype": torch.float32}
-    x = torch.randn(plan["batch"], plan["tokens"], d, **options).bfloat16()
+    options = {"device": device, "dtype": torch.float32}
+    x = torch.randn(plan["batch"], plan["tokens"], d,
+                    generator=Stream.HIDDEN.generator(seed, device), **options).bfloat16()
 
-    def weight(inputs, outputs):
+    def weight(role, inputs, outputs):
+        generator = role.generator(seed, device)
         w = torch.empty(outputs, inputs, device=device, dtype=torch.bfloat16)
         rows = max(1, 2**23 // outputs)
         for start in range(0, inputs, rows):
             shape = min(inputs - start, rows), outputs
-            draw = torch.randn(*shape, **options).mul_(inputs ** -0.5)
+            draw = torch.randn(*shape, generator=generator, **options).mul_(inputs ** -0.5)
             w[:, start:start + rows].copy_(draw.T)
         return w
 
-    weights = weight(d, h * dk), weight(d, h * dk), weight(d, h * dv)
+    weights = (weight(Stream.QUERY_WEIGHT, d, h * dk), weight(Stream.KEY_WEIGHT, d, h * dk),
+               weight(Stream.VALUE_WEIGHT, d, h * dv))
     if plan["scope"] == "layer":
-        weights += (weight(h * dv, d),)
+        weights += (weight(Stream.OUTPUT_WEIGHT, h * dv, d),)
     return x, weights
 
 

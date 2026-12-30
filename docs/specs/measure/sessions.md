@@ -1,6 +1,6 @@
 ---
 id: measure/sessions
-spec: Two fsla bundles and the attention reference are timed in one interleaved session at the card's own clocks, each entry in two processes of its bundle, and every result is stored.
+spec: Sessions interleave the requested implementations at the card's own clocks, run each timing entry in two processes of its bundle and store results at distinct collection labels.
 applies-to:
   - "fsla_bench/measure/**"
   - "measure/**"
@@ -20,7 +20,7 @@ reference (`attention.py`); it defines no measurement of fsla's.
 
 ### The bundles
 
-A timing compares only inside the session that interleaved it, so the two commits are entries of ONE run.
+A cross-commit comparison interleaves both commits in one session.
 `MODULE.bazel` names two BUNDLES (fsla-devtools' `bundle` tag): `candidate`, the fsla checkout a run names
 (`--repo_env=FSLA_CANDIDATE=PATH`: a module names no machine path), built in place with the machine's fsla-devtools, and
 `baseline`, a commit of fsla, checked out under the machine's store and built by its own pins, which a run names when it
@@ -28,14 +28,67 @@ runs it: `--repo_env=FSLA_BASELINE=<fsla checkout or full commit sha>`, and, nam
 remote as it is when the command runs. No commit is pinned in `MODULE.bazel`, so there is none to move at a release. Each fetch builds what the commit's `//measure:all` holds of timing entries and its diff sides,
 and copies it into the repository: `@baseline//:kernel_produce_prefill_<cell>` is fsla's entry of that commit, its bundle (its
 Python, its library, its build record) the commit's own. A record names each member by that label, its bundle's digest
-and its stamped commit. A commit older than fsla-devtools' `timing_entry` rule is no bundle. A session's baseline is one commit, so a run's
+and its stamped commit. A commit older than fsla-devtools' `timing_entry` rule is no bundle. A cross-commit session's baseline is one commit, so its
 targets must be built with the same `FSLA_BASELINE` (or the same master head): another is a rebuild.
+
+### Collection targets
+
+Select the collection before running the group. Each target uses the registered group geometry, reference
+parameters and entry boundaries. For an approved device run, use the commands above with the target
+prefix from this table. The target prefix is part of the stored session name and label.
+
+| Timing target | Memory target | Members | Minimum sampling per member |
+| --- | --- | --- | --- |
+| `session.<group>` | `memory.<group>` | Engineering comparison with candidate, available baseline entries and requested references | 8 rounds × 11 attempts |
+| `paper_session.<group>` | `paper_memory.<group>` | Candidate and requested references or controls | 8 rounds × 11 attempts |
+| `pilot_session.<group>` | No separate memory target | Same members as the corresponding paper session | 8 rounds × 3 attempts |
+
+The `PAPER` groups are the matched forward comparisons and the gain controls defined by the group
+registry. The gain sweep interleaves four candidate entries. For controlled parameter sweeps,
+keep random draws fixed wherever geometry permits. All four logit gains (1, 4, 8 and 16) use
+the same initial weights and inputs from seed 7401 in the 2,048-wide sweep. Only the routing
+projection is scaled. Measure gain 4 again in the same session. Report support, mask density,
+execution plans and latencies separately from the centre's paired FA4 comparison. The `PILOT`
+subset covers the 524,288- and 1,048,576-token prompt lengths at op, projected and layer scope,
+both stateless and retaining. Prefix length and total tokens across a batch do not qualify a group.
+The short-repetition pilot has its own records. A group name ending in `-pilot` selects the
+single-prefix decode group and says nothing about repetitions.
+
+Paper and pilot programs omit baseline entries. Record only the owners that the program actually
+declares. Their entry descriptions, bundle digests and environments are in the stored semantics,
+and each measured owner has its own checkout stamp. No baseline revision is required for these
+observations. Loading the shared build package still resolves the baseline exports for regression
+targets and can build that bundle on the host. This costs no baseline device calls in paper or pilot
+collection. Compare order effects, medians and process spread on short, centre and long workloads
+before considering different collection protocols together.
+
+The single-term stateless layer sweep uses one read per writer and four FA4 query and KV heads.
+It doubles prompt length from 4,096 through 1,048,576, sharing its 65,536-token entry with the
+read-term sweep. The reference checks use `store_reference_one_term_lengths` for the other lengths,
+`store_reference_extremes` for the centre term controls and `store_reference_variations` for
+the supplemental grids, batches, read-term counts and populated prefixes. All three targets
+are in `//fsla_bench/measure/tests`.
+
+### Synthetic inputs
+
+The `operand-streams/v1` draw protocol assigns each logical operand a local generator.
+The FSLA root seed is 7401 for prompt, shape, state size and gain sweeps, 7430 for decode
+and 7431 for continuation. Reference cells use root zero. Prefix data, incoming tokens,
+query, key, value and output maps have separate streams. FA4 packs the three maps after
+drawing them. The number of query heads therefore has no effect on its KV weights.
+Prompt length and batch size leave weights fixed. Shared seeds give reproducible draws
+for identical shapes on the same device and software stack. A tensor with a different
+shape need not contain the smaller draw as a prefix. A shared root across different
+methods would also be insufficient to establish identical operands.
+
+Use the matching reader and numerical checks for each protocol. Keep observations from
+earlier registrations separate from these sweeps.
 
 ### Reference implementations
 
 **Normalized FLA prefill.** An explicit `scope` selects the normalized BF16 entry. Its QKV cell gives the batch,
 tokens, heads, value width and seed. Set `hidden` to the layer width and `dk` to the feature width per head.
-Each scope uses the same BF16 hidden input and projection weights, drawn from seed + 1. The `op` times one
+Each scope uses the same BF16 hidden input and projection weights, drawn from independent operand streams. The `op` times one
 call on ready ELU + 1 features and values. The `projected` call includes input projection and feature formation.
 The `layer` call uses the pinned LinearAttention layer with identity output normalization and its own output map.
 Calls of up to 64 tokens use fused recurrent attention, including short tails. Longer calls use chunk attention.
@@ -192,24 +245,23 @@ uses the same normalized implementation and explicit scope. Reference-only imple
 diagnostics stay outside the forward report. A session that failed on an entire side has no
 cross-system ratio (`fsla_bench.results.comparable`). The successful members retain their own rows.
 
-Each group has one session (`session.<group>`) over the declared members on its
-cells and the attention reference's, each timed call's SM clock read by the session program itself. A baseline entry must match the requested subject and exported scope. A group
-that names an arm the candidate exports no entry of, or one the arm takes (its kind of cell, decoding or continuing) that the candidate lacks an entry for,
-fails the analysis; a baseline contributes the entries it exports, since a commit may predate an arm or a cell: that is a gap in its
-coverage, apart from a member that is run and refused. The session is fsla-devtools' interleaved session (docs/specs/measurement/timing.md there: its
-barrier, warm-up, random order and resets), its worker holding the card to itself; an entry that cannot run on a cell
-(a binary without the arm, a setup that does not fit) is that member's failure and the session goes on. The bench
-compares two bundles, and a process of a bundle can run its entries apart from another process of the same bundle,
-which a comparison would read as a difference between the two codes: so EVERY SESSION RUNS EACH ENTRY IN TWO PROCESSES
-of its bundle (`processes_per_bundle = PROCESSES`, 2: Blake, 2026-11-30), the record holds each member's spread across
-them, and the verdict refuses a difference between two bundles' members no larger than that spread (`within_spread`).
-EVERY SESSION IS ONE ACTION OF `ROUNDS` x `reps` (Blake, 2026-12-03: the primitive stays one action of rounds x reps, and the number of
-setups is not tied to the statistics): fsla-devtools' `device_session(rounds = 8, reps, actions = 1)` sets each entry up and warms it once,
-then times at least 8 rounds of `reps` reps interleaved on one box, and on until every member settles (devtools' `stdrel` stopping, at most 15 s timed a member), one ratio a round; the verdict's median ratio and its spread across
-rounds are over those, and a round's ratio between two members is a same-box ratio. `actions = k` would split the rounds over k
-independent actions (k setups, assembled by `fsla_devtools.timing.rounds`, one box by affinity); the bench states `actions = 1`
-(Blake, 2026-12-03), so a session pays one setup.
-One MEMORY pass per group (`memory.<group>`) starts a fresh worker per member and cell. The
+Each engineering session includes all matching baseline entries. Missing candidate entries fail
+analysis. A baseline that predates an arm or cell contributes only the entries it exports for the
+requested subject and scope. Record a missing baseline entry separately from a member that failed
+during execution. In either collection, a runtime failure drops that member while the others continue.
+Every timing entry runs in two processes of its bundle. Process spread measures within-build variation.
+A difference within that spread receives no direction verdict.
+
+A session uses one action and one setup. Each process warms the call eagerly before capture, uploads
+the executable graph and runs ten warm-up replays. Timed rounds interleave entries in a newly shuffled
+order for each repetition. A member needs at least ten accepted calls and either 500 ms of accepted
+GPU time or 1,100 accepted calls. The adaptive `stdrel` criterion retains its 0.5% relative standard
+deviation target and stability check. The shared wall budget is 15 seconds per live member, counted
+from the start of timed rounds and checked only after the minimum eight rounds. Those rounds can
+consume the entire budget. The stored semantics declare the minimum and repetition count, and the
+session output records the realized rounds and stop reason.
+
+A memory pass starts a fresh worker for each member, with five calls per measurement phase. The
 `cuda_allocator_v2` record includes construction, eager samples after reset, graph capture and residency,
 replay samples and teardown. An eager result can survive a graph failure. Compare the allocated and reserved
 peaks separately. The inventory counts shared tensor backing once, including packed KV. A retained cache
@@ -218,9 +270,10 @@ The forward report requires the same group, member, cell, bundle digest, GPU mod
 and realized workload including strategy and storage layout. Numerical diagnostics and fallback explanations
 can differ. A matching memory record never makes an ineligible time eligible.
 
-Each session runs at the card's own clocks, which it records. Every timed call is one replay of the entry's call captured into a CUDA graph, and the headline is its
-GPU time (devtools' `gpu_ms`: the replay's span between two CUDA events). A STANDARD comparison session TRACES NOTHING (`trace = []`), whatever its group claims: a tracer
-slows the host's launches, and the timed replay is the headline. The per-kernel breakdown is a DIAGNOSTIC FORM run on purpose: a
+Each session records the unlocked SM clock. A timed call is one replay of the entry's captured CUDA graph.
+Its GPU time (`gpu_ms`) spans two in-graph device timestamps. The v3 stopwatch flushes L2 and holds the
+stream until the host queues the replay. A blocker timeout rejects the sample. Standard comparison,
+paper and pilot sessions use `trace = []`. The per-kernel breakdown runs separately. A
 group with a breakdown claim (the attention reference where the card is full, the dense linear-attention reference, the matched
 sweep and its axes, decode against a populated prefix and continued prefill) has a diagnostic group beside it, `diag-<group>`
 (`groups.diagnostic`), with the same cells, arms and sessions and `trace = ["cuda"]`, which adds each member's per-kernel
@@ -251,10 +304,10 @@ where none does; the oracle's and the producer's sides are on the host.
 ### Records
 
 Each target that stores keeps its samples at its own label (`records/fsla_bench/measure/<target>/<run>.json` in the data
-repository): a session at `@fsla_bench//measure:session.<group>`, a memory pass at `memory.<group>` (each stored by its store step), a cross-commit verdict at `store_diff.<surface>`, through
-`fsla_devtools.results`. A
-session's samples are raw and ordered (round, rep, position); which bundle is the reference for a ratio is chosen when
-the records are read (`bazel run //:checks.results -- verdict --reference @baseline`), within a session.
+repository). The collection targets above store their own timing and memory passes, and cross-commit
+verdicts use `store_diff.<surface>`. The store writes through `fsla_devtools.results`. Read the raw
+samples in round, repetition and position order. Compare only members of the same session. To select
+the engineering baseline, use `bazel run //:checks.results -- verdict --reference @baseline`.
 
 ### Tests
 
@@ -262,7 +315,9 @@ The groups are checked against the central cells at every fetch of `@bench_group
 session program, the bundle export and the diff (`test_session`, `test_export`, `test_diff`), and the bench's own
 `//fsla_bench/measure/tests:test_attention` holds the attention reference's implementations and its `Timed` to devtools' form, and
 `//tests/measure:test_sessions` (`tests.measure.test_sessions`) holds every session the gate builds at two processes a bundle, and every
-session's and memory pass's stored label to the store's form (`//measure:session_labels`).
+session's and memory pass's stored label to the store's form (`//measure:session_labels`). The host test
+reads every paper and pilot program manifest and checks the roster, label, sampling parameters,
+trace setting and matching memory membership without running device work.
 
 ## Why
 

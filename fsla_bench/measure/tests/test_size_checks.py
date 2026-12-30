@@ -28,6 +28,22 @@ def test_registered_workloads():
     assert size_checks._rows(1) == [0]
 
 
+def test_single_term_lengths_are_square_four_head_layer_checks():
+    lengths = list(size_checks._members("one_term_lengths"))
+    assert {spec.tokens for _, _, spec, _ in lengths} == {1 << i for i in range(12, 21) if i != 16}
+    for _, requests, spec, params in lengths:
+        assert spec.H == params["kv_heads"] == 4
+        assert params["scope"] == "layer" and not params["retain"]
+        assert all(r["terms"] == 1 and r["context"] == 0 for r in requests)
+
+
+def test_supplemental_checks_use_the_longest_prefix_and_registered_shape():
+    cases = [r for _, requests, _, _ in size_checks._members("variations") for r in requests]
+    assert {r["tokens"] for r in cases if r["context"] == 1048576} == {128, 256, 1024, 4096}
+    assert {r["batch"] for r in cases} == {1, 4, 16}
+    assert {r["terms"] for r in cases} == {2, 4, 8}
+
+
 def test_linear_samples_cross_key_blocks():
     spec = Cell(kind="qkv", seed=19, tokens=1033, H=2, dv=4, B=2)
     plan = linear.prefill_plan(spec, {"dk": 8, "hidden": 16, "scope": "layer"})
@@ -43,7 +59,8 @@ def test_fa4_sampled_checks_use_real_launch_and_validate_shape(monkeypatch, reta
     _cpu(monkeypatch)
     spec = Cell(kind="qkv", seed=11, tokens=73, H=4, dv=64, B=2)
     params = {"impl": "FA4", "native": 1, "scope": "layer", "hidden": 32, "kv_heads": 2, "retain": retain}
-    request = {"right": "reference", "scope": "layer", "family": "fa4", "batch": 2, "context": 0, "tokens": 73,
+    request = {"right": "reference", "reference_seed": spec.seed, "scope": "layer", "family": "fa4", "batch": 2,
+               "context": 0, "tokens": 73,
                "subject": "layer_prefill_retaining" if retain else "layer_prefill_stateless", "retained": bool(retain),
                "heads": 2, "terms": 2, "d_v": 64, "hidden": 32}
     row = size_checks._check([request], spec, params)

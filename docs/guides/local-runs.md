@@ -33,7 +33,7 @@ on the platform its needs route it to. See [the measurement suite](../specs/meas
 the baseline's is built on its first miss (a master head the machine has none of); the gate reads the bundles the checkout's pointers name:
 
 ```bash
-bazel build --gpu_work //measure:session.layer-alt-entmax1.5-64x64-T2048-s0.produce --repo_env=FSLA_CANDIDATE=<fsla checkout>
+bazel build --gpu_work //measure:session.layer-alt-entmax1.5-64x64-T2048-w512-b2-s0.produce --repo_env=FSLA_CANDIDATE=<fsla checkout>
 bazel --bundle candidate <fsla checkout>      # the candidate's bundle alone, and this checkout pointed at it
 bazel --bundle baseline [<checkout or sha>]   # the baseline's, master's head when none is named
 ```
@@ -70,25 +70,35 @@ A `forward-selection/v1` JSON object has a `schema` field with that value, `resu
 The bench revision identifies the measured reference and its validation. Pin the exporter
 checkout independently when recording the command.
 
+The default collection is `regression`. For a baseline-free roster use
+`python3 -m fsla_bench.measure.forward --manifest --collection paper` or select `pilot` for
+the reduced long-prompt experiment. Set the matching top-level `collection` in the selection
+and omit `baseline` throughout, including from row revisions. The report binds all declared
+owners to their respective revisions, including failed peers, and rejects an incomplete roster.
+The timing target identifies the protocol. Both prospective collections use `paper_memory`
+for an explicitly selected matching memory pass. Keep the collections separate until short,
+central and long controls establish comparable medians, order effects and process spread.
+Gain sweeps are candidate-only controls outside the pair manifest.
+
 * Give each point a distinct `key`. Copy `group`, `left` and `right` from one manifest entry.
   The last two are member owner labels. Optional `section` and `column` fields travel with the row.
 * Select the timing `run`, optional `memory_run` and a `records` array of evidence selectors as
   described in the [session specification](../specs/measure/sessions.md#forward-comparisons).
   Include one selector per validated owner. The results commit applies to every input.
 * A measured point can select a different set of code revisions by including a `revisions`
-  object with exactly three full lowercase commit hashes, `candidate`, `baseline` and `bench`.
+  object containing full lowercase commit hashes for exactly the code roles above.
   That set applies to the entire comparison, including both members, the memory run and the
   numerical evidence. The table includes the object only on rows where the selection supplied
   it. All other rows use the top-level pins. Choose the run explicitly in either case.
 * For an unmeasured point, replace the run and evidence fields with a nonempty `reason`.
-  A roster consisting entirely of such gaps may use four null pins and omit `--results`.
+  A roster consisting entirely of such gaps may use null pins and omit `--results`.
   Repeated keys, repeated pairs, unknown requests, mismatched revisions and conflicting joins
   fail the export. A missing or malformed selected record is an error. The reader never picks a
   replacement run.
 
 ### Table
 
-The `forward-table/v1` object carries the four selection pins, the SHA-256 of the exact selection
+The `forward-table/v1` object carries the selection pins, the SHA-256 of the exact selection
 bytes in `selection_sha256` and one row per key in sorted order. Each measured row keeps the
 request, member and run IDs, bundle digests and environment hashes, validation bindings,
 actual execution plans, support observations, clock, timing protocol and paired decision.
@@ -97,7 +107,21 @@ by process and `throttled` counts discarded calls. The `product_support` means p
 per-head product by its number of samples, separately for writes and for each read term.
 They describe active slots. They cannot identify visited tiles. A failed peer leaves its partner's observations visible. A null `ratio` means the
 pair cannot support a ratio. Leave a gap there. For resolved pairs `ratio` is the median of
-the within-round ratios, left over right. Values below one favor the left member.
+the within-round ratios, left over right. A value below one means lower observed latency
+on the left. For speedup, reverse each round before taking the median.
+
+The `paper-forward/v1` policy keeps the recorded exit, per-member `settled`, `prior_status`
+and stopping target. An otherwise valid timeout with at least eight observed rounds,
+both processes, ten accepted calls and either 500 ms of GPU time or 1,100 calls can supply
+a latency even when adaptive sampling missed its target. Label such members and their
+comparisons “sampling limit reached” wherever shown. The 0.5% relative SD target and
+stability check still determine convergence. The engineering verdict is independent.
+
+Read `ratio_range` as the observed round range. `order_strata` splits matched repetitions
+by relative launch order. If `direction_sensitive` is true, report the median descriptively
+and avoid naming a winner. Each member's `order` follows `order_fields`, with the preceding
+accepted member ID across all arms. Differences after FSLA or FA4 are associations.
+A missing validation, invalid sample, failed warmup or blocker cannot supply a latency.
 
 `peak_allocated_bytes` is the maximum warmed eager PyTorch allocation from the separately selected
 memory run. Capture and replay diagnostics remain under `memory`. A failed timed call can still

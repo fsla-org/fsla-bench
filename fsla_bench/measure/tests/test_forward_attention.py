@@ -199,7 +199,8 @@ def test_stateless_binding(monkeypatch, scope, kv_heads):
     group = f"prefill-stateless-{scope}-h2048-t65536{suffix}"
     req = next(r for r in forward.requests() if r["group"] == group and r["family"] == "fa4")
     owner = req["right"]
-    built = dict(case["built"], tokens=req["tokens"], segments=[req["tokens"]], batch=req["batch"],
+    built = dict(case["built"], seed=req["reference_seed"], tokens=req["tokens"],
+                 segments=[req["tokens"]], batch=req["batch"],
                  heads=req["heads"] * req["terms"], kv_heads=req["heads"], hidden=0 if scope == "op" else req["hidden"])
     assert forward._matches(req, "right", built)
     bundle = {"digest": "sha", "environment": "env"}

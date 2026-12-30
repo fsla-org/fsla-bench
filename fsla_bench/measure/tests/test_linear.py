@@ -185,3 +185,14 @@ def test_bf16_handoff_stress_and_zero_norm_refuse_false_passes():
 def test_last_contiguous_row_keeps_its_backing_storage():
     state = torch.zeros(1, 2, 4, 4), torch.zeros(1, 11, 2, 4, dtype=torch.bfloat16)[:, -1:].contiguous()
     assert linear._state_sizes(state) == (128 + 16, 128 + 176)
+
+
+def test_independent_weights_across_shapes():
+    x, weights = linear._inputs(_plan("layer", 64), "cpu")
+    for tokens, batch in ((128, 2), (64, 1)):
+        _, other = linear._inputs(_plan("layer", tokens, batch=batch), "cpu")
+        assert all(torch.equal(a, b) for a, b in zip(weights, other, strict=True))
+    y, wider = linear._inputs(_plan("layer", 64, dk=8), "cpu")
+    assert torch.equal(x, y)
+    assert not torch.equal(weights[0], weights[1])
+    assert all(torch.equal(weights[i], wider[i]) for i in (2, 3))

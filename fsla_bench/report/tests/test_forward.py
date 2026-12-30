@@ -24,8 +24,13 @@ def _record(label, run, semantics, checkouts):
 
 
 @pytest.fixture
-def fixture(monkeypatch):
+def fixture(monkeypatch, request):
     req, record, output, evidence = _session()
+    paper = getattr(request, "param", None) == "paper"
+    if paper:
+        req = next(r for r in forward.requests("paper") if r["group"] == req["group"])
+        output["session"] = record["semantics"]["session"] = req["target"]
+        record["label"] = "@fsla_bench" + req["target"]
     point = dict(key="decode", section="4.4", run=RUN, memory_run=MEMORY, records=[], **{k: req[k] for k in SELECTORS})
     selection = dict(schema="forward-selection/v1", rows=[point], **PINS)
     output["run"] = RUN
@@ -74,11 +79,15 @@ def fixture(monkeypatch):
         reports.append((oracle, report))
         point["records"].append({"owner": owner, "family": family, "run": run, "case": "test", "coverage": "exact"})
 
-    base = req["left"].replace("@candidate", "@baseline")
-    stamps[base] = {"git_sha": PINS["baseline"]}
-    baseline = {"digest": "e" * 64, "environment": "other"}
-    entries.append({"owner": base, "cells": [{"name": req["cell"]}], "bundle": baseline})
-    output["bundles"][base] = dict(baseline, stamp=stamps[base])
+    if paper:
+        selection.pop("baseline")
+        selection.update(collection="paper")
+    else:
+        base = req["left"].replace("@candidate", "@baseline")
+        stamps[base] = {"git_sha": PINS["baseline"]}
+        baseline = {"digest": "e" * 64, "environment": "other"}
+        entries.append({"owner": base, "cells": [{"name": req["cell"]}], "bundle": baseline})
+        output["bundles"][base] = dict(baseline, stamp=stamps[base])
     memory["bundles"] = deepcopy(output["bundles"])
     timing = _record(record["label"], RUN, dict(record["semantics"], entries=entries, machine=output["machine"]), stamps)
     mem = _record("@fsla_bench" + memory["session"], MEMORY,
@@ -348,4 +357,118 @@ def test_explicit_gap_has_no_observations(fixture):
     assert row["run"] is row["ratio"] is None
     point["ratio"] = 0.1
     with pytest.raises(ValueError):
+        _row(selection)
+
+
+def _limited(output):
+    output["rounds"] = 8
+    output["samples"] = [s for s in output["samples"] if s["round"] < 8]
+    for member in output["members"]:
+        samples = [s for s in output["samples"] if s["member"] == member["id"]]
+        for sample in samples:
+            sample["gpu_ms"] *= 10
+        if member["id"] == "left":
+            samples[-1]["gpu_ms"] += 1
+            member["settled"] = False
+        member["pooled"] = pooled(samples, 2)
+
+
+def test_valid_timeout_retains_every_sample_and_reports_stop_separately(fixture):
+    selection, output, *_ = fixture
+    _limited(output)
+    row = _row(selection)
+    assert row["policy"] == forward.PAPER_POLICY
+    assert row["status"] == "ok" and row["prior_status"] == "unsettled"
+    assert row["exit"] == "timeout" and row["sampling_limited"]
+    assert row["ratio_range"][0] <= row["ratio"] <= row["ratio_range"][1]
+    left = row["left"]
+    assert left["sampling_limited"] and left["settled"] is False
+    assert left["gpu_noise"] > 0.005 and len(left["processes"]) == 2 and left["calls"] == [44, 44]
+    assert len(left["order"]) == 88 and left["after_fa4_n"] > 0
+    assert not row["right"]["sampling_limited"]
+
+
+@pytest.mark.parametrize("problem", ["settled", "exit", "evidence", "noise", "duration", "coordinate", "position",
+                                     "generation", "clock", "coverage", "processes", "spread"])
+def test_timeout_never_bypasses_validation(fixture, problem):
+    selection, output, *_ = fixture
+    _limited(output)
+    left = output["members"][0]
+    first = output["samples"][0]
+    if problem == "settled":
+        left["settled"] = True
+    elif problem == "exit":
+        output["exit"] = "settled"
+    elif problem == "evidence":
+        selection["rows"][0]["records"].pop(0)
+    elif problem == "noise":
+        left["pooled"]["gpu_noise"] += 1e-7
+    elif problem == "duration":
+        first["gpu_ms"] = float("nan")
+    elif problem == "coordinate":
+        first["rep"] = 11
+    elif problem == "position":
+        first["position"] = -1
+    elif problem == "generation":
+        first["generation"] = -1
+    elif problem == "clock":
+        first["sm_ghz"] = 0.0
+    elif problem == "coverage":
+        output["samples"] = [s for s in output["samples"] if s["member"] != "left" or s["rep"] < 3]
+    elif problem == "processes":
+        left["pooled"]["processes"][0] += 0.5
+    else:
+        left["pooled"]["spread_ms"] += 0.5
+    row = _row(selection)
+    assert row["ratio"] is None and "gpu_ms" not in row["left"]
+    assert row["right"]["status"] == "ok"
+    assert row["left"]["peak_allocated_bytes"] == 90 << 20
+
+
+def test_rounding_in_verified_relative_sd_is_portable(fixture):
+    import math
+    selection, output, *_ = fixture
+    _limited(output)
+    stats = output["members"][0]["pooled"]
+    stats["gpu_noise"] = math.nextafter(stats["gpu_noise"], 1.0)
+    assert _row(selection)["left"]["gpu_noise"] == stats["gpu_noise"]
+
+
+def test_detect_direction_changes_by_round_and_launch_order(fixture):
+    selection, output, *_ = fixture
+    for member in output["members"]:
+        samples = [s for s in output["samples"] if s["member"] == member["id"]]
+        for s in samples:
+            late = s["position"] == 1
+            s["gpu_ms"] = 10 + late * 0.04 + (s["round"] % 3) * 0.0001
+        member["pooled"] = pooled(samples, 2)
+    row = _row(selection)
+    assert row["direction_sensitive"] and row["round_sensitive"] and row["order_sensitive"]
+    assert row["order_strata"]["left_first"]["ratio"] < 1 < row["order_strata"]["right_first"]["ratio"]
+    assert row["ratio"] is None and row["status"] == "within spread"
+
+
+@pytest.mark.parametrize("fixture", ["paper"], indirect=True)
+def test_pinned_paper_collection(fixture):
+    selection, output, memory, _ = fixture
+    point, = selection["rows"]
+    point["revisions"] = {k: PINS[k] for k in ("candidate", "bench")}
+    table = export(json.dumps(selection).encode(), Path("results"))
+    assert table["collection"] == "paper" and "baseline" not in table
+    row, = table["rows"]
+    assert row["status"] == "ok" and row["memory_run"] == MEMORY
+    assert row["attempts_per_round"] == 11 and len(row["arms"]) == 2
+    assert row["request"]["memory_target"] == memory["session"]
+    with pytest.raises(ValueError, match="revision fields"):
+        _row(dict(selection, baseline=PINS["baseline"]))
+    output["members"].pop()
+    with pytest.raises(ValueError, match="roster"):
+        _row(selection)
+
+
+def test_paper_protocol_cannot_be_assigned_to_a_regression_run(fixture):
+    selection, _, _, _ = fixture
+    selection.pop("baseline")
+    selection.update(collection="paper")
+    with pytest.raises(ValueError, match="paper_session"):
         _row(selection)
