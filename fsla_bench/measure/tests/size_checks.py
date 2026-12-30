@@ -23,6 +23,8 @@ SUITES = {
         ("prefill-stateless-layer-h2048-t65536-n256-fla", 0),
     ),
     "extremes": (
+        ("prefill-stateless-layer-h2048-t1048576", 0),
+        ("prefill-retaining-layer-h2048-t1048576", 0),
         ("prefill-stateless-layer-h2048-t65536-n4096-fla", 0),
         ("prefill-stateless-op-h2048-t65536-terms1", 0),
         ("prefill-stateless-layer-h2048-t65536-terms1", 0),

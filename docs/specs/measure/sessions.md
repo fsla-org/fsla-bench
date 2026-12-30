@@ -167,7 +167,8 @@ Use `bazel build --gpu_work //fsla_bench/measure/tests:store_reference_sizes` on
 layer checks. These use the registered stateless and retaining FA4 entries and single-call FLA at feature
 width 256. The separate `//fsla_bench/measure/tests:store_reference_extremes` target checks single-call
 FLA at width 4,096, stateless FA4 at one and sixteen query heads per KV head (op and layer), and projected
-and layer FA4 decode after a populated 1,048,576-token prefix.
+and layer FA4 decode after a populated 1,048,576-token prefix. It also checks full-layer FA4 on a
+1,048,576-token prompt, both returning outputs alone and retaining the cache.
 
 The instrument replays each full workload in a CUDA graph. It checks the output at zero-based rows
 0, 63, 64, 1,023, 1,024, the midpoint and the last token, or the sole appended row for decode.

@@ -14,15 +14,17 @@ from fsla_bench.measure.tests.test_forward_attention import _cpu
 def test_registered_workloads():
     centre = list(size_checks._members("centre"))
     extremes = list(size_checks._members("extremes"))
-    assert len(centre) == 3 and len(extremes) == 7
+    assert len(centre) == 3 and len(extremes) == 9
     assert all(spec.tokens == 65536 and params["scope"] == "layer" for _, _, spec, params in centre)
     assert {p["dk"] for _, _, _, p in centre + extremes if "dk" in p} == {256, 4096}
-    assert {(p["scope"], spec.H) for _, _, spec, p in extremes if spec.tokens > 1 and "kv_heads" in p} == {
+    assert {(p["scope"], spec.H) for _, _, spec, p in extremes if spec.tokens == 65536 and "kv_heads" in p} == {
         (scope, heads) for scope in ("layer", "op") for heads in (4, 64)
     }
     assert {p["scope"] for _, _, spec, p in extremes if spec.tokens == 1 and p["context"] == 1048576} == {
         "layer", "projected"
     }
+    assert {(p["scope"], p["retain"], spec.H, p["kv_heads"]) for _, _, spec, p in extremes
+            if spec.tokens == 1048576} == {("layer", 0, 16, 4), ("layer", 1, 16, 4)}
     assert size_checks._rows(1) == [0]
 
 
