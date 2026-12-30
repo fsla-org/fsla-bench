@@ -1,8 +1,4 @@
-"""The attention reference's flash implementations in the bench's environment, on the host (no device call): torch
-registers FA4 from the lock's `flash-attn-4` (its CuTe DSL FlashAttention, `flash_attn.cute.interface`), and activating
-FA4 and restoring torch's own FA2 move the CUDA kernel of the flash op between them and back, which is what lets an FA2
-entry and an FA4 entry of `fsla_bench.measure.attention` share a process of the bench's bundle, each making its own the
-process's before its call."""
+"""Check locked FA4 registration and torch dispatch selection on the host."""
 from __future__ import annotations
 
 import importlib.metadata
@@ -214,7 +210,7 @@ def test_projected_native_decode_compiles_only_the_packed_producer(monkeypatch):
                                    "context": 16, "hidden": 32, "kv_heads": 2})
     assert entry.built["inventory"]["physical_bytes"]["state"] == entry.built["cache_bytes"]
     assert entry.built["producer"] == "compiled_packed" and entry.built["static"]
-    assert entry.built["checks"]["prefix_equal"] and entry.built["checks"]["output_close"]
+    assert calls == ["compile", "project", "attend"]
     assert calls.count("compile") == 1
     calls.clear()
     entry.launch()

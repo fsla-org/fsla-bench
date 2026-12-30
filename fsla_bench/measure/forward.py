@@ -12,29 +12,28 @@ import math
 import re
 import subprocess
 from pathlib import Path
-from statistics import median
 
 from fsla_devtools.cells import cell
 from fsla_devtools.cells.streams import PROTOCOL as DRAW_PROTOCOL
 from fsla_devtools.compare.evidence import complete
-from fsla_devtools.results import verdict
 from fsla_devtools.results.store import FORMAT, key, label_path
 from fsla_devtools.timing.memory import PROTOCOL as MEMORY_PROTOCOL
 from fsla_devtools.timing.session import (
     CALLS_INSTEAD_OF_TIME,
+    INDEPENDENT,
     MAX_NOISE,
     MIN_CALLS,
     MIN_TIME_S,
     STABLE_NOISE,
     STABLE_WINDOW,
     TIMEOUT_S,
-    noise_history,
-    pooled,
-    settled,
+    check_independent,
+    schedule,
+    seed_of,
 )
 from fsla_devtools.timing.stopwatch import protocol
 
-from .groups import PAPER, PILOT, STANDARD
+from .groups import GAIN_CELLS, PAPER, PILOT, STANDARD
 
 COLLECTIONS = {"regression": STANDARD, "paper": PAPER, "pilot": PILOT}
 TIMING = {"regression": "//measure:session.", "paper": "//measure:paper_session.", "pilot": "//measure:pilot_session."}
@@ -46,9 +45,9 @@ def _request(group, name, ref, kind, collection):
     spec = cell(name)
     p, c = (spec.tokens, 1) if spec.decode_steps else (spec.context, spec.tokens)
     left = f"@candidate//:{subject}_{name}"
-    right = (f"@candidate//:{subject}_{ref}" if kind == "routing" else
+    right = (f"@candidate//:{subject}_{ref}" if kind in ("routing", "gain") else
              f"//measure:{ref.replace('@', '.')}.{group.cells[-1]}")
-    reference = ref if kind == "routing" else group.cells[-1]
+    reference = ref if kind in ("routing", "gain") else group.cells[-1]
     memory = "//measure:memory." if collection == "regression" else PAPER_MEMORY
     return {"target": TIMING[collection] + group.name, "memory_target": memory + group.name, "group": group.name,
             "family": kind, "left": left, "right": right, "cell": name,
@@ -62,6 +61,10 @@ def _request(group, name, ref, kind, collection):
 def requests(collection="regression"):
     """The candidate roster and central cells determine the expected pairs independently of successful runs."""
     for group in COLLECTIONS[collection].values():
+        if group.cells == GAIN_CELLS and collection == "paper":
+            reference, = [name for name in group.cells if cell(name).gain == 4]
+            for name in group.cells:
+                yield _request(group, name, reference, "gain", collection)
         if not group.forward:
             continue
         refs = group.flash_arms or group.linear_arms
@@ -79,11 +82,10 @@ def requests(collection="regression"):
                 yield _request(group, alternating, dense, "routing", collection)
 
 
-PAPER_POLICY = "paper-forward/v1"
+PAPER_POLICY = "paper-forward/v2"
 MIN_ROUNDS = 8
-ORDER_FIELDS = ("round", "rep", "process", "position", "generation", "previous_member")
 TARGET = {"relative_sd": MAX_NOISE, "stability": STABLE_NOISE, "window": STABLE_WINDOW,
-          "wall_seconds_per_live_member": TIMEOUT_S, "min_rounds": MIN_ROUNDS}
+          "wall_seconds_per_worker": TIMEOUT_S, "min_rounds": MIN_ROUNDS}
 SAMPLING = {"min_calls": MIN_CALLS, "min_gpu_ms": MIN_TIME_S * 1000, "calls_instead_of_time": CALLS_INSTEAD_OF_TIME}
 
 
@@ -110,13 +112,43 @@ def _paper_roster(record, output):
             return
 
 
+def _isolated_roster(output):
+    """Check the seeded worker order and that accepted calls from separate processes never overlap."""
+    if output.get("seed") != seed_of(output["run"]) or not output.get("box") or output.get("restarts"):
+        return False
+    ids = [m["id"] for m in output["members"]]
+    expected = schedule(ids, 2, output["seed"])
+    workers = [(m["id"], w) for m in output["members"] for w in m.get("workers", [])]
+    if len(workers) != len(expected) or len(set(ids)) != len(ids):
+        return False
+    positions = {}
+    for ident, w in workers:
+        index = w.get("index")
+        if (type(index) is not int or not 0 <= index < len(expected) or type(w.get("process")) is not int
+                or index in positions.values() or expected[index] != (ident, w["process"])):
+            return False
+        positions[ident, w["process"]] = index
+    previous = -1
+    for sample in output["samples"]:
+        index = positions.get((sample.get("member"), sample.get("process")), -1)
+        if index < 0 or index < previous or "position" in sample or "generation" in sample:
+            return False
+        previous = index
+    good = [w for _, w in workers if w.get("status") == "ok"]
+    return (output["rounds"] == max((w.get("rounds", 0) for _, w in workers), default=0)
+            and output.get("exit") == ("timeout" if any(w.get("exit") == "timeout" for w in good) else "settled"))
+
+
 def _standard(record, output):
     semantics = record["semantics"]
     devices = output.get("machine", {}).get("devices", [])
     pilot = output["session"].startswith(TIMING["pilot"])
     if pilot and output["session"].removeprefix(TIMING["pilot"]) not in PILOT:
         return False
-    return (record["run"] == output["run"] and semantics.get("session") == output["session"]
+    return (output.get("protocol") == semantics.get("protocol") == INDEPENDENT
+            and semantics.get("processes_per_member") == output.get("processes_per_member") == 2
+            and "primer" not in output and "primer" not in semantics
+            and record["run"] == output["run"] and semantics.get("session") == output["session"]
             and record["label"] == "@fsla_bench" + output["session"]
             and semantics.get("sampling") == output.get("sampling") == SAMPLING
             and semantics.get("timer") == protocol() and semantics.get("clock") == "unlocked"
@@ -128,9 +160,8 @@ def _standard(record, output):
             and output["rounds"] >= MIN_ROUNDS and output.get("exit") in ("settled", "timeout")
             and semantics.get("rounds") == MIN_ROUNDS and type(output.get("reps")) is int
             and semantics.get("reps") == output.get("reps") == (3 if pilot else 11)
-            and semantics.get("processes_per_bundle") == output.get("processes_per_bundle") == 2
             and semantics.get("stopping") == output.get("stopping") == "stdrel"
-            and len(devices) == 1 and "B200" in devices[0].get("name", ""))
+            and len(devices) == 1 and "B200" in devices[0].get("name", "") and _isolated_roster(output))
 
 
 def _matches(req, side, built):
@@ -152,7 +183,7 @@ def _matches(req, side, built):
         return False
     if built.get("draw_protocol") != DRAW_PROTOCOL or built.get("seed") != req["seed" if side == "left" else "reference_seed"]:
         return False
-    if side == "left" or req["family"] == "routing":
+    if side == "left" or req["family"] in ("routing", "gain"):
         spec = cell(req["cell" if side == "left" else "reference_cell"])
         routing = json.loads(json.dumps(dataclasses.asdict(spec.routing)))
         return (all(built.get(k) == req[k] for k in ("heads", "terms", "slots", "hidden"))
@@ -169,6 +200,7 @@ def _matches(req, side, built):
     end = req["context"] + req["tokens"]
     return (built.get("backend") == "flash" and built.get("implementation") == "FA4"
             and built.get("native") is True and built.get("num_splits") == 0
+            and (not req["context"] or built.get("prefix_source") == "drawn")
             and built.get("heads") == req["heads"] * req["terms"] and built.get("kv_heads") == req["heads"]
             and built.get("tail") == ([req["context"], end] if req["retained"] else None)
             and built.get("state_bytes") == (4 * req["batch"] * req["heads"] * end * req["d_v"] if req["retained"] else 0)
@@ -206,11 +238,10 @@ def _blob(repository, revision, path):
     return json.loads(result.stdout, object_pairs_hook=unique_fields)
 
 
-def _pinned(repository, revision, family, run):
+def _record(repository, revision, label, run):
     """Only read the selected immutable pair of store envelope and output."""
     if not re.fullmatch("[0-9a-f]{40}", revision) or not re.fullmatch(r"[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9.-]+", run):
         raise ValueError("evidence needs a full results commit and a run ID")
-    label = _STORES[family]
     base = Path("records") / label_path(label)
     row = _blob(repository, revision, base / f"{run}.json")
     source = label.split("//", 1)[1].replace(":store_", ":")
@@ -222,10 +253,15 @@ def _pinned(repository, revision, family, run):
             or stamp.get("diff_sha256") or not stamp.get("git_sha")):
         raise ValueError("inconsistent numerical record")
     report = _blob(repository, revision, base / row["output"])
+    return report, stamp["git_sha"]
+
+
+def _pinned(repository, revision, family, run):
+    report, commit = _record(repository, revision, _STORES[family], run)
     if (report.get("schema") != "forward-numerics/v1" or report.get("family") != family
             or "B200" not in report.get("device", "")):
         raise ValueError("wrong numerical instrument or platform")
-    return report, stamp["git_sha"]
+    return report, commit
 
 
 def _binding(selection, output, report, revision, commit):
@@ -268,20 +304,105 @@ def _binding(selection, output, report, revision, commit):
                 *_PATH, "seed", "heads", "kv_heads", "batch", "d_k", "d_v", "hidden", "head_blocks")):
             raise ValueError("exact coverage needs the same workload")
     selected = {name: row}
+    stress = {}
     if family == "fla" and len(built["segments"]) > 1:
-        for stress in ("long-controlled", "long-seeded"):
-            selected[stress] = report["cases"][stress]
+        stress = {k: report["cases"].get(k) for k in ("long-controlled", "long-seeded")}
     observed = complete(report.get("tests", {}), report.get("expected_cases", ()), report["cases"])
-    status = "passed" if report["complete"] is True and observed else "incomplete"
+    case_tests = [v for k, v in report.get("tests", {}).items() if k.endswith(f"[{name}]")]
+    covered = (report["complete"] is True and observed) or (
+        name in report.get("expected_cases", ()) and case_tests == ["passed"])
+    status = "passed" if covered else "incomplete"
     if any(r["status"] == "failed" for r in selected.values()):
         status = "failed"
     elif any(r["status"] != "passed" or r["rule"] != row["rule"] for r in selected.values()):
         status = "incomplete"
-    return {"owner": owner, "path": _path(owner, built), "digest": bundle["digest"], "target": target,
+    return {"stress": stress, "owner": owner, "path": _path(owner, built), "digest": bundle["digest"], "target": target,
             "run": selection["run"], "artifact": _STORES[family], "results_commit": revision, "oracle_revision": commit,
             "coverage": coverage, "reason": selection.get("reason"), "size_checks": selection.get("size_checks"),
             "cases": list(selected), "errors": {k: v for r in selected.values() for k, v in r["errors"].items()},
             "rule": row["rule"], "exact_checks": all(r["exact_checks"] is True for r in selected.values()), "status": status}
+
+
+_SIZE_STORES = {
+    "fsla": {"@fsla//measure/tests:store_forward_" + suffix for suffix in ("sizes", "variations")},
+    "reference": {"@fsla_bench//fsla_bench/measure/tests:store_reference_" + suffix
+                  for suffix in ("sizes", "variations", "one_term_lengths", "extremes", "splits")},
+}
+
+
+def _size(repository, revision, citation, family, member, bundle, commit):
+    """Resolve the exact envelope, then distinguish a representative case from the timed traversal."""
+    fsla = family == "fsla"
+    if not isinstance(citation, dict) or not all(isinstance(v, str) and v for v in citation.values()):
+        raise ValueError("invalid size-check citation")
+    label = citation.get("store")
+    if (set(citation) != {"store", "run", "revision", "source", "case"}
+            or label not in _SIZE_STORES["fsla" if fsla else "reference"]
+            or citation["revision"] != commit
+            or citation["source"] != f"records/{label_path(label)}/{citation['run']}/output.json"):
+        raise ValueError("wrong size-check citation")
+    report, source = _record(repository, revision, label, citation["run"])
+    if (source != commit or report.get("schema") != ("forward-numerics/v1" if fsla else "reference-size-checks/v1")
+            or "B200" not in report.get("device", "")
+            or any(not bundle.get(k) or report["bundle"][k] != bundle[k] for k in ("digest", "environment"))):
+        raise ValueError("size evidence belongs to another implementation")
+    case = report["cases"][citation["case"]]
+    built = member["built"]
+    if case["status"] != "passed":
+        return dict(citation, status=case["status"], reason=case.get("reason"), matching_workload=False)
+    tested = case["built"]
+    if fsla:
+        oracle = tested["oracle"]
+        if report["family"] != family or citation["case"] != oracle["subject"] + "." + oracle["cell"]:
+            raise ValueError("wrong seeded FSLA case")
+        tested = dict(tested, subject=oracle["subject"], level=tested["scope"])
+        # Transfer between grid sizes may change depth. Preserve the routing family
+        # and, at the same topology, the actual per-level pattern.
+        route, measured = tested["routing"], built["routing"]
+        if (set(route["write"]) != set(measured["write"])
+                or {v for term in route["read"] for v in term} != {v for term in measured["read"] for v in term}
+                or (route["topology"] == measured["topology"] and route != measured)):
+            raise ValueError("wrong routing for seeded size check")
+        checked = case["checked_output_tokens"]
+        boundary = "stored FSLA operands"
+        same_owner = oracle["cell"] == member["cell"]
+    else:
+        group = STANDARD.get(citation["case"])
+        arms = group and (group.flash_arms or group.linear_arms)
+        owners = {f"//measure:{arm.replace('@', '.')}.{group.cells[-1]}" for arm, _ in arms or ()}
+        if case["family"] != family or case["owner"] not in owners:
+            raise ValueError("wrong reference family")
+        rows = case["rows"]
+        if not rows or rows != sorted(set(rows)) or any(type(i) is not int or not 0 <= i < tested["tokens"] for i in rows):
+            raise ValueError("invalid sampled rows")
+        checked = len(rows)
+        boundary = "ready operands" if tested["scope"] == "op" else "FP64 reprojection"
+        same_owner = case["owner"] == member["owner"]
+    required = ("backend", "draw_protocol", "dtype", "causal", "seed", "heads", "kv_heads", "batch",
+                "terms", "gain", "implementation", "native", "d_k", "d_v", "normalize", "feature_map")
+    if (case["execution"] != "graph" or type(checked) is not int or not 0 < checked <= tested["tokens"]
+            or any(tested.get(k) != built.get(k) for k in required)
+            or bool(tested["context"]) != bool(built["context"])):
+        raise ValueError("inapplicable size check")
+    fields = (*_PATH, "subject", "head_blocks", "strategy", "strategy_limits", "prefix_plan", "cell_fields",
+              "hidden", "prefix_source", "producer", "projection", "static", "query_layout", "output_projection")
+    matched = same_owner and all(tested.get(k) == built.get(k) for k in fields)
+    errors = case["errors"]
+    expected = {"output"}
+    if tested["retained"]:
+        expected.update(("mass", "numerator") if fsla else ("k", "v"))
+    passed = (expected <= errors.keys() and case.get("finite_whole_output") is not False
+              and all(e.get("passed") is True and e.get("nonfinite") == 0 and
+                      all(type(e.get(k)) in (float, int) and math.isfinite(e[k]) and e[k] >= 0
+                          for k in ("error_sq", "max_abs", "reference_sq"))
+                      and e["error_sq"] <= case["rule"]["relative_l2"] ** 2 * e["reference_sq"]
+                      for e in errors.values()))
+    return dict(citation, status="passed" if passed else "failed", matching_workload=matched,
+                reference=boundary, subject=tested["subject"], tokens=tested["tokens"], context=tested["context"],
+                dimensions={k: tested[k] for k in ("hidden", "heads", "slots", "d_k", "terms", "batch") if k in tested},
+                checked_output_tokens=checked, rows=case.get("rows"), segments=tested["segments"],
+                head_blocks=tested["head_blocks"], checked_all_outputs=checked == tested["tokens"],
+                finite_whole_output=case.get("finite_whole_output"), state_checks=sorted(expected - {"output"}))
 
 
 def load_evidence(repository, manifest, output):
@@ -291,7 +412,28 @@ def load_evidence(repository, manifest, output):
         if set(selection) - {"family", "run", "owner", "case", "coverage", "reason", "size_checks"}:
             raise ValueError("select evidence by run and case without supplying verdicts")
         report, commit = _pinned(repository, revision, selection["family"], selection["run"])
-        rows.append(_binding(selection, output, report, revision, commit))
+        seeded = selection["coverage"] == "exact" and bool(selection.get("size_checks"))
+        control = dict(selection, coverage="representative") if seeded else selection
+        row = _binding(control, output, report, revision, commit)
+        owner = selection["owner"]
+        member, = [m for m in output["members"] if m["owner"] == owner]
+        sizes = [_size(repository, revision, c, selection["family"], member, output["bundles"][owner], commit)
+                 for c in selection.get("size_checks", ())]
+        row["size_checks"] = sizes
+        row["matching_workload"] = any(c["matching_workload"] for c in sizes)
+        if seeded:
+            if not row["matching_workload"]:
+                raise ValueError("exact coverage needs a matching seeded workload and plan")
+            row["coverage"] = "exact"
+        if sizes:
+            row["reason"] = " ".join(
+                f"{c['case']} at prefix {c['context']} checked {c['checked_output_tokens']} of "
+                f"{c['tokens']} output positions per sequence against {c['reference']}. "
+                f"Segment count {len(c['segments'])}, head block count {len(c['head_blocks'])}."
+                if c["status"] == "passed" else f"{c['case']} did not pass." for c in sizes)
+        if any(c["status"] != "passed" for c in sizes):
+            row["status"] = "failed"
+        rows.append(row)
     return rows
 
 
@@ -318,9 +460,8 @@ def _evidence(member, digest, evidence):
         required.update(("k", "v"))
     if built.get("library") == "fla" and built["retained"]:
         required.update(("numerator", "running_keys"))
-    if built.get("library") == "fla" and len(built["segments"]) > 1:
-        required.update(f"long-{case}.{part}" for case in ("controlled", "seeded") for part in
-                        ("output", "late", "numerator", "running_keys", "next_output", "next_numerator", "next_running_keys"))
+    if built.get("library") == "fla" and len(built["segments"]) > 1 and not e.get("matching_workload"):
+        return "unverified"
     if member["owner"].startswith("@candidate") and built["retained"]:
         required.add("state")
     if not isinstance(e["errors"], dict) or not required.issubset(e["errors"]):
@@ -350,8 +491,8 @@ def _member(req, side, output, evidence, standard):
     result = {"id": m["id"], "owner": owner, "cell": m["cell"], "status": m["status"]}
     if m["status"] != "ok":
         error = str(m.get("error") or m.get("reason") or "")
-        kinds = ("estimated_infeasible", "indexing_risk", "session_memory_pressure", "numerical_failure",
-                 "KernelNotBuilt", "OutOfMemoryError", "illegal memory access")
+        kinds = ("unsupported_call", "capacity_lower_bound", "estimated_infeasible", "indexing_risk",
+                 "session_memory_pressure", "numerical_failure", "KernelNotBuilt", "OutOfMemoryError", "illegal memory access")
         failure = next((key for key in kinds if key in error), "member failure")
         if "blocking kernel timed out" in error:
             failure = "blocking kernel timeout"
@@ -376,95 +517,34 @@ def _member(req, side, output, evidence, standard):
         return result
     if not built:
         return dict(result, status="workload mismatch")
+    result = _independent(result, m, output)
     validation = _evidence(m, digest, evidence)
     if isinstance(validation, str):
-        return dict(result, status=validation)
+        return dict(result, status=validation, timing_status=result["status"], validation_status=validation)
+    result.update(timing_status=result["status"], validation_status="passed")
     result["validation"] = validation
-    return _observations(result, m, output)
-
-
-def _positive(value):
-    return type(value) in (int, float) and math.isfinite(value) and value > 0
-
-
-def _observations(result, member, output):
-    """Reproduce the recorded stop independently of the paper's observation rule."""
-    samples = [s for s in output["samples"] if s["member"] == member["id"]]
-    if not samples:
-        return dict(result, status="invalid samples")
-    seen = set()
-    for sample in samples:
-        rnd, rep, process, pos, generation = (sample.get(k) for k in ORDER_FIELDS[:-1])
-        if (any(type(v) is not int for v in (rnd, rep, process, pos, generation))
-                or not 0 <= rnd < output["rounds"] or not 0 <= rep < output["reps"]
-                or not 0 <= pos < len(output["members"]) or generation < 0
-                or process != (rnd * output["reps"] + rep) % 2 or (rnd, rep) in seen
-                or not _positive(sample.get("gpu_ms")) or not _positive(sample.get("sm_ghz"))):
-            return dict(result, status="invalid samples")
-        seen.add((rnd, rep))
-    samples.sort(key=lambda s: (s["round"], s["rep"]))
-    times = [s["gpu_ms"] for s in samples]
-    history = noise_history(samples)
-    minimum = (len(times) >= MIN_CALLS and
-               (sum(times) >= MIN_TIME_S * 1000 or len(times) >= CALLS_INSTEAD_OF_TIME))
-    if not minimum or len(history) < MIN_ROUNDS:
-        return dict(result, status="insufficient samples")
-    converged = settled(times, history)
-    if member.get("settled") is not converged:
-        return dict(result, status="inconsistent convergence")
-    if not converged and output["exit"] != "timeout":
-        return dict(result, status="inconsistent stopping outcome")
-    pool = member.get("pooled") or {}
-    actual = pooled(samples, 2)
-    # Python's stdev implementation can round the last bits differently across versions.
-    # Retain the verified recorded value so replay emits identical JSON on each interpreter.
-    noise = pool.get("gpu_noise")
-    if (type(noise) not in (float, int) or not math.isfinite(noise) or noise < 0
-            or abs(noise - actual["gpu_noise"]) > 4 * math.ulp(actual["gpu_noise"])
-            or any(pool.get(k) != actual[k] for k in ("gpu_ms", "gpu_iqr_ms", "sm_ghz", "generations"))):
-        return dict(result, status="inconsistent samples")
-    calls = actual["calls"]
-    if (any(pool.get(k) != actual[k] for k in ("calls", "processes", "spread_ms"))
-            or min(calls) <= 0 or sum(calls) != len(samples)
-            or actual["spread_ms"] is None or not math.isfinite(actual["spread_ms"])):
-        return dict(result, status="missing process evidence")
-    rejected = member.get("throttled", 0)
-    if type(rejected) is not int or rejected < 0 or len(samples) + rejected != output["rounds"] * output["reps"]:
-        return dict(result, status="incomplete samples")
-    previous = _predecessors(output)
-    owners = {m["id"]: m["owner"] for m in output["members"] if "id" in m}
-    after_fsla, after_fa4, order = [], [], []
-    for s in samples:
-        key = (s["round"], s["rep"], s["position"])
-        if key not in previous:
-            return dict(result, status="invalid samples")
-        order.append([*(s[k] for k in ORDER_FIELDS[:-1]), previous[key]])
-        owner = owners.get(previous[key], "")
-        if owner.startswith(("@candidate//", "@baseline//")):
-            after_fsla.append(s["gpu_ms"])
-        elif owner.startswith("//measure:flash."):
-            after_fa4.append(s["gpu_ms"])
-    result.update({k: actual[k] for k in ("gpu_ms", "gpu_iqr_ms", "gpu_noise", "sm_ghz",
-                                           "processes", "spread_ms", "calls")})
-    result.update(order=order, samples=len(samples), sampling_limited=not converged, gpu_noise=noise,
-                  after_fsla_ms=median(after_fsla) if after_fsla else None, after_fsla_n=len(after_fsla),
-                  after_fa4_ms=median(after_fa4) if after_fa4 else None, after_fa4_n=len(after_fa4))
     return result
 
 
-def _predecessors(output):
-    """Order of accepted calls across all arms. Duplicate positions invalidate those samples."""
-    slots = {}
-    for s in output["samples"]:
-        key = (s.get("round"), s.get("rep"), s.get("position"))
-        if all(type(i) is int for i in key):
-            slots[key] = s["member"] if key not in slots else None
-    previous, prior = {}, None
-    for key, ident in sorted(slots.items()):
-        if ident is not None:
-            previous[key] = prior
-        prior = ident
-    return previous
+def _independent(result, member, output):
+    """Report each worker's own stopping outcome. A healthy worker cannot rescue a short peer."""
+    try:
+        checked = check_independent(member, output)
+    except (KeyError, TypeError, ValueError) as exc:
+        return dict(result, status=str(exc) if isinstance(exc, ValueError) else "invalid worker observations")
+    workers, pool = checked["workers"], checked["pooled"]
+    limited = not member["settled"]
+    result.update(workers=workers, worker_plans_verified=True, samples=member["calls"], sampling_limited=limited)
+    observed = [{s["round"] for s in output["samples"] if s["member"] == member["id"] and s["process"] == w["process"]}
+                for w in workers]
+    if not checked["minimum"] or any(len(rounds) < MIN_ROUNDS for rounds in observed):
+        return dict(result, status="insufficient samples")
+    for w in workers:
+        w.update(low_variation=w["noise"] <= MAX_NOISE, stable_only=w["settled"] and w["noise"] > MAX_NOISE)
+    result.update(low_variation=all(w["low_variation"] for w in workers),
+                  stable_only=not limited and any(w["stable_only"] for w in workers))
+    result.update({k: pool[k] for k in ("gpu_ms", "gpu_iqr_ms", "gpu_noise", "sm_ghz", "processes", "spread_ms", "calls")})
+    return result
 
 
 def _read(req, side, output, evidence, standard):
@@ -472,37 +552,7 @@ def _read(req, side, output, evidence, standard):
     recorded = next((m.get("settled") for m in output["members"] if m["owner"] == req[side]), None)
     result["settled"] = recorded
     result.setdefault("sampling_limited", False)
-    result["prior_status"] = "unsettled" if recorded is False else result["status"]
     return result
-
-
-def _order_effects(output, members, rounds):
-    """Compare paired round medians and stratify matching repetitions by which side ran first."""
-    matched = {}
-    for sample in output["samples"]:
-        if sample["member"] in members:
-            key = sample["round"], sample["rep"]
-            matched.setdefault(key, {})[sample["member"]] = sample
-    left, right = members
-    strata = {"left_first": {}, "right_first": {}}
-    for (rnd, _), pair in matched.items():
-        if len(pair) == 2:
-            a, b = pair[left], pair[right]
-            by_round = strata["left_first" if a["position"] < b["position"] else "right_first"]
-            x, y = by_round.setdefault(rnd, ([], []))
-            x.append(a["gpu_ms"])
-            y.append(b["gpu_ms"])
-    summaries = {}
-    for name, entries in strata.items():
-        ratios = [median(x) / median(y) for x, y in entries.values()]
-        summaries[name] = {"ratio": median(ratios) if ratios else None, "rounds": len(ratios),
-                           "pairs": sum(len(x) for x, _ in entries.values())}
-    ratios = [median(rounds[0][i]) / median(rounds[1][i]) for i in sorted(rounds[0])]
-    by_order = [s["ratio"] for s in summaries.values() if s["ratio"] is not None]
-    by_round = min(ratios) < 1 < max(ratios)
-    reversal = len(by_order) == 2 and min(by_order) < 1 < max(by_order)
-    return {"ratio_range": [min(ratios), max(ratios)], "order_strata": summaries,
-            "round_sensitive": by_round, "order_sensitive": reversal, "direction_sensitive": by_round or reversal}
 
 
 def compare(req, record, output, evidence):
@@ -511,43 +561,36 @@ def compare(req, record, output, evidence):
         raise ValueError("requested target and stored session differ")
     standard = _standard(record, output)
     left, right = (_read(req, s, output, evidence, standard) for s in ("left", "right"))
-    row = {"request": req, "run": record["run"], "exit": output.get("exit"), "restarts": output.get("restarts", []),
+    row = {"request": req, "run": record["run"], "exit": output.get("exit"), "protocol": output.get("protocol"),
            "devices": output.get("machine", {}).get("devices"), "left": left, "right": right, "ratio": None}
     row.update(policy=PAPER_POLICY, sampling_limited=left["sampling_limited"] or right["sampling_limited"],
-               stopping_target=TARGET, order_fields=ORDER_FIELDS, executed_rounds=output.get("rounds"),
+               stopping_target=TARGET,
                attempts_per_round=output.get("reps"), stopping=output.get("stopping"),
                arms=[{"id": m.get("id"), "owner": m["owner"], "status": m["status"],
                       "settled": m.get("settled")} for m in output["members"]])
-    prior = next((m["prior_status"] for m in (left, right) if m["prior_status"] != "ok"), None)
-    row["prior_status"] = prior
-    verdict_row = _paired(req, row, output)
-    if prior is None:
-        verdict_row["prior_status"] = verdict_row["status"]
-    return verdict_row
+    return _comparison(req, row)
 
 
-def _paired(req, row, output):
+def _comparison(req, row):
     left, right = row["left"], row["right"]
     for member in (left, right):
         if member["status"] != "ok":
             return dict(row, status=member["status"])
+    if req["family"] == "gain" and (left["digest"] != right["digest"] or any(
+            left["built"].get(k) != right["built"].get(k) for k in ("seed", "routing", "heads", "terms", "tokens"))):
+        return dict(row, status="gain control mismatch")
     if req["family"] == "routing" and (left["digest"] != right["digest"] or any(
             left["built"].get(k) != right["built"].get(k) for k in ("seed", "gain", "segments", "strategy", "head_blocks"))):
         return dict(row, status="routing mismatch")
-    rounds = [{}, {}]
-    for sample in output["samples"]:
-        for i, member in enumerate((left, right)):
-            if sample["member"] == member["id"]:
-                rounds[i].setdefault(sample["round"], []).append(sample["gpu_ms"])
-    if len(rounds[0]) < max(MIN_ROUNDS, verdict.MIN_ROUNDS) or rounds[0].keys() != rounds[1].keys():
-        return dict(row, status="insufficient matching rounds")
-    row["rounds"] = sorted(rounds[0])
-    stats = verdict.session(*[[r[key] for key in row["rounds"]] for r in rounds],
-                            spread_ms=max(left["spread_ms"], right["spread_ms"]))
-    row.update(_order_effects(output, (left["id"], right["id"]), rounds))
-    if not stats["resolved"] or stats["within_spread"]:
-        return dict(row, status="within spread" if stats["within_spread"] else "unresolved")
-    return dict(row, status="ok", ratio=stats["ratio"], ratio_iqr=stats["ratio_iqr"])
+    a, b = left["gpu_ms"], right["gpu_ms"]
+    within = abs(a - b) <= max(left["spread_ms"], right["spread_ms"])
+    overlap = max(min(left["processes"]), min(right["processes"])) <= min(max(left["processes"]), max(right["processes"]))
+    return dict(row, status="ok", ratio=a / b, speedup=b / a, within_process_spread=within,
+                worker_overlap=overlap, uncertain=within or overlap or row["sampling_limited"])
+
+
+def _workload(built):
+    return {k: v for k, v in built.items() if k not in ("checks", "support")}
 
 
 def attach_memory(row, memory):
@@ -558,10 +601,6 @@ def attach_memory(row, memory):
         raise ValueError("incompatible memory protocol")
     if not row.get("devices") or row["devices"] != memory.get("machine", {}).get("devices"):
         raise ValueError("memory pass used a different device or driver")
-
-    def workload(built):
-        # Results of numerical checks and free-memory diagnostics may vary between fresh workers.
-        return {k: v for k, v in built.items() if k not in ("checks", "support", "fallback_reason")}
 
     for side in ("left", "right"):
         member = row[side]
@@ -577,10 +616,9 @@ def attach_memory(row, memory):
         if measurement.get("run", memory["run"]) != memory["run"]:
             raise ValueError("memory member belongs to another run")
         if measurement["status"] == "ok":
-            if "built" not in member:
-                member["memory"] = {"status": "unmatched"}
-                continue
-            if workload(member["built"]) != workload(measurement["built"]):
+            if not _matches(row["request"], side, measurement["built"]):
+                raise ValueError("memory pass measured a different workload or execution strategy")
+            if "built" in member and _workload(member["built"]) != _workload(measurement["built"]):
                 raise ValueError("memory pass measured a different workload or execution strategy")
             if (measurement.get("graph_status") not in ("ok", "failed") or not measurement.get("eager")
                     or (measurement["graph_status"] == "ok" and not measurement.get("replay"))):
@@ -624,8 +662,15 @@ def _session(record, read):
     if run != output["run"] or any(semantics[k] != output[k] for k in ("session", "machine")):
         raise ValueError("record and output selectors differ")
     memory = semantics.get("mode") == "memory"
-    if memory and (semantics["protocol"] != output["protocol"] or semantics["calls"] != output["calls"]):
-        raise ValueError("memory protocol differs from the stored record")
+    if memory:
+        if (semantics.get("protocol") != MEMORY_PROTOCOL or output.get("protocol") != MEMORY_PROTOCOL
+                or semantics["calls"] != output["calls"]):
+            raise ValueError("memory protocol differs from the stored record")
+    else:
+        if output.get("protocol") != INDEPENDENT or semantics.get("protocol") != INDEPENDENT:
+            raise ValueError("independent timing protocol required")
+        if not output.get("box") or provenance.get("box") != output["box"]:
+            raise ValueError("independent timing requires the recorded GPU identity")
     declared = set()
     for entry in semantics["entries"]:
         owner = entry["owner"]

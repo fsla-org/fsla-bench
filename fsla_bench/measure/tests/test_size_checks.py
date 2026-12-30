@@ -26,6 +26,8 @@ def test_registered_workloads():
     assert {(p["scope"], p["retain"], spec.H, p["kv_heads"]) for _, _, spec, p in extremes
             if spec.tokens == 1048576} == {("layer", 0, 16, 4), ("layer", 1, 16, 4)}
     assert size_checks._rows(1) == [0]
+    split = list(size_checks._members("splits"))
+    assert {(p["dk"], p["segment"]) for _, _, _, p in split} == {(65536, 8192), (1048576, 512)}
 
 
 def test_single_term_lengths_are_square_four_head_layer_checks():
@@ -52,6 +54,10 @@ def test_linear_samples_cross_key_blocks():
     assert rows == [0, 63, 64, 516, 1023, 1024, 1032]
     expected = reference(subject)[0]
     torch.testing.assert_close(size_checks._linear_rows(subject, rows), expected[:, rows])
+    sampled = size_checks._rows(1033, 257)
+    assert {256, 257, 1027, 1028} <= set(sampled)
+    actual = size_checks._linear_rows(subject, sampled, token_tile=177, feature_tile=3)
+    torch.testing.assert_close(actual, expected[:, sampled])
 
 
 @pytest.mark.parametrize("retain", [0, 1])

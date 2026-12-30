@@ -1,15 +1,17 @@
-"""Paper pairing, validation and two-process evidence on stored-session shaped host data."""
+"""Independent timing, validation and two-process evidence on stored-session shaped host data."""
 from __future__ import annotations
 
 import dataclasses
 import json
+import statistics
 import tempfile
 import unittest
+from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 
 from fsla_devtools.cells import cell
-from fsla_devtools.timing.session import noise_history, pooled, settled
+from fsla_devtools.timing import session
 from fsla_devtools.timing.stopwatch import protocol
 
 from fsla_bench.measure import forward
@@ -17,48 +19,82 @@ from fsla_bench.measure.forward import attach_memory, compare, requests
 from fsla_bench.measure.groups import STANDARD
 
 
-def _session(group="decode-populated-layer-h2048-pilot", family="fa4", *, lost=(), skipped=()):
-    req = next(r for r in requests() if r["group"] == group and r["family"] == family)
-    common = {"session": req["target"], "reps": 11, "processes_per_bundle": 2, "trace": [],
+def _observations(output, *, timings=None, skipped=()):
+    """Build a full roster in worker order, with independent histories and optional discarded rounds."""
+    output.update(seed=session.seed_of(output["run"]), samples=[], rounds=0, exit="settled")
+    by_id = {m["id"]: m for m in output["members"]}
+    for m in by_id.values():
+        m.update(workers=[], instrument=output["instrument"])
+    for index, (ident, process) in enumerate(session.schedule(list(by_id), 2, output["seed"])):
+        m = by_id[ident]
+        worker = {"process": process, "index": index, "status": m["status"], "throttled": 0}
+        m["workers"].append(worker)
+        if m["status"] != "ok":
+            worker["error"] = m["error"]
+            continue
+        ms, rounds = (timings or {}).get((ident, process), (6.0 if ident in ("left", "gain-0") else 12.0, 8))
+        samples = [{"member": ident, "process": process, "round": r, "rep": j, "sm_ghz": 1.9,
+                    "gpu_ms": ms(r, j) if callable(ms) else ms}
+                   for r in range(rounds) for j in range(output["reps"]) if (ident, process, r) not in skipped]
+        output["samples"].extend(samples)
+        times = [s["gpu_ms"] for s in samples]
+        settled = session.settled(times, session.noise_history(samples))
+        q = statistics.quantiles(times, n=4)
+        worker.update(built=deepcopy(m["built"]), instrument=m["instrument"], rounds=rounds,
+                      calls=len(times), accepted_gpu_ms=sum(times), throttled=rounds * output["reps"] - len(times),
+                      gpu_ms=statistics.median(times), mean=statistics.mean(times), iqr=q[2] - q[0],
+                      noise=statistics.stdev(times) / statistics.mean(times), elapsed_s=2.0 if settled else 16.0,
+                      settled=settled, exit="settled" if settled else "timeout")
+        output["rounds"] = max(output["rounds"], rounds)
+        if not settled:
+            output["exit"] = "timeout"
+    for ident, m in by_id.items():
+        if m["status"] != "ok":
+            continue
+        mine = [s for s in output["samples"] if s["member"] == ident]
+        workers = m["workers"]
+        m.update(calls=len(mine), accepted_gpu_ms=sum(w["accepted_gpu_ms"] for w in workers),
+                 settled=all(w["settled"] for w in workers), throttled=sum(w["throttled"] for w in workers),
+                 pooled=session.independent_stats(mine, 2))
+
+
+def _session(group="decode-populated-layer-h2048-pilot", family="fa4", *, run="a"):
+    collection = "paper" if family == "gain" else "regression"
+    req = next(r for r in requests(collection) if r["group"] == group and r["family"] == family)
+    common = {"session": req["target"], "reps": 11, "processes_per_member": 2, "protocol": session.INDEPENDENT, "trace": [],
               "sampling": dict(forward.SAMPLING), "stopping": "stdrel"}
-    record = {"run": "a", "label": "@fsla_bench" + req["target"],
+    record = {"run": run, "label": "@fsla_bench" + req["target"],
               "semantics": dict(common, timer=protocol(), clock="unlocked", rounds=8, stopping="stdrel")}
-    output = dict(common, run="a", machine={"devices": [{"name": "NVIDIA B200"}]}, clock={"locked": False},
-                  samples=[], members=[], bundles={}, exit="timeout", rounds=100, first_round=0,
+    output = dict(common, run=run, box="gpu", machine={"devices": [{"name": "NVIDIA B200"}]}, clock={"locked": False},
+                  members=[], bundles={}, first_round=0,
                   instrument=protocol()["instrument"], warmup=10)
     record["semantics"]["warmup"] = 10
     evidence = []
-    for i, side in enumerate(("left", "right")):
-        owner = req[side]
-        name = req["cell" if not i else "reference_cell"]
+    configs = [(side, req[side], req[field]) for side, field in (("left", "cell"), ("right", "reference_cell"))]
+    if family == "gain":
+        configs = [(f"gain-{i}", r["left"], r["cell"]) for i, r in enumerate(
+            r for r in requests("paper") if r["group"] == group)]
+    for i, (side, owner, name) in enumerate(configs):
         spec = cell(name)
         b = {k: req[k] for k in ("tokens", "context", "hidden", "scope", "batch", "retained", "d_v", "heads")}
         b.update(subject=req["subject"], level=req["scope"], seed=spec.seed, draw_protocol=forward.DRAW_PROTOCOL,
                  dtype="bf16", causal=True,
                  segments=[req["tokens"]], output_projection=req["scope"] == "layer")
-        if not i or family == "routing":
+        if not i or family in ("routing", "gain"):
             b.update(backend="decode" if spec.decode_steps else "prefill", gain=spec.gain,
                      routing=json.loads(json.dumps(dataclasses.asdict(spec.routing))), prefix_source="production",
                      terms=spec.group, slots=spec.routing.N, cell_fields={"name": name},
                      strategy=None, strategy_limits=None, segment_bounds=[[0, req["tokens"]]],
                      head_blocks=[{"batch": [0, spec.B], "heads": [0, spec.H]}], prefix_plan=None)
         elif family == "fa4":
-            b.update(backend="flash", native=True, implementation="FA4", num_splits=0, heads=16, kv_heads=4,
-                     tail=[4096, 4097], state_bytes=4097 * 1024, producer="compiled_packed", static=True)
+            b.update(backend="flash", native=True, implementation="FA4", prefix_source="drawn", num_splits=0, heads=16,
+                     kv_heads=4, tail=[4096, 4097], state_bytes=4097 * 1024, producer="compiled_packed", static=True)
         else:
             b.update(backend="chunk_linear_attn", library="fla", d_k=req["slots"], normalize=True, feature_map="elu+1")
             if group.endswith("-s1024"):
                 b.update(segments=[1024] * 64)
         output["bundles"][owner] = {"digest": "sha"}
-        samples = [{"member": side, "process": (r + j) % 2, "round": r, "rep": j,
-                    "position": (i + r + j) % 2, "generation": 0, "sm_ghz": 1.8,
-                    "gpu_ms": 1.0 + i + 0.00001 * (r % 3)}
-                   for r in range(100) for j in range(11)
-                   if (side not in lost or (r + j) % 2 == 0) and (side, r) not in skipped]
-        output["samples"].extend(samples)
-        assert settled([s["gpu_ms"] for s in samples], noise_history(samples))
-        output["members"].append({"id": side, "owner": owner, "cell": name, "status": "ok", "built": b,
-                                  "pooled": pooled(samples, 2), "settled": True})
+        output["members"].append({"id": side, "owner": owner, "cell": name, "status": "ok", "built": b})
         path = forward._path(owner, b)
         evidence.append({"status": "passed", "digest": "sha", "owner": owner, "path": path, "target": "test",
                          "oracle_revision": "oracle1", "rule": "fixture", "cases": [name], "exact_checks": True,
@@ -66,6 +102,7 @@ def _session(group="decode-populated-layer-h2048-pilot", family="fa4", *, lost=(
                                     for k in ("output", "state", "k", "v")},
                          "coverage": "exact",
                          "artifact": "test.json", "run": "validation"})
+    _observations(output)
     return req, record, output, evidence
 
 
@@ -119,14 +156,12 @@ class Forward(unittest.TestCase):
             self.assertEqual(req["context"], a.tokens)
 
     def test_invalid_sample_coordinates_and_false_settling(self):
-        for update in ({"round": -1}, {"rep": 2}, {"process": 9}, {"process": None}):
+        for update in ({"round": -1}, {"rep": 2}):
             args = _session()
             args[2]["samples"][0].update(update)
             self.assertEqual(compare(*args)["status"], "invalid samples")
         req, record, output, evidence = _session()
-        short = [s for s in output["samples"] if s["member"] == "left" and s["round"] < 8 and s["rep"] < 2]
-        output["samples"] = short + [s for s in output["samples"] if s["member"] == "right"]
-        output["members"][0]["pooled"] = pooled(short, 2)
+        _observations(output, timings={("left", 1): (1.0, 8)})
         self.assertEqual(compare(req, record, output, evidence)["status"], "insufficient samples")
         output["sampling"]["min_calls"] = 1
         self.assertEqual(compare(req, record, output, evidence)["status"], "wrong protocol")
@@ -170,7 +205,7 @@ class Forward(unittest.TestCase):
         record["semantics"].update(machine=output["machine"], entries=[
             {"owner": owner, "cells": [{"name": req["cell"]}], "bundle": bundle}])
         record.update(run=run, format=forward.FORMAT, key=forward.key(record["semantics"]), ok=True,
-                      output=f"{run}/output.json", provenance={"run": run, "checkouts": {owner: stamp}})
+                      output=f"{run}/output.json", provenance={"run": run, "box": output["box"], "checkouts": {owner: stamp}})
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "record.json"
             sub = path.parent / record["output"]
@@ -206,28 +241,31 @@ class Forward(unittest.TestCase):
 
     def test_zero_spread_and_unrelated_timeout(self):
         req, record, output, evidence = _session()
-        output["members"].append({"owner": "@baseline//:other", "status": "failed"})
+        output["members"].append({"id": "other", "owner": "@baseline//:other", "status": "ok", "built": {}})
+        _observations(output, timings={("other", 1): (1.0, 8)})
         row = compare(req, record, output, evidence)
         self.assertEqual(row["status"], "ok")
         self.assertEqual(row["left"]["spread_ms"], 0.0)
-        self.assertAlmostEqual(row["ratio"], 0.50, places=4)
+        self.assertEqual(row["ratio"], 0.50)
         self.assertEqual(row["exit"], "timeout")
+        self.assertFalse(row["sampling_limited"])
 
-    def test_one_process_settles_but_cannot_publish_a_ratio(self):
-        for sides in (("left",), ("right",), ("left", "right")):
-            row = compare(*_session(lost=sides))
-            self.assertIsNone(row["ratio"])
-            self.assertEqual(row["status"], "missing process evidence")
-            self.assertNotIn("gpu_ms", row[sides[0]])
-            if "left" not in sides:
-                self.assertGreater(row["left"]["gpu_ms"], 0)
+    def test_each_worker_needs_eight_observed_rounds_and_verified_spread(self):
+        args = _session()
+        _observations(args[2], skipped={("right", 0, 1)})
+        row = compare(*args)
+        self.assertIsNone(row["ratio"])
+        self.assertEqual(row["right"]["status"], "insufficient samples")
+        self.assertGreater(row["left"]["gpu_ms"], 0)
         for spread in (None, float("nan")):
             args = _session()
             args[2]["members"][1]["pooled"]["spread_ms"] = spread
             self.assertIsNone(compare(*args)["ratio"])
 
-    def test_pairing(self):
-        self.assertIsNone(compare(*_session(skipped=(("left", 34), ("right", 49))))["ratio"])
+    def test_different_worker_histories_and_workload_checks(self):
+        args = _session()
+        _observations(args[2], timings={("left", 1): (4.0, 13)}, skipped={("left", 1, 4)})
+        self.assertEqual(compare(*args)["ratio"], 5 / 12)
         for key, value in (("context", 42), ("subject", "op_decode_empty"), ("scope", "op"), ("level", "projected"),
                            ("kv_heads", 1), ("retained", False), ("native", False)):
             args = _session()
@@ -235,7 +273,7 @@ class Forward(unittest.TestCase):
             self.assertEqual(compare(*args)["status"], "workload mismatch")
         args = _session()
         args[2]["members"].append(args[2]["members"][1])
-        self.assertEqual(compare(*args)["status"], "ambiguous match")
+        self.assertEqual(compare(*args)["status"], "wrong protocol")
         args[2]["members"].pop()
         args[2]["trace"] = ["cuda"]
         self.assertEqual(compare(*args)["status"], "wrong protocol")
@@ -246,7 +284,7 @@ class Forward(unittest.TestCase):
         for change in ({"status": "failed"}, {"coverage": "representative"}, {"digest": "old"}, {"path": {}},
                       {"errors": {"state": {"passed": False, "nonfinite": 0}}}):
             row = compare(*args[:3], [evidence[0], dict(evidence[1], **change)])
-            self.assertNotIn("gpu_ms", row["right"])
+            self.assertIn("gpu_ms", row["right"])
             self.assertIn("gpu_ms", row["left"])
             self.assertIsNone(row["ratio"])
         self.assertIsNone(compare(*args[:3], evidence[:1])["ratio"])
@@ -286,7 +324,8 @@ class Forward(unittest.TestCase):
                       "cases": {"layer": case, "long-controlled": case, "long-seeded": dict(case, status="failed")}}
         with patch.object(forward, "_pinned", return_value=(report, "b" * 40)):
             rows = forward.load_evidence(None, manifest, output)
-            self.assertEqual(compare(req, record, output, [evidence[0], *rows])["status"], "numerical failure")
+            self.assertEqual(rows[0]["stress"]["long-seeded"]["status"], "failed")
+            self.assertEqual(compare(req, record, output, [evidence[0], *rows])["status"], "unverified")
             select["status"] = "passed"
             with self.assertRaises(ValueError):
                 forward.load_evidence(None, manifest, output)
@@ -309,20 +348,47 @@ class Forward(unittest.TestCase):
             with self.assertRaises(ValueError):
                 forward._pinned(None, "a" * 40, "fa4", run)
 
-    def test_fla_fallback_requires_both_long_checks(self):
+    def test_realized_split_needs_matching_validation_independent_of_narrow_stress(self):
         args = _session("prefill-stateless-layer-h2048-t65536-n65536-fla-s1024", "fla")
         self.assertEqual(compare(*args)["status"], "unverified")
-        errors = args[3][1]["errors"]
-        for case in ("controlled", "seeded"):
-            for part in ("output", "late", "numerator", "running_keys", "next_output", "next_numerator", "next_running_keys"):
-                errors[f"long-{case}.{part}"] = errors["output"].copy()
+        args[3][1].update(matching_workload=True, stress={"long-controlled": {"status": "failed"}})
         self.assertEqual(compare(*args)["status"], "ok")
-        errors["long-controlled.running_keys"]["passed"] = False
-        self.assertEqual(compare(*args)["status"], "numerical failure")
+        args[3][1]["status"] = "failed"
+        self.assertIsNone(compare(*args)["ratio"])
+
+    def test_worker_plans_must_agree(self):
+        args = _session()
+        member = args[2]["members"][0]
+        member["workers"][1]["built"]["strategy"] = "other"
+        self.assertEqual(compare(*args)["status"], "worker plan mismatch")
+
+    def test_gain_manifest_and_controls(self):
+        group = "prefill-stateless-layer-h2048-t65536-gain"
+        rows = [r for r in requests("paper") if r["group"] == group]
+        self.assertEqual([cell(r["cell"]).gain for r in rows], [1, 4, 8, 16])
+        self.assertTrue(all(r["right"] == rows[1]["left"] for r in rows))
+        args = _session(group, "gain")
+        self.assertEqual(compare(*args)["ratio"], 0.5)
+        self.assertEqual(compare(rows[1], *args[1:])["ratio"], 1.0)
+
+    def test_priming_is_refused(self):
+        args = _session()
+        args[2]["primer"] = True
+        self.assertEqual(compare(*args)["status"], "wrong protocol")
+
+    def test_size_citation_must_resolve_to_selected_revision(self):
+        bad = {"store": "@fsla//measure/tests:store_forward_sizes", "run": "other", "source": "placeholder",
+               "revision": "b" * 40, "case": "test"}
+        with self.assertRaisesRegex(ValueError, "citation"):
+            forward._size(None, "a" * 40, bad, "fsla", {}, {}, "c" * 40)
 
     def test_routing_pair_survives_fla_failure(self):
         args = _session("prefill-stateless-layer-h2048-t65536-n256-fla", "routing")
-        args[2]["members"].append({"owner": "//measure:linear.failed", "status": "failed"})
+        args[2]["members"].append({"id": "third", "owner": "//measure:linear.failed", "status": "failed", "error": "oom"})
+        _observations(args[2])
+        # A worker that discarded every attempt can determine the session's maximum round count.
+        args[2]["members"][-1]["workers"][0].update(rounds=12, throttled=132)
+        args[2]["rounds"] = 12
         self.assertEqual(compare(*args)["status"], "ok")
         args[2]["members"][1]["built"]["seed"] += 1
         self.assertIsNone(compare(*args)["ratio"])

@@ -9,6 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from fsla_devtools.results import outputs
+from fsla_devtools.timing.session import INDEPENDENT
 
 #: the MQAR grids' store targets' package
 MQAR = "@fsla_bench//mqar:"
@@ -59,9 +60,9 @@ def unmeasured(sample: dict) -> list[str]:
 
 
 def comparable(samples: list[dict]) -> list[dict]:
-    """The session records a ratio may be read from: those no side of which failed whole. A session whose FSLA side all
-    failed is no comparison, and what its other members measured is read as standalone rows."""
-    return [sample for sample in samples if sample.get("ok") and not unmeasured(sample)]
+    """Independent sessions with measurements from each side. Check the selected workers before reporting a ratio."""
+    return [sample for sample in samples if sample.get("ok") and sample.get("semantics", {}).get("protocol") == INDEPENDENT
+            and not unmeasured(sample)]
 
 
 __all__ = ["BUNDLES", "MQAR", "REFERENCE", "comparable", "grid_of", "rows", "side_of", "unmeasured"]

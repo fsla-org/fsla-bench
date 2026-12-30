@@ -88,7 +88,7 @@ def member(owner: str, status: str) -> dict:
 
 
 def session(*members: dict, ok: bool = True) -> dict:
-    return {"ok": ok, "summary": {"members": list(members)}}
+    return {"ok": ok, "semantics": {"protocol": "independent/v1"}, "summary": {"members": list(members)}}
 
 
 class Comparisons(unittest.TestCase):
@@ -114,6 +114,7 @@ class Comparisons(unittest.TestCase):
                        member("//measure:flash.x", "ok"))
         self.assertEqual(unmeasured(some), [])
         self.assertEqual(comparable([some]), [some])
+        self.assertEqual(comparable([dict(some, semantics={})]), [])
 
     def test_a_reference_that_failed_whole_is_no_comparison_either(self):
         self.assertEqual(unmeasured(session(member("@candidate//:a", "ok"), member("//measure:linear.x", "failed"))),

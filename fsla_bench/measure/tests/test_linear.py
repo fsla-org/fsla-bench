@@ -13,16 +13,16 @@ def _plan(scope, tokens, *, segment=0, retain=False, batch=2, dk=4):
     return linear.prefill_plan(cell, {"scope": scope, "hidden": 16, "dk": dk, "retain": int(retain), "segment": segment})
 
 
-@pytest.mark.parametrize("dk,whole,fallback", [
+@pytest.mark.parametrize("dk,whole,segmented", [
     (256, None, None),
     (4096, None, None),
     (65536, "indexing_risk", None),
-    (1048576, "estimated_infeasible", "indexing_risk"),
+    (1048576, "capacity_lower_bound", "indexing_risk"),
 ])
-def test_preflight_estimates_and_fallback_bounds(dk, whole, fallback):
+def test_preflight_estimates_and_segmented_bounds(dk, whole, segmented):
     cell = Cell(kind="qkv", seed=7401, tokens=65536, H=4, dv=64)
     capacity = 180 * 2**30
-    for segment, outcome in ((0, whole), (1024, fallback)):
+    for segment, outcome in ((0, whole), (1024, segmented)):
         for scope in (("projected", "layer") if segment else ("op", "projected", "layer")):
             p = linear.prefill_plan(cell, {"scope": scope, "dk": dk, "hidden": 2048, "segment": segment})
             assert p["qk_bytes"] == 4 * 4 * dk * (segment or cell.tokens)
@@ -42,8 +42,10 @@ def test_scope_and_segment_are_explicit():
         _plan("op", 2048, segment=1024)
     with pytest.raises(ValueError, match="multi-segment"):
         _plan("layer", 1024, segment=1024)
-    with pytest.raises(ValueError, match="1024"):
-        _plan("projected", 2048, segment=512)
+    assert _plan("projected", 2049, segment=512)["segments"] == [512] * 4 + [1]
+    for invalid in (-1, True, 1.5):
+        with pytest.raises(ValueError, match="nonnegative"):
+            _plan("layer", 2048, segment=invalid)
     with pytest.raises(ValueError, match="unexpected"):
         linear.prefill_plan(Cell(kind="qkv", seed=8, tokens=4096), {"scope": "layer", "hidden": 16, "dk": 8, "out": 1})
     with pytest.raises(ValueError, match="causal"):

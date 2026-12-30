@@ -1,6 +1,6 @@
 ---
 id: measure/sessions
-spec: Sessions interleave the requested implementations at the card's own clocks, run each timing entry in two processes of its bundle and store results at distinct collection labels.
+spec: Sessions run each configuration in two fresh sequential processes at the card’s own clocks and store results at distinct collection labels.
 applies-to:
   - "fsla_bench/measure/**"
   - "measure/**"
@@ -20,7 +20,7 @@ reference (`attention.py`); it defines no measurement of fsla's.
 
 ### The bundles
 
-A cross-commit comparison interleaves both commits in one session.
+A cross-commit comparison times both commits independently in one session.
 `MODULE.bazel` names two BUNDLES (fsla-devtools' `bundle` tag): `candidate`, the fsla checkout a run names
 (`--repo_env=FSLA_CANDIDATE=PATH`: a module names no machine path), built in place with the machine's fsla-devtools, and
 `baseline`, a commit of fsla, checked out under the machine's store and built by its own pins, which a run names when it
@@ -37,18 +37,18 @@ Select the collection before running the group. Each target uses the registered 
 parameters and entry boundaries. For an approved device run, use the commands above with the target
 prefix from this table. The target prefix is part of the stored session name and label.
 
-| Timing target | Memory target | Members | Minimum sampling per member |
+| Timing target | Memory target | Members | Minimum sampling per worker |
 | --- | --- | --- | --- |
 | `session.<group>` | `memory.<group>` | Engineering comparison with candidate, available baseline entries and requested references | 8 rounds × 11 attempts |
 | `paper_session.<group>` | `paper_memory.<group>` | Candidate and requested references or controls | 8 rounds × 11 attempts |
 | `pilot_session.<group>` | No separate memory target | Same members as the corresponding paper session | 8 rounds × 3 attempts |
 
 The `PAPER` groups are the matched forward comparisons and the gain controls defined by the group
-registry. The gain sweep interleaves four candidate entries. For controlled parameter sweeps,
+registry. The gain sweep times four candidate entries independently. For controlled parameter sweeps,
 keep random draws fixed wherever geometry permits. All four logit gains (1, 4, 8 and 16) use
 the same initial weights and inputs from seed 7401 in the 2,048-wide sweep. Only the routing
-projection is scaled. Measure gain 4 again in the same session. Report support, mask density,
-execution plans and latencies separately from the centre's paired FA4 comparison. The `PILOT`
+projection is scaled. The paper manifest compares each gain to gain 4 in that session, including a self-comparison. Report support, mask density,
+execution plans and latencies separately from the centre's FA4 comparison. The `PILOT`
 subset covers the 524,288- and 1,048,576-token prompt lengths at op, projected and layer scope,
 both stateless and retaining. Prefix length and total tokens across a batch do not qualify a group.
 The short-repetition pilot has its own records. A group name ending in `-pilot` selects the
@@ -59,8 +59,7 @@ declares. Their entry descriptions, bundle digests and environments are in the s
 and each measured owner has its own checkout stamp. No baseline revision is required for these
 observations. Loading the shared build package still resolves the baseline exports for regression
 targets and can build that bundle on the host. This costs no baseline device calls in paper or pilot
-collection. Compare order effects, medians and process spread on short, centre and long workloads
-before considering different collection protocols together.
+collection. Keep the full runs and reduced pilots separate.
 
 The single-term stateless layer sweep uses one read per writer and four FA4 query and KV heads.
 It doubles prompt length from 4,096 through 1,048,576, sharing its 65,536-token entry with the
@@ -81,9 +80,6 @@ for identical shapes on the same device and software stack. A tensor with a diff
 shape need not contain the smaller draw as a prefix. A shared root across different
 methods would also be insufficient to establish identical operands.
 
-Use the matching reader and numerical checks for each protocol. Keep observations from
-earlier registrations separate from these sweeps.
-
 ### Reference implementations
 
 **Normalized FLA prefill.** An explicit `scope` selects the normalized BF16 entry. Its QKV cell gives the batch,
@@ -93,7 +89,7 @@ call on ready ELU + 1 features and values. The `projected` call includes input p
 The `layer` call uses the pinned LinearAttention layer with identity output normalization and its own output map.
 Calls of up to 64 tokens use fused recurrent attention, including short tails. Longer calls use chunk attention.
 
-The default `segment=0` means one whole call. A separate `segment=1024` entry may split hidden inputs before
+The default `segment=0` means one whole call. An explicit positive segment length smaller than the prompt may split hidden inputs before
 projection at projected and layer scope. It times the complete sequence, all state handoffs and output assembly.
 The layer uses a fresh Cache for each sequence. Its segment calls consume both the numerator and running key
 sum. With `retain=1` the final pair is copied to compact, stable input storage inside the graph. Independent
@@ -101,12 +97,12 @@ samples zero those tensors before replay. Stateless calls keep no continuation. 
 backend per segment, logical and backing bytes of the retained state, and any oversized intermediate storage.
 
 At batch 1, four heads, 65,536 tokens, value width 64 and hidden width 2,048, the preflight estimates below
-cover only Q and K in BF16. Include weights, workspaces, intermediate storage and the other resident members
+cover only Q and K in BF16. Include weights, workspaces, intermediate storage and graph allocations
 when reviewing actual feasibility. The host checks the largest per-call operand and chunk-state extents against
 the signed 32-bit offset range before allocation. An unresolved index range is a refusal, separate from OOM or
 a demonstrated device fault. The session and isolated memory pass report actual outcomes separately.
 
-| Feature width | Whole Q + K | Q + K for 1,024 | Whole call | Fixed fallback |
+| Feature width | Whole Q + K | Q + K for 1,024 | Whole call | 1,024-token segments |
 | ---: | ---: | ---: | --- | --- |
 | 256 | 256 MiB | 4 MiB | Within bounds | Unneeded |
 | 4,096 | 4 GiB | 64 MiB | Within bounds | Unneeded |
@@ -118,17 +114,23 @@ It writes a JSON report per case to Bazel's test outputs. The provisional screen
 relative L2 error at most 1% per output or state component, with exact agreement for zero reference norm.
 The 64-segment checks use a constant 1.125 key and a seeded projection. Each checks late outputs and a
 subsequent token. Inspect both `long-controlled.json` and `long-seeded.json` before using segmented results.
-A numerical failure in either diagnostic disqualifies the fallback even when the test successfully recorded it.
+Report both narrow stress results.
+Validate each measured split on its actual width, lengths and input draw. The stress cases cannot
+qualify or disqualify that different workload. The 8,192-token and 512-token split candidates at
+65,536 and 1,048,576 features reach the conservative extent bound. Check memory and indexing
+before use. Record contention, index risk, capacity lower bounds, unsupported calls, actual allocation
+failures and numerical failures separately. Only a successful whole call represents native FLA.
 Passing the small-width screen still requires evidence for the actual dispatch and size-dependent risks.
 
 **FlashAttention.** The diagnostic controls include torch-dispatched FA2 and FA4.
 The native FA4 comparisons use the pinned CuTe interface, including automatic KV splits at decode.
-Each member restores its selected implementation before use through its reset callback.
+Torch-dispatched controls restore their selected implementation through a reset callback.
 The `decode-populated-projected-h<hidden>` groups compare `projected_decode_populated` against FA4.
 For one token, both projected and layer calls use a single packed KV write and a compiled QKV producer
 with `fullgraph=True`, `dynamic=False` and `max-autotune-no-cudagraphs`. Only the layer includes the output map.
 
-Before capture the entry checks the populated prefix, query layout and new KV slot against the same
+Native BF16 FA4 calls CuTe directly. Torch-dispatched controls select and verify the active implementation.
+A separate validation action checks the populated prefix, query layout and new KV slot against the same
 producer run eagerly. It records direct output agreement and FP64 errors for Q, K, V and attention.
 When BF16 query rounding affects the output, the entry checks each query with both cache updates.
 The FP64 reference projects from the promoted operands and includes the unrounded new K and V in attention.
@@ -163,7 +165,7 @@ Continued prefill adds 128, 256, 1,024 or 4,096 tokens to prefixes of 4,096, 16,
 262,144 or 1,048,576 tokens. The `c` suffix names the number of new tokens. Each group pairs
 FSLA with native FA4 at the same prefix length and includes the state or cache update.
 
-A populated FSLA state comes from production prefill outside timing. Missing prefill is a setup failure.
+FSLA populates state by production prefill outside timing. FA4 starts from a drawn populated KV cache. Missing prefill is a setup failure.
 Empty decode draws the token at one fixed offset with no prefix computation. Its groups have no FA peer.
 Synthetic controls preserve their declared state source. Dense and alternating comparisons share a
 seed, geometry, state source and session. The pilot selects one prefix for validation.
@@ -191,9 +193,11 @@ unlocked B200, untraced protocol and state policy. Each member needs an independ
 Recompute settling from the accepted calls and their round history. Check the sampling policy,
 process assignment and unique round and repetition coordinates before pooling. Timing and memory
 records must agree with their stored keys, labels, member declarations, bundle stamps and machines.
-Keep the raw records immutable. Only pairs with accepted calls in both processes on both sides, matching
-rounds, a resolved timer and a difference outside process spread receive a ratio. Divide FSLA by the reference
-within each round and report the median and IQR of those ratios. A routing comparison divides alternating by
+Keep the raw records immutable. Each worker must have sufficient coverage on its own.
+For `independent/v1`, take the median of the worker medians for each configuration.
+Divide FSLA by the reference for a latency ratio and the reference by FSLA for speedup.
+Flag overlap, differences within process spread and sampling limits. Preserve descriptive
+ratios with uncertainty. A routing comparison divides alternating by
 dense FSLA directly. A failed FLA member leaves that comparison intact.
 
 Build `//fsla_bench/measure/tests:store_fa4_numerics` and `//fsla_bench/measure/tests:store_fla_numerics`
@@ -208,8 +212,10 @@ The evidence file selects immutable reports. Set `results_commit` to the full fs
 `owner`, store `run`, report `case` and `coverage`. Use `exact` for the measured configuration.
 For reviewed `representative` coverage supply the applicability `reason` and the `size_checks`.
 The reader uses Git objects from the results checkout at that commit. It checks the label, run,
-provenance, bundle digest, environment and measured boundary. Segmented FLA always includes both
-long diagnostics from the same report. Only a production forward case can validate a layer timing.
+provenance, bundle digest, environment and measured boundary. Each cited size check resolves to a pinned record. Record whether its workload and traversal match
+and separately how many outputs it checks. FSLA checks stored operands. Projected and layer
+references reproject in FP64. Keep encoding fidelity and stress outcomes separate. Record each
+worker build and check agreement before pooling for a comparison. Only a production forward case can validate a layer timing.
 Controlled FSLA inputs establish representative coverage only. Representative FA4 evidence must
 exercise the same operation, causal mode, prefix source, projection and cache policy.
 Without applicable evidence a result remains diagnostic.
@@ -226,7 +232,7 @@ and layer FA4 decode after a populated 1,048,576-token prefix. It also checks fu
 The instrument replays each full workload in a CUDA graph. It checks the output at zero-based rows
 0, 63, 64, 1,023, 1,024, the midpoint and the last token, or the sole appended row for decode.
 The FA4 oracle uses explicit causal slices and checks the retained cache. The FLA reference projects
-in FP64 and sums each sampled query's causal scores times values in blocks of 1,024 keys. It divides
+in FP64 and sums each sampled query's causal scores times values in blocks of up to 1,024 keys, one head and up to 2,048 features at a time. It divides
 once by the accumulated score plus epsilon and applies the output projection. The same 1% relative L2
 screen applies per component, with exact zero for zero norm. FLA also checks the final row separately.
 
@@ -240,7 +246,7 @@ the complete numerical reports. They only cover the sampled rows and cannot qual
 The manifest validates the central cell geometry and reference parameters before declaring sessions.
 FA4 groups exercise sequence length, batch, hidden width, topology and read terms. Separate FSLA
 controls isolate gain. FLA comparisons use the same number of write heads and the same state width
-per head. A whole call and a segmented fallback have distinct labels. The single-head FLA feature sweep
+per head. A whole call and a segmented experiment have distinct labels. The single-head FLA feature sweep
 uses the same normalized implementation and explicit scope. Reference-only implementation and fill
 diagnostics stay outside the forward report. A session that failed on an entire side has no
 cross-system ratio (`fsla_bench.results.comparable`). The successful members retain their own rows.
@@ -249,17 +255,19 @@ Each engineering session includes all matching baseline entries. Missing candida
 analysis. A baseline that predates an arm or cell contributes only the entries it exports for the
 requested subject and scope. Record a missing baseline entry separately from a member that failed
 during execution. In either collection, a runtime failure drops that member while the others continue.
-Every timing entry runs in two processes of its bundle. Process spread measures within-build variation.
-A difference within that spread receives no direction verdict.
+Every entry and cell runs twice, one fresh process per pass. The second pass reverses
+the first pass's seeded order. A process exits before the next worker starts. The first
+and second process may need different numbers of rounds.
 
-A session uses one action and one setup. Each process warms the call eagerly before capture, uploads
-the executable graph and runs ten warm-up replays. Timed rounds interleave entries in a newly shuffled
-order for each repetition. A member needs at least ten accepted calls and either 500 ms of accepted
-GPU time or 1,100 accepted calls. The adaptive `stdrel` criterion retains its 0.5% relative standard
-deviation target and stability check. The shared wall budget is 15 seconds per live member, counted
-from the start of timed rounds and checked only after the minimum eight rounds. Those rounds can
-consume the entire budget. The stored semantics declare the minimum and repetition count, and the
-session output records the realized rounds and stop reason.
+Each worker warms up independently and records at least eight rounds. After ten accepted
+calls and either 500 ms of GPU time or 1,100 calls, the worker can stop on low relative
+standard deviation (0.5%) or a stable noise estimate. The 15-second budget belongs to one
+worker and is checked only after the minimum rounds. A timeout with sufficient coverage
+remains flagged. Missing minimum coverage in either worker prevents a comparison. The
+device action timeout reserves 60 seconds plus 35 seconds per worker. Paper timing floors
+are 360 seconds, 600 seconds for prompts of at least 524,288 tokens and 1,200 seconds
+from 1,048,576 tokens. The populated decode groups with 15 members reserve 1,110 seconds
+for 30 workers. Engineering and pilot actions have a 1,800-second floor.
 
 A memory pass starts a fresh worker for each member, with five calls per measurement phase. The
 `cuda_allocator_v2` record includes construction, eager samples after reset, graph capture and residency,
@@ -267,7 +275,7 @@ replay samples and teardown. An eager result can survive a graph failure. Compar
 peaks separately. The inventory counts shared tensor backing once, including packed KV. A retained cache
 or FLA recurrence belongs to state. A preallocated cache used only between segments belongs to workspace.
 The forward report requires the same group, member, cell, bundle digest, GPU model, driver, compute capability
-and realized workload including strategy and storage layout. Numerical diagnostics and fallback explanations
+and realized workload including strategy and storage layout. Numerical diagnostics
 can differ. A matching memory record never makes an ineligible time eligible.
 
 Each session records the unlocked SM clock. A timed call is one replay of the entry's captured CUDA graph.
@@ -306,15 +314,15 @@ where none does; the oracle's and the producer's sides are on the host.
 Each target that stores keeps its samples at its own label (`records/fsla_bench/measure/<target>/<run>.json` in the data
 repository). The collection targets above store their own timing and memory passes, and cross-commit
 verdicts use `store_diff.<surface>`. The store writes through `fsla_devtools.results`. Read the raw
-samples in round, repetition and position order. Compare only members of the same session. To select
-the engineering baseline, use `bazel run //:checks.results -- verdict --reference @baseline`.
+samples by worker index and then by round and repetition. Use the reported medians for
+independent comparisons. Both timing envelopes and outputs must declare `independent/v1`.
 
 ### Tests
 
 The groups are checked against the central cells at every fetch of `@bench_groups`; fsla-devtools' own tests check the
 session program, the bundle export and the diff (`test_session`, `test_export`, `test_diff`), and the bench's own
 `//fsla_bench/measure/tests:test_attention` holds the attention reference's implementations and its `Timed` to devtools' form, and
-`//tests/measure:test_sessions` (`tests.measure.test_sessions`) holds every session the gate builds at two processes a bundle, and every
+`//tests/measure:test_sessions` (`tests.measure.test_sessions`) holds every session the gate builds at two processes per configuration, and every
 session's and memory pass's stored label to the store's form (`//measure:session_labels`). The host test
 reads every paper and pilot program manifest and checks the roster, label, sampling parameters,
 trace setting and matching memory membership without running device work.
@@ -322,7 +330,5 @@ trace setting and matching memory membership without running device work.
 ## Why
 
 Blake (2026-11-27): "Ok, we can retain clock locking for targeting isolation or stuff like that I guess? Not to make claims about real world performance".
-
-Blake (2026-11-30): "so its not really a null gate, its a count of processes per bundle we distribute and average over. isnt that a better way? and you can just configure num_process 2,3, etc, default 1".
 
 Blake (2026-11-29): comparisons against other systems live in fsla-bench, never in fsla: the bench measures fsla against baselines on the same cells, so fsla takes no dependency on another attention library.

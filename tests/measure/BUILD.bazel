@@ -1,4 +1,4 @@
-"""THE MEASUREMENT SUITE'S TESTS: the comparison sessions, each over two processes of each bundle, and every session's and memory pass's label one the store takes."""
+"""Host checks for timing and memory manifests and their store labels."""
 
 load("@bench_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part", "tree_test")
@@ -8,7 +8,6 @@ exports_files(
     visibility = ["//:__subpackages__"],
 )
 
-#: the comparison sessions: each the gate builds spreads its entries' calls over two processes of each bundle, and every session's and memory pass's label is one the store takes
 tree_test(
     name = "test_sessions",
     visibility = ["//:__pkg__"],

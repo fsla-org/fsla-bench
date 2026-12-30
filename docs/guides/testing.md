@@ -26,7 +26,7 @@ The gate is `bazel test --config=gate //...` (the config fsla-devtools ships in 
 repository's own need, the candidate, is named on the command: `--repo_env=FSLA_CANDIDATE=<fsla checkout>`), the whole graph less what needs a device, which
 holds: ruff with fsla's rule set and its E30x spacing family over `fsla_bench` and `tests`,
 the records' readers on a temporary store and the manifests' chunk plan (`fsla_bench.tests.test_records`), every manifest
-held to its spec (`//mqar:manifest.<config>.committed`, the manifest a build output of the spec's expansion, with `//:mqar_cells_test` for the missing and stray ones), every comparison session the gate builds at two processes a bundle and every
+held to its spec (`//mqar:manifest.<config>.committed`, the manifest a build output of the spec's expansion, with `//:mqar_cells_test` for the missing and stray ones), every comparison session the gate builds at two fresh processes per configuration and every
 session's and memory pass's label one the store takes (`//tests/measure:test_sessions`, `tests.measure.test_sessions` over `//measure:sessions`'s
 manifests and `//measure:session_labels`), the declaration check, and the doc
 references (`//:checks.docrefs`,

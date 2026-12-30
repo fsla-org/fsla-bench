@@ -5,18 +5,15 @@ Each session and memory pass is a DEVICE SESSION (fsla-devtools' `device_session
 measures it on the platform its needs (`TIMING_NEEDS`) route it to, its worker holding what they name, and its store step
 stores it at its own label.
 
-Each group's cross-commit session (`session.<group>`) covers every bundle's entry of
-those arms on the group's cells and the attention reference's, each entry's calls spread over `PROCESSES` processes of its
-bundle and pooled, so every pair the session compares carries its members' spread across processes and the verdict
-refuses a difference under it, and tracing nothing (`trace = []`: the GPU time of each graph replay alone) unless its group is a DIAGNOSTIC form (`diag-<group>`, `trace = ["cuda"]`: the per-kernel breakdown, stored at its own labels); one
-MEMORY pass a group (`memory.<group>`). The untraced paper and pilot targets select only candidate and
-reference entries. A paper memory pass uses the identical roster. An FSLA arm is a label: an arm the candidate does not export, or lacks an
-entry of on a cell the arm takes, fails this package's analysis; a baseline contributes the entries it exports, since a commit may
-predate an arm or a cell (a gap in its coverage, apart from a member that is run and refused). For each diff surface both bundles export and this bench holds a rule for (`RULES`), one verdict across the two
+Cross-commit sessions include the candidate, the available baseline entries and the requested references.
+Paper and pilot targets omit the baseline. Each worker owns one entry on one cell through its final round.
+The second pass reverses the seeded order. Report the median of worker medians and flag comparisons
+within process spread. Diagnostic sessions add kernel traces. A separate memory pass uses the same roster.
+
+For each diff surface both bundles export and this bench holds a rule for (`RULES`), one verdict across the two
 commits (`diff.<surface>`), its gate and its store; they are manual, run on purpose (`bazel test --gpu_work //measure:diffs`),
 since a verdict produces both commits' sides. A verdict over a side on the device is a DEVICE ACTION (`DEVICE_SIDE_NEEDS`),
-built on the platform those needs route it to. Which bundle is the reference for a ratio is chosen when the records are
-read (`python -m fsla_devtools.results verdict --reference @baseline`).
+built on the platform those needs route it to.
 """
 
 load("@bench_groups//:groups.bzl", "GATE", "GROUPS")
@@ -44,14 +41,8 @@ TIMING_NEEDS = ["card_b200", "gpu_exclusive"]
 #: session's actions are handed the graph's compiler and them (fsla-devtools' `device_session(python_headers)`)
 PYTHON_HEADERS = "@python_3_11_x86_64-unknown-linux-gnu//:python_headers"
 
-#: THE PROCESSES A COMPARISON SPREADS EACH ENTRY'S CALLS OVER (Blake, 2026-11-30: the bench's 2 and more): each bundle's
-#: entries run in this many processes of it, their calls pooled, and a cross-bundle difference no larger than the
-#: members' spread across those processes is refused by the verdict (fsla-devtools' `processes_per_bundle`)
+#: Two independent passes in opposite configuration orders. Each worker runs its own sampling budget.
 PROCESSES = 2
-
-#: THE ROUNDS OF A SESSION and the ACTIONS they run in (fsla-devtools' `device_session`: one action times `ROUNDS` rounds x
-#: `REPS` reps of every member interleaved on one box, its setup paid once; Blake, 2026-12-03: one action): the verdict's
-#: per-round ratios are over the rounds. `ACTIONS = k` would split them over k independent actions, k setups
 ROUNDS = 8
 REPS = 11
 PILOT_REPS = 3
@@ -192,14 +183,13 @@ linear = macro(
     implementation = _linear_impl,
 )
 
-def _paper_timeout(group):
-    """Reserve for the longest attention query, independently of the sampling policy."""
+def _timing_timeout(group, members, paper):
+    """Cover process startup, adaptive budgets and the minimum rounds on long prompts."""
     tokens = max([CELLS[c]["tokens"] for c in _qkv(group)] + [0])
-    if tokens >= 1048576:
-        return 900
-    if tokens >= 524288:
-        return 480
-    return 360
+    floor = 1800
+    if paper:
+        floor = 1200 if tokens >= 1048576 else 600 if tokens >= 524288 else 360
+    return max(floor, 60 + PROCESSES * len(members) * 35)
 
 def _sessions_impl(name, visibility, workspace):
     for group, members in _PROGRAMS[name].items():
@@ -207,8 +197,8 @@ def _sessions_impl(name, visibility, workspace):
             name = name + "." + group,
             entries = members,
             needs = TIMING_NEEDS,
-            timeout_s = _paper_timeout(GROUPS[group]) if name == "paper_session" else 1800,
-            processes_per_bundle = PROCESSES,
+            timeout_s = _timing_timeout(GROUPS[group], members, name == "paper_session"),
+            processes_per_member = PROCESSES,
             rounds = ROUNDS,
             reps = PILOT_REPS if name == "pilot_session" else REPS,
             actions = ACTIONS,

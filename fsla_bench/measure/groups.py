@@ -136,9 +136,10 @@ def _linear_arm(scope, hidden, slots, segment=0):
 
 
 def _linear_groups(cells, hidden, slots, *, terms=(4,), scopes=SCOPES):
-    """Each FLA call matches the number of FSLA slots per write head. Keep explicit fallback plans separate."""
+    """Match slots per write head and register each segment length as a distinct experiment."""
+    splits = {65536: (1024, 8192), 1048576: (1024, 512)}
     for scope in scopes:
-        for segment in ((0, 1024) if slots >= 65536 and scope != "op" else (0,)):
+        for segment in ((0,) if scope == "op" else (0, *splits.get(slots, ()))):
             arm = _linear_arm(scope, hidden, slots, segment)
             suffix = f"-s{segment}" if segment else ""
             yield Group(f"prefill-stateless-{scope}-h{hidden}-t65536-n{slots}-fla{suffix}",

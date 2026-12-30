@@ -10,7 +10,7 @@ from __future__ import annotations
 from fsla_devtools.cells.streams import PROTOCOL as DRAW_PROTOCOL
 from fsla_devtools.cells.streams import Stream
 
-PARAMS = ("context", "hidden", "heads", "impl", "kv_heads", "native", "scope", "retain", "segment")
+PARAMS = ("context", "hidden", "heads", "impl", "kv_heads", "native", "scope", "retain", "segment", "query_view")
 DEVICE = "cuda"
 COMPILE_MODE = "max-autotune-no-cudagraphs"
 
@@ -105,15 +105,6 @@ def flash(cell, params, *, validate=None):
     from fsla_devtools.cells.qkv import realize
     from fsla_devtools.timing import Timed
     from fsla_devtools.timing.memory import inventory
-    from torch.nn.attention import (
-        SDPBackend,
-        activate_flash_attention_impl,
-        current_flash_attention_impl,
-        list_flash_attention_impls,
-        restore_flash_attention_impl,
-        sdpa_kernel,
-    )
-
     if cell.kind != "qkv":
         raise TypeError(f"the attention reference takes a QKV cell (fsla_devtools.cells.qkv), got a {cell.kind} cell")
     unknown = sorted(set(params) - set(PARAMS))
@@ -133,22 +124,31 @@ def flash(cell, params, *, validate=None):
     if native not in (0, 1) or (native and params.get("impl") != "FA4"):
         raise ValueError(f"`native` is 0 or 1 and calls FA4's own interface, so it takes `impl` FA4: got native {native}, "
                          f"impl {params.get('impl')!r}")
-    #: THE IMPLEMENTATION is the entry's: torch dispatches every flash call of the process to the one active, and the
-    #: bundle's entries share the process, so `use` makes this entry's the active one before each call (FA2: none
-    #: activated) and refuses a call torch would not dispatch to it, never timing it on another
-    impl = params.get("impl")
-    if impl and impl not in list_flash_attention_impls():
-        raise ValueError(f"torch registers {list_flash_attention_impls()} as flash implementations, not {impl!r}")
+    if not native:
+        from torch.nn.attention import (
+            SDPBackend,
+            activate_flash_attention_impl,
+            current_flash_attention_impl,
+            list_flash_attention_impls,
+            restore_flash_attention_impl,
+            sdpa_kernel,
+        )
 
-    def use():
-        if current_flash_attention_impl() != impl:
-            if impl:
-                activate_flash_attention_impl(impl)
-            else:
-                restore_flash_attention_impl()
-        if current_flash_attention_impl() != impl:
-            raise RuntimeError(f"torch dispatches flash to {current_flash_attention_impl() or 'FA2'}, not "
-                               f"{impl or 'FA2'}")
+        # Torch selects flash dispatch process-wide. Verify the requested implementation in this
+        # entry's fresh worker before capture and during each reset. FA2 uses torch's default.
+        impl = params.get("impl")
+        if impl and impl not in list_flash_attention_impls():
+            raise ValueError(f"torch registers {list_flash_attention_impls()} as flash implementations, not {impl!r}")
+
+        def use():
+            if current_flash_attention_impl() != impl:
+                if impl:
+                    activate_flash_attention_impl(impl)
+                else:
+                    restore_flash_attention_impl()
+            if current_flash_attention_impl() != impl:
+                raise RuntimeError(f"torch dispatches flash to {current_flash_attention_impl() or 'FA2'}, not "
+                                   f"{impl or 'FA2'}")
 
     c, dv, b = cell.tokens, cell.dv, cell.B
     scope = params.get("scope")
@@ -166,6 +166,10 @@ def flash(cell, params, *, validate=None):
     append = scope == "op" and bool(retain)
     direct = scope is not None and not retain and not segment
     projected_decode = bool(native and hidden and c == 1 and retain)
+    query_view = params.get("query_view", 0)
+    if type(query_view) is not int or query_view not in (0, 1) or (
+            query_view and not (native and hidden and retain and c > 1 and scope)):
+        raise ValueError("the packed Q view experiment requires native projected retaining or continued prefill")
     dtype = cell.torch_dtype
     #: A PROJECTED ENTRY (`hidden`) draws no QKV: the projection replaces its query and overwrites the cache's tail, so the
     #: cell's tensors would stay live, three of them at the cell's size, in every process that holds the entry. Its cache,
@@ -250,7 +254,7 @@ def flash(cell, params, *, validate=None):
         stop = context + end
         cache_k[:, :, context + start:stop] = new_k
         cache_v[:, :, context + start:stop] = new_v
-        return attend(new_q.contiguous(), cache_k[:, :, :stop], cache_v[:, :, :stop])
+        return attend(new_q if query_view else new_q.contiguous(), cache_k[:, :, :stop], cache_v[:, :, :stop])
 
     def launch():
         with torch.no_grad():
@@ -270,8 +274,9 @@ def flash(cell, params, *, validate=None):
             joined = vectors.transpose(1, 2).reshape(b, c, heads * dv)
             return F.linear(joined, out_weight)
 
-    use()
-    if projected_decode:
+    if not native:
+        use()
+    if projected_decode and validate is not None:
         with torch.no_grad():
             checks = _check_decode(produce, attend, cache, x, w, heads, kv_heads, dv)
     if validate is not None:
@@ -284,8 +289,9 @@ def flash(cell, params, *, validate=None):
     mode = "populated" if decode else "continued" if context else "retaining" if retained else "stateless"
     operation = "decode" if decode else "prefill"
     built = {"cell": cell.name, "level": level, "scope": level, "subject": f"{level}_{operation}_{mode}",
-             "library": "torch", "torch": torch.__version__, "backend": "flash",
-             "implementation": current_flash_attention_impl() or "FA2", "tokens": c, "context": context,
+             "library": "flash_attn" if native else "torch", "torch": torch.__version__, "backend": "flash",
+             "implementation": "FA4" if native else current_flash_attention_impl() or "FA2",
+             "dispatch": "flash_attn.cute.interface.flash_attn_func" if native else "torch", "tokens": c, "context": context,
              "hidden": hidden, "decode": bool(decode), "kv_heads": kv_heads, "group": heads // kv_heads,
              "projection": "torch.compile" if projected_decode else "cublas" if hidden else None,
              "d_v": dv,
@@ -294,7 +300,11 @@ def flash(cell, params, *, validate=None):
              "cache_bytes": 2 * b * kv_heads * (context + c) * dv * dtype.itemsize,
              "device": torch.cuda.get_device_name(0)}
     if projected_decode:
-        built.update(producer="compiled_packed", packed=True, compile_mode=COMPILE_MODE, static=True, checks=checks)
+        built.update(producer="compiled_packed", packed=True, compile_mode=COMPILE_MODE, static=True)
+        if validate is not None:
+            built["checks"] = checks
+    if native and hidden and c > 1:
+        built["query_layout"] = "packed_view" if direct or query_view else "contiguous"
     if scope is not None:
         lengths = [min(segment, c - i) for i in range(0, c, segment)] if segment else [c]
         built.update(retained=retained, seed=cell.seed, draw_protocol=DRAW_PROTOCOL,
@@ -314,5 +324,5 @@ def flash(cell, params, *, validate=None):
                                    inputs=(q, tail_k, tail_v, x, kv if not state and not hidden else ()),
                                    parameters=(w, out_weight), outputs=(),
                                    workspace=kv if hidden and not state else (), benchmark_only=())
-    return Timed(launch=launch, built=built, reset=use)
+    return Timed(launch=launch, built=built, reset=None if native else use)
 

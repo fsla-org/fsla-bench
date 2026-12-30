@@ -70,6 +70,8 @@ def _validate(launch, prefix, heads, kv_heads, dv, cache, operands, weights, *, 
         graph.replay()
     else:
         result = launch()
+    if not all(bool(part.isfinite().all()) for part in result.split(4096, dim=1 if output is not None else 2)):
+        raise ValueError("nonfinite FA4 output")
     for actual, original in ready:
         assert torch.equal(actual, original), "FA4 modified a ready operand"
     if writes:
@@ -145,17 +147,40 @@ def _cpu(monkeypatch):
     monkeypatch.setattr(_fa4._fa4_import_module("flash_attn.cute.interface"), "flash_attn_func", attend)
 
 
-def test_reset_restores_the_selected_flash_implementation(monkeypatch):
+def test_native_cute_is_independent_of_torch_dispatch(monkeypatch):
     _cpu(monkeypatch)
-    active = ["FA4"]
-    monkeypatch.setattr(torch.nn.attention, "current_flash_attention_impl", lambda: active[0])
-    monkeypatch.setattr(torch.nn.attention, "activate_flash_attention_impl", lambda name: active.__setitem__(0, name))
+    for name in ("current_flash_attention_impl", "activate_flash_attention_impl", "list_flash_attention_impls"):
+        monkeypatch.setattr(torch.nn.attention, name, lambda *args: pytest.fail("unexpected Torch dispatch"))
     cell = Cell(kind="qkv", seed=11, tokens=7, H=4, dv=64, B=2)
     entry = attention.flash(cell, {"scope": "op", "impl": "FA4", "native": 1})
-    active[0] = None
-    entry.reset()
-    assert active[0] == "FA4"
+    assert entry.reset is None and entry.built["implementation"] == "FA4"
     assert entry.launch().shape == (2, 4, 7, 64)
+
+
+@pytest.mark.parametrize("prefix", [0, 5])
+def test_cache_append_query_layout(monkeypatch, prefix):
+    _cpu(monkeypatch)
+    import flash_attn.cute.interface as cute
+
+    strides = []
+    attend = cute.flash_attn_func
+
+    def record(query, *args, **kwargs):
+        strides.append(query.stride())
+        return attend(query, *args, **kwargs)
+
+    monkeypatch.setattr(cute, "flash_attn_func", record)
+    cell = Cell(kind="qkv", seed=11, tokens=7, H=4, dv=64, B=2)
+    params = {"scope": "layer", "impl": "FA4", "native": 1, "hidden": 32, "kv_heads": 2, "retain": 1, "context": prefix}
+    outputs = []
+    for layout in (0, 1):
+        report = {}
+        entry = attention.flash(cell, dict(params, query_view=layout),
+                                validate=partial(_validate, report=report))
+        assert all(r["passed"] for r in report.values())
+        outputs.append(entry.launch())
+        assert strides[-1][1:] == ((512, 64, 1) if layout else (64, 448, 1))
+    torch.testing.assert_close(*outputs)
 
 
 @pytest.mark.parametrize("scope", ["op", "projected", "layer"])

@@ -6,7 +6,7 @@ applies-to:
   - "fsla_bench/measure/**"
 enforced-by: review: whether a session claims a real-world number from a locked clock is a reading, not a pattern
 ---
-Two builds are compared in one interleaved session with each member's clock recorded. A session takes no clock lock; a
+Two builds are compared in one independent timing session with each member's clock recorded. A session takes no clock lock; a
 number measured under one attributes or targets a unit and is never reported as a real-world number.
 
 ## Good

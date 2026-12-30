@@ -20,14 +20,14 @@ def prefill_plan(cell, params):
     segment, retain = params.get("segment", 0), params.get("retain", 0)
     if not all(type(x) is int and x > 0 for x in (dk, hidden)) or scope not in ("op", "projected", "layer"):
         raise ValueError("FLA prefill needs positive integer dk and hidden, and scope op, projected or layer")
-    if (type(segment) is not int or segment not in (0, 1024)
+    if (type(segment) is not int or segment < 0
             or not isinstance(retain, int) or retain not in (0, 1)):
-        raise ValueError("FLA prefill accepts segment 0 or 1024 and retain 0 or 1")
+        raise ValueError("FLA prefill accepts a nonnegative integer segment and retain 0 or 1")
     b, c, h, dv = cell.B, cell.tokens, cell.H, cell.dv
     if min(b, c, h, dv) < 1:
         raise ValueError("FLA prefill dimensions must be positive")
     if segment and (scope == "op" or c <= segment):
-        raise ValueError("only a multi-segment projected or layer prefill can split the hidden input")
+        raise ValueError("unsupported_call: only a multi-segment projected or layer prefill can split the hidden input")
     length = segment or c
     segments = [min(length, c - i) for i in range(0, c, length)]
     backends = ["fused_recurrent_linear_attn" if n <= 64 else "chunk_linear_attn" for n in segments]
@@ -63,7 +63,7 @@ def _preflight(plan, capacity, available):
                f"segment={plan['segments'][0]} count={plan['segment_count']}")
     need = plan["lower_bound_bytes"]
     if need > capacity:
-        raise ValueError(f"estimated_infeasible: {request} needs at least {need} bytes, capacity {capacity}")
+        raise ValueError(f"capacity_lower_bound: {request} needs at least {need} bytes, capacity {capacity}")
     for what, count in plan["index_extents"].items():
         if count > 2**31:
             raise ValueError(f"indexing_risk: {request} {what} spans {count} elements, signed offsets unverified")
@@ -235,14 +235,6 @@ def fla_linear(cell, params):
     free, capacity = torch.cuda.mem_get_info()
     available = free + torch.cuda.memory_reserved() - torch.cuda.memory_allocated()
     _preflight(plan, capacity, available)
-    if plan["segment_count"] > 1:
-        whole = prefill_plan(cell, dict(params, segment=0))
-        try:
-            _preflight(whole, capacity, available)
-        except ValueError as exc:
-            plan["fallback_reason"] = str(exc)
-        else:
-            plan["fallback_reason"] = "explicit segmented validation"
     subject = _Prefill(plan, "cuda")
     y = subject.launch(inspect=True)
     width = plan["hidden"] if plan["scope"] == "layer" else plan["heads"] * plan["d_v"]

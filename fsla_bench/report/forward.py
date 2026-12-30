@@ -66,11 +66,11 @@ def _gap(req, reason):
     if not isinstance(reason, str) or not reason.strip():
         raise ValueError("a missing comparison needs a reason")
     row = {"request": req, "run": None, "memory_run": None, "status": "missing", "reason": reason,
-           "ratio": None, "ratio_iqr": None, "rounds": [], "sampling_limited": False, "prior_status": "missing"}
+           "ratio": None, "sampling_limited": False}
     for side in SIDES:
         row[side] = {"owner": req[side], "status": "missing", "reason": reason, "samples": 0, "bundle": None,
                      "memory": None, "state_bytes": None, "peak_allocated_bytes": None,
-                     "settled": None, "sampling_limited": False, "prior_status": "missing"}
+                     "settled": None, "sampling_limited": False}
     return row
 
 
@@ -121,6 +121,8 @@ def _observed(req, point, repository, pins, session):
         if binding["oracle_revision"] != bundles[binding["owner"]]["git_sha"]:
             raise ValueError("wrong numerical revision")
     row = forward.compare(req, record, output, evidence)
+    if any(row[side]["status"] == "workload mismatch" for side in SIDES):
+        raise ValueError("workload mismatch")
     memory_run = point.get("memory_run")
     calls = None
     if memory_run is not None:
@@ -134,8 +136,6 @@ def _observed(req, point, repository, pins, session):
     row.update(memory_run=memory_run, clock=output["clock"], timer=record["semantics"]["timer"],
                sampling=output["sampling"], session_seed=output.get("seed"), trace=output["trace"],
                reason=None if row["status"] == "ok" else row["status"])
-    row.setdefault("rounds", [])
-    row.setdefault("ratio_iqr", None)
     for side in SIDES:
         member = row[side]
         owner = req[side]
@@ -159,8 +159,6 @@ def _observed(req, point, repository, pins, session):
             member["reason"] = error.splitlines()[-1] if error else member["status"]
             if member.get("failure") == "blocking kernel timeout":
                 member["reason"] = member["failure"]
-            for field in ("gpu_ms", "gpu_iqr_ms", "spread_ms", "processes", "calls", "sm_ghz"):
-                member.pop(field, None)
             member["validation"] = next((e for e in evidence if e["owner"] == owner), None)
     return row
 
@@ -174,8 +172,8 @@ def export(selection: bytes, repository: Path | None = None) -> dict:
     roles = REVISIONS if collection == "regression" else PAPER_REVISIONS
     fields = {"schema", "rows", "results_commit", *roles}
     metadata = {"collection": collection} if "collection" in spec else {}
-    if set(spec) != fields | metadata.keys() or spec["schema"] != "forward-selection/v1":
-        raise ValueError("expected forward-selection/v1 and its exact revision fields")
+    if set(spec) != fields | metadata.keys() or spec["schema"] != "forward-selection/v2":
+        raise ValueError("expected forward-selection/v2 and its exact revision fields")
     points = spec["rows"]
     if not isinstance(points, list) or not points:
         raise ValueError("empty selection")
@@ -225,7 +223,8 @@ def export(selection: bytes, repository: Path | None = None) -> dict:
             raise ValueError(f"{key}: select a run and records, or supply only a reason")
         row.update({k: point[k] for k in METADATA if k in point})
         rows.append(row)
-    return dict(schema="forward-table/v1", policy=forward.PAPER_POLICY, selection_sha256=hashlib.sha256(selection).hexdigest(),
+    return dict(schema="forward-table/v2", policy=forward.PAPER_POLICY,
+                selection_sha256=hashlib.sha256(selection).hexdigest(),
                 rows=sorted(rows, key=lambda r: r["key"]), **metadata, **pins)
 
 

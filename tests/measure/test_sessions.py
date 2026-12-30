@@ -1,7 +1,5 @@
 """The bench's comparison sessions as the gate builds them (`//measure:sessions`, the gate groups' session programs): every
-session's manifest spreads each entry's calls over two processes of its bundle (`processes_per_bundle`, Blake
-2026-11-30), so the verdict reads each pair beside its members' spread across processes, and each is stored at a label
-the store takes (a session and its memory pass share one group name).
+configuration has two independent workers. Each group has distinct timing and memory labels.
 `python -m unittest tests.measure.test_sessions` with `SESSIONS` and `LABELS` the runfiles root holding the manifests and
 the labels' list (`//measure:session_labels`)."""
 from __future__ import annotations
@@ -63,7 +61,7 @@ class Sessions(unittest.TestCase):
                     self.assertEqual((manifest["mode"], manifest["calls"]), ("memory", 5))
                 else:
                     self.assertEqual(manifest["mode"], "session")
-                    self.assertEqual(manifest["processes_per_bundle"], 2)
+                    self.assertEqual(manifest["processes_per_member"], 2)
                     self.assertEqual((manifest["rounds"], manifest["reps"]), (8, 3 if kind == "pilot_session" else 11))
                     self.assertEqual((manifest["first_round"], manifest["warmup"], manifest["stopping"]), (0, 10, "stdrel"))
                     self.assertEqual((manifest["clock"], manifest["trace"]), (None, []))
@@ -90,18 +88,17 @@ class Sessions(unittest.TestCase):
         self.assertIn('ref = "master"', bundles["baseline"])
         self.assertNotIn("commit =", bundles["baseline"])
 
-    def test_every_comparison_session_spreads_its_entries_over_two_processes_of_each_bundle(self):
+    def test_every_comparison_uses_two_processes_per_member(self):
         manifests = sorted(Path(os.environ["SESSIONS"]).glob("*/measure/session.*.session.json"))
         self.assertTrue(manifests, "the gate builds no session program")
         for path in manifests:
             manifest = json.loads(path.read_text())
-            self.assertEqual((manifest["mode"], manifest["processes_per_bundle"]), ("session", 2), path.name)
+            self.assertEqual((manifest["mode"], manifest["processes_per_member"]), ("session", 2), path.name)
             named = path.name.removesuffix(".program.session.json")
             self.assertEqual(label_path(manifest["label"]).name, named)
 
     def test_every_session_is_one_action_of_eight_rounds(self):
-        """A session is one action (`actions = 1`: one setup) declaring 8 rounds x 11 reps (Blake, 2026-12-03); the
-        session program runs at least those rounds, then on until every member settles."""
+        """Each worker runs at least eight rounds of eleven attempts in the group's single action."""
         for path in sorted(Path(os.environ["SESSIONS"]).glob("*/measure/session.*.session.json")):
             manifest = json.loads(path.read_text())
             self.assertNotRegex(path.name, r"\.action\d+\.", "a session is not split over actions")

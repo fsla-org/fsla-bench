@@ -10,8 +10,7 @@ exports_files(
     visibility = ["//:__subpackages__"],
 )
 
-#: the attention reference's flash implementations on the host: FA4 resolves from the lock, and activating it and restoring FA2
-#: move the flash op's CUDA kernel between them, so entries of both share a process
+#: Host checks for torch registration and activation of FA2 and FA4.
 pytest_tier(
     name = "test_attention",
     visibility = ["//:__pkg__"],
@@ -218,6 +217,25 @@ instrument(
 results_store(
     name = "store_reference_sizes",
     src = ":reference_sizes",
+    python = "@bench_env//:python",
+    venv = VENV,
+    workspace = module_name(),
+)
+
+instrument(
+    name = "reference_splits",
+    arguments = ["splits"],
+    data = _SIZE_DATA + ["//measure:bundle"],
+    needs = ["card_b200", "gpu_exclusive"],
+    python_headers = "@python_3_11_x86_64-unknown-linux-gnu//:python_headers",
+    timeout_s = 1200,
+    tool = "size_checks.py",
+    venv = VENV,
+)
+
+results_store(
+    name = "store_reference_splits",
+    src = ":reference_splits",
     python = "@bench_env//:python",
     venv = VENV,
     workspace = module_name(),

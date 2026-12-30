@@ -58,7 +58,7 @@ def test_fla_comparisons_preserve_geometry_and_explicit_segmentation():
         for _, params in group.linear_arms:
             scope = params["scope"]
             assert scope in groups.SCOPES
-            assert not params["segment"] or (scope != "op" and params["segment"] == 1024)
+            assert not params["segment"] or (scope != "op" and 0 < params["segment"] < cell(group.cells[-1]).tokens)
             if group.forward:
                 assert group.arms[0] == f"{scope}_prefill_stateless"
                 for c in group.cells[:-1]:
