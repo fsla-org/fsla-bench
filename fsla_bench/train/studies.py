@@ -137,6 +137,7 @@ CAPACITY_BATCH = 8
 CAPACITY_EXAMPLES = 500
 LOADS = (32, 128, 512, 1024)
 LENGTHS = (4096, 8192, 16384, 32768)
+HIGH_LOADS = (2048, 4096, 8192)
 
 
 def matrix(*, additional_tests=None, capacity_batch=CAPACITY_BATCH, capacity_examples=CAPACITY_EXAMPLES):
@@ -233,7 +234,7 @@ def matrix(*, additional_tests=None, capacity_batch=CAPACITY_BATCH, capacity_exa
     controls = {m: model(m, 128, 2, 64, length=max(LENGTHS)) for m in ("fa4", "fla")}
     variants = {
         f"alt-{w}-g{g}": model("fsla", 128, 2, 64, routing([w] * 4, g), length=max(LENGTHS))
-        for w, g in product((8, 16), (1, 4))
+        for w, g in product((4, 8, 16), (1, 4))
     }
     small = controls | {"alt-16-g4": variants["alt-16-g4"]}
     fixture("device", small, Split("train", 201, 4, 1, 128, 8, 256), 0.003, 1, "cuda")
@@ -249,6 +250,8 @@ def matrix(*, additional_tests=None, capacity_batch=CAPACITY_BATCH, capacity_exa
         f"t{length}-kv{load}": Split("test", 5000 + i, capacity_examples, capacity_batch, length, load, 65536)
         for i, (length, load) in enumerate(product(LENGTHS, LOADS))
     }
+    for i, load in enumerate(HIGH_LOADS):
+        long_tests[f"t32768-kv{load}"] = Split("test", 6000 + i, capacity_examples, capacity_batch, 32768, load, 65536)
     experiment("capacity", controls | variants, long_train, long_validation, long_tests)
     if (additional_tests or {}).keys() - studies.keys():
         raise ValueError("unknown study")

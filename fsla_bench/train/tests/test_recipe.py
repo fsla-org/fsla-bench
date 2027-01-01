@@ -256,10 +256,17 @@ def test_paper_matrix_and_workload_controls():
 
     g = studies.graph()
     ref, capacity = (g["studies"][s] for s in ("reference", "capacity"))
-    assert len(ref["roster"]) == 36 and len(capacity["roster"]) == 72
-    assert len(ref["cases"]) == 63 and len(capacity["cases"]) == 288
+    assert len(ref["roster"]) == 36 and len(capacity["roster"]) == 96
+    assert len(ref["cases"]) == 63 and len(capacity["cases"]) == 456
     conditions = {(s["length"], s["pairs"]) for s in capacity["tests"].values()}
-    assert conditions == set(product((4096, 8192, 16384, 32768), (32, 128, 512, 1024)))
+    usual = set(product((4096, 8192, 16384, 32768), (32, 128, 512, 1024)))
+    assert conditions == usual | {(32768, k) for k in (2048, 4096, 8192)}
+    assert len({s["seed"] for s in capacity["tests"].values()}) == 19
+    assert {(s["length"], s["pairs"]) for s in capacity["validation"].values()} == {
+        (8192, k) for k in (32, 128, 512, 1024)
+    }
+    assert all(s["split"] == "test" for s in capacity["tests"].values())
+    assert sum(c["split"]["pairs"] > 1024 for c in capacity["cases"].values()) == 72
     assert all(s["examples"] == 500 for s in (*capacity["tests"].values(), *capacity["validation"].values()))
     members = set()
     for slot in capacity["roster"].values():
@@ -274,13 +281,13 @@ def test_paper_matrix_and_workload_controls():
         if mixer["method"] == "fsla":
             route = mixer["routing"]
             members.add((tuple(route["widths"]), len(route["read"])))
-    assert members == set(product(((8,) * 4, (16,) * 4), (1, 4)))
+    assert members == set(product(((4,) * 4, (8,) * 4, (16,) * 4), (1, 4)))
     assert {slot["config"] for slot in capacity["roster"].values()} == {
-        "fa4", "fla", "alt-8-g1", "alt-8-g4", "alt-16-g1", "alt-16-g4",
+        "fa4", "fla", "alt-4-g1", "alt-4-g4", "alt-8-g1", "alt-8-g4", "alt-16-g1", "alt-16-g4",
     }
     adjusted = studies.graph(capacity_batch=16, capacity_examples=64)
     alt = adjusted["studies"]["capacity"]
-    assert len(alt["roster"]) == 72 and len(alt["cases"]) == 288
+    assert len(alt["roster"]) == 96 and len(alt["cases"]) == 456
     assert all(s["examples"] == 64 for s in (*alt["tests"].values(), *alt["validation"].values()))
     assert all(adjusted["runs"][s["run"]]["recipe"]["updates"] == 512 * 32 for s in alt["roster"].values())
     assert adjusted["studies"]["reference"] == ref

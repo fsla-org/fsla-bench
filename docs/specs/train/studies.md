@@ -182,8 +182,8 @@ condition. The report reads each condition separately.
 ## Capacity MQAR
 
 Hold width at 128 with two heads, 64 value channels and a vocabulary of 65,536. Use
-FA4, normalized FLA and four alternating FSLA variants. Cross four levels of width
-8 or 16 with one or four read terms. The relative quality and cost of one
+FA4, normalized FLA and six alternating FSLA variants. Cross four levels of width
+4, 8 or 16 with one or four read terms. The relative quality and cost of one
 and four terms are open questions.
 
 | Split | Lengths | Pairs at each length | Examples per condition |
@@ -191,11 +191,16 @@ and four terms are open questions.
 | Train | 8,192 | 32, 128, 512, 1,024 | 2,048 |
 | Validation | 8,192 | 32, 128, 512, 1,024 | 500 |
 | Held out | 4,096, 8,192, 16,384, 32,768 | 32, 128, 512, 1,024 | 500 |
+| Held out, high load | 32,768 | 2,048, 4,096, 8,192 | 500 |
+
+Report the three high-load conditions separately as generalization beyond the
+training loads. Their independent test draws use seeds 6000, 6001 and 6002.
+They never enter validation, stopping or checkpoint selection.
 
 All methods, model seeds and rates reuse the same 8,192 distinct training sequences
 each epoch. The reference optimizer, stopping rule, rate grid and model seeds give
-72 capacity fits. All 16 held-out conditions reuse each of the 18 selected checkpoints,
-yielding 288 cases. Report joint same-window and cross-window counts. The 4,096-token
+96 capacity fits. All 19 held-out conditions reuse each of the 24 selected checkpoints,
+yielding 384 cases at the training loads and 72 high-load cases. Report joint same-window and cross-window counts. The 4,096-token
 condition is intra-only. A slice with no queries has unavailable accuracy.
 
 Set CAPACITY_BATCH to 8 or 16 in the study declarations. The default of 8 gives 1,024
@@ -216,19 +221,19 @@ digests. No fit consumes its held-out cases.
 
 The largest plane pair occupies 64 MiB before file headers. At the default settings,
 train and validation together need about 106 MB per reference action and 334 MB per
-capacity action on a cold worker. All scientific data occupies about 940 MB in total.
+capacity action on a cold worker. All scientific data occupies about 1.14 GB in total.
 These estimates exclude interpreter inputs, checkpoint transfers, container metadata
 and cache replication. A resumed action also reads its previous optimizer checkpoint.
 The host resolves its output to a continuation or final weights. Allow for transfer of
 both checkpoints when the host cache is cold.
 
-The 36 reference and 72 capacity fits select 27 checkpoints across the two studies.
-At two epochs per chunk, the full 32 epochs require at most 576 reference and 1,152
-capacity chunks. Count the 540 validation observations separately. Each of the 351
+The 36 reference and 96 capacity fits select 33 checkpoints across the two studies.
+At two epochs per chunk, the full 32 epochs require at most 576 reference and 1,536
+capacity chunks. Count the 636 validation observations separately. Each of the 519
 held-out cases has a score, routing observation, learned timing and memory pass.
-The CPU and device fixtures are excluded. Final checkpoints total about 2.59 GB of
+The CPU and device fixtures are excluded. Final checkpoints total about 3.4 GB of
 tensor data before serialization. Keeping all 15 intermediate optimizer checkpoints
-for every fit would require about 156 GB before cache eviction. These are estimates
+for every fit would require about 205 GB before cache eviction. These are estimates
 for the default matrix. Record observed chunk times before pricing a campaign.
 
 Use the fit macro's chunk_epochs setting to choose how many epochs to attempt under
