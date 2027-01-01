@@ -99,7 +99,7 @@ synthetic run supplies named random draws and a learned run loads the selected w
 Learned timing reuses the full layer on the captured BF16 hidden states. It excludes
 the surrounding residual path, token readout and optimizer. FA4 and FLA share the
 synthetic FP64 equations on labeled rows. Record the implementation, plan, checkpoint
-digest and producing code with the operand and check them before reporting costs.
+digest and producing code in the routing observation and check them before reporting costs.
 
 ## Collection
 
@@ -110,8 +110,9 @@ digest and producing code with the operand and check them before reporting costs
 2. Pin the results archive in MODULE.bazel with the training_data tag. In train/pins.json add each
    selected label without the package prefix under records with a run field naming the exact receipt
    run. An envelope with no output also takes an error flag set to true. The checkout's sibling
-   directory with suffix .artifacts holds the blobs under sha256 followed by the digest. On a new
-   host provision those same verified blobs at that store. A missing blob fails the import.
+   directory with suffix .artifacts holds final checkpoint files under sha256 followed by the
+   digest. On a new host provision those same verified files at that store. A missing checkpoint
+   fails the import.
 3. Build the corresponding validate targets. Pin those receipts and build `//train:select.smoke`.
    The selector compares query accuracy averaged equally across validation conditions and seeds.
    A tie goes to the lower rate. A missing or failed attempt leaves its configuration incomplete.
@@ -120,14 +121,34 @@ digest and producing code with the operand and check them before reporting costs
    The standard generator labels only designated queries. The source is the corresponding value
    in the key/value prefix. Joint counts separate same-window from cross-window queries.
 5. Pin the held-out observations. For a device case, learned_session and learned_memory take the
-   same routing observation. The isolated layer includes output projection. Its input and expected
-   output are the tensors seen inside the original model. The numerical screen covers labeled rows.
+   same routing observation. The isolated layer includes output projection. The observation
+   records input and output digests from the original backbone. The numerical screen covers labeled rows.
    Structural support in FP64 and encoded routing support are separate diagnostics. Neither counts
    GPU instructions. These labels measure the actual small model.
 6. Pin cost sessions and rebuild the report. Report outputs preserve each seed, query counts, mean
    and population standard deviation. An empty slice has no accuracy. A cost comparison requires
    matching workload, validation, machine and implementation evidence. No quality threshold or
    speedup claim follows automatically from a fit.
+
+## Replaying a learned workload
+
+The permanent result contains the checkpoint reference, selected split, tensor digests,
+plan, routing support and numerical validation. Only completed fits publish tensor files.
+A report can be rebuilt from the records alone.
+
+Timing and memory share a single cacheable Bazel operand action for the case. After
+the host verifies selection and validation, it imports the selected weights by digest.
+A cache miss runs the backbone in evaluation mode on the first held-out batch. The
+action checks the staged data and FSLA candidate against the original observation,
+then the hidden input, expected output and plan. It caches only the hidden input,
+mixer state and identity. A mismatch fails the action. The action never refits the
+model or publishes new evidence. Each measurement worker checks the input and an
+untimed output against the pinned digests before measurement.
+
+A cache miss requires an accelerator action with a 360-second timeout. Schedule a
+case's timing and memory together to maximize reuse. The cached operands are subject
+to normal build cache eviction. The stored checkpoint and split declaration must still
+be available for a later rebuild.
 
 ## Named evaluation conditions and extensions
 

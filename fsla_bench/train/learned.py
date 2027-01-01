@@ -9,7 +9,7 @@ import torch
 
 from fsla_bench.measure.tests.linear_reference import errors, screen
 
-from .checkpoint import load, save
+from .checkpoint import portable_state, reload_model
 from .identity import key
 from .loop import restore
 from .model import output, sequence
@@ -105,7 +105,7 @@ def reference(mixer, spec, x, rows):
 
 
 @torch.no_grad()
-def observe(model, task, split, device, out, checkpoint):
+def _capture(model, task, split, device):
     inputs, labels = task.data(split)
     x, y = inputs[: split["batch"]].to(device, dtype=torch.long), labels[: split["batch"]].to(device)
     captured = []
@@ -119,26 +119,22 @@ def observe(model, task, split, device, out, checkpoint):
         from fsla.execution.prefill import _observe_execution
     try:
         with _observe_execution() if native else nullcontext() as plans:
-            model(x, y != -100)
+            model.backbone(x)
     finally:
         hook.remove()
     ((hidden, expected),) = captured
-    torch.testing.assert_close(output(model.mixer(hidden)), expected, rtol=0, atol=0)
-    rows = torch.where((y != -100).any(0))[0]
+    plan, shape = model.spec, None
     if native:
         ((_, strategy, shape),) = plans
         plan = {"strategy": type(strategy).__name__, "parameters": asdict(strategy), "shape": asdict(shape)}
-        wide, support = native_reference(model.mixer, hidden, rows, shape)
-    else:
-        plan = model.spec
-        wide = reference(model.mixer, model.spec, hidden, rows)
-        support = None
-    validation = screen({"output": errors(expected[:, rows], wide)})
-    validation.update(rows=rows.tolist(), boundary="isolated layer", oracle="fp64")
-    identity = {
+    return hidden, expected, y, plan, shape
+
+
+def _identity(hidden, expected, spec, split, checkpoint):
+    return {
         "layer": 1,
-        "mixer": model.spec,
-        "examples": list(range(len(x))),
+        "mixer": spec,
+        "examples": list(range(len(hidden))),
         "shape": list(hidden.shape),
         "precision": str(hidden.dtype),
         "input_digest": digest(hidden),
@@ -147,17 +143,40 @@ def observe(model, task, split, device, out, checkpoint):
         "weights": checkpoint["artifact"]["sha256"],
         "code": checkpoint["execution"]["code"],
     }
-    artifact = save(
-        out / "input.pt",
-        {
-            "schema": "learned-input/v1",
-            "identity": identity,
-            "state": {k: t.detach().cpu() for k, t in model.mixer.state_dict().items()},
-            "hidden": hidden.cpu(),
-            "expected": expected.cpu(),
-        },
-    )
-    return {"workload": identity, "operand": artifact, "support": support, "plan": plan, "validation": validation}
+
+
+@torch.no_grad()
+def observe(model, task, split, device, checkpoint):
+    hidden, expected, labels, plan, shape = _capture(model, task, split, device)
+    torch.testing.assert_close(output(model.mixer(hidden)), expected, rtol=0, atol=0)
+    rows = torch.where((labels != -100).any(0))[0]
+    if shape is not None:
+        wide, support = native_reference(model.mixer, hidden, rows, shape)
+    else:
+        wide = reference(model.mixer, model.spec, hidden, rows)
+        support = None
+    validation = screen({"output": errors(expected[:, rows], wide)})
+    validation.update(rows=rows.tolist(), boundary="isolated layer", oracle="fp64")
+    identity = _identity(hidden, expected, model.spec, split, checkpoint)
+    return {"workload": identity, "support": support, "plan": plan, "validation": validation}
+
+
+@torch.no_grad()
+def reconstruct(path, weights, record, spec, task, execution):
+    """Build the disposable mixer input from the pinned weights and held-out data."""
+    if record["validation"]["status"] != "passed" or record["split"]["split"] != "test":
+        raise ValueError("a validated held-out observation is required")
+    for field in ("candidate", "datasets"):
+        if execution[field] != record["execution"][field]:
+            raise ValueError(f"replay {field} differ from the observation")
+    model, device = reload_model(weights, record["checkpoint"], spec)
+    split = record["split"]
+    hidden, expected, _, plan, _ = _capture(model, task, split, device)
+    identity = _identity(hidden, expected, model.spec, split, record["checkpoint"])
+    if identity != record["workload"] or plan != record["plan"]:
+        raise ValueError("reconstructed inputs, output or plan differ from the pinned observation")
+    with path.open("wb") as stream:
+        torch.save({"identity": identity, "state": portable_state(model.mixer), "hidden": hidden.cpu()}, stream)
 
 
 def cell(name, **params):
@@ -165,11 +184,10 @@ def cell(name, **params):
 
 
 def prepare(path, record, model, device):
-    payload = load(path, record["operand"])
+    payload = torch.load(path, map_location="cpu", weights_only=True)
     identity = record["workload"]
     if (
-        payload["schema"] != "learned-input/v1"
-        or payload["identity"] != identity
+        payload["identity"] != identity
         or identity["weights"] != record["checkpoint"]["artifact"]["sha256"]
         or identity["split"] != key(record["split"])
         or identity["code"] != record["checkpoint"]["execution"]["code"]
@@ -179,12 +197,10 @@ def prepare(path, record, model, device):
     ):
         raise ValueError("wrong or unvalidated layer artifact")
     hidden = payload["hidden"].to(device)
-    expected = payload["expected"].to(device)
     if (
         digest(hidden) != identity["input_digest"]
         or list(hidden.shape) != identity["shape"]
         or str(hidden.dtype) != identity["precision"]
-        or digest(expected) != identity["output_digest"]
     ):
         raise ValueError("operand bytes differ")
     mixer = sequence(model["width"], model["blocks"][1]).eval().to(device)
@@ -194,7 +210,8 @@ def prepare(path, record, model, device):
     def launch():
         return output(mixer(hidden))
 
-    torch.testing.assert_close(launch(), expected, rtol=0, atol=0)
+    if digest(launch()) != identity["output_digest"]:
+        raise ValueError("isolated mixer output differs from the pinned observation")
     return launch
 
 

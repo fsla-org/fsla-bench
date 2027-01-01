@@ -63,7 +63,7 @@ def _layer_files(spec):
 def _worker(name, request, spec, before, timeout_s = 360):
     native = spec["model"]["blocks"][1]["method"] == "fsla"
     modules = ["loop", "mqar", "model", "checkpoint"]
-    if request["stage"] == "routing":
+    if request["stage"] in ("routing", "replay"):
         modules.append("learned")
     gpu = spec["device"] == "cuda"
     step = device_step if gpu else host_step
@@ -73,7 +73,7 @@ def _worker(name, request, spec, before, timeout_s = 360):
         worker = "fsla_bench.train.checkpoint",
         spec = json.encode(request),
         before = before,
-        sources = _ROOT + _layer_files(spec) + ["//fsla_bench/train:" + m + ".py" for m in modules] + (_SCREEN if request["stage"] == "routing" else []),
+        sources = _ROOT + _layer_files(spec) + ["//fsla_bench/train:" + m + ".py" for m in modules] + (_SCREEN if request["stage"] in ("routing", "replay") else []),
         datasets = [_DATA[json.encode(x)] for x in _inputs(request, spec)],
         native = ["@candidate//:tree"] if native else [],
         tags = _MANUAL + (["gpu"] if gpu else []),
@@ -193,11 +193,12 @@ def _learned_impl(name, visibility):
                 **_HOST
             )
             artifact_import(
-                name = label + ".operand",
+                name = label + ".checkpoint",
                 selected = ":" + label + ".reference",
-                spec = json.encode(dict(stage = "workload_input")),
+                spec = json.encode(dict(stage = "replay_checkpoint")),
                 **(store_routing({"tags": ["training"]}) | _HOST)
             )
+            _worker(label + ".operand", dict(fields, stage = "replay"), spec, ":" + label + ".checkpoint")
             modules = ["learned", "loop", "checkpoint", "model"]
             timing_bundle(
                 name = label + ".bundle",

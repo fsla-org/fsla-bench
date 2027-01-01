@@ -51,7 +51,8 @@ def _step(ctx):
     spec = json.decode(ctx.attr.spec)
     before = ctx.attr.before[Product].directory if ctx.attr.before else None
     resume = before and spec["stage"] == "fit"
-    out = ctx.actions.declare_directory(ctx.label.name + ".product")
+    replay = spec["stage"] == "replay"
+    out = ctx.actions.declare_file(ctx.label.name + ".pt") if replay else ctx.actions.declare_directory(ctx.label.name + ".product")
     raw = ctx.actions.declare_directory(ctx.label.name + ".chunk") if resume else out
     sources = list(ctx.files.sources)
     paths = "."
@@ -97,10 +98,10 @@ def _step(ctx):
             outputs = [out],
             env = runtime,
             exec_group = DEVICE if own else None,
-            mnemonic = "TrainingStep",
+            mnemonic = "ReconstructMixerInput" if replay else "TrainingStep",
             progress_message = "Running %{label}",
         )
-    return [DefaultInfo(files = depset([out])), Product(directory = out)]
+    return [DefaultInfo(files = depset([out]))] + ([] if replay else [Product(directory = out)])
 
 _STEP = {
     "datasets": attr.label_list(allow_files = True, mandatory = True),
@@ -120,7 +121,7 @@ def _host(ctx):
     env = environment(ctx)
     spec = json.decode(ctx.attr.spec)
     stage = spec["stage"]
-    directory = stage in ("sample", "validation_input", "test_input")
+    directory = stage in ("sample", "validation_input", "test_input", "replay_checkpoint")
     out = ctx.actions.declare_directory(ctx.label.name + ".product") if directory else ctx.actions.declare_file(ctx.label.name + ".json")
     files = ctx.files.sources + [env.key]
     if ctx.attr.before:
@@ -138,7 +139,7 @@ def _host(ctx):
         files.append(f)
         pins.setdefault(name, {"run": run, "output": None})[kind] = f.path
     spec["pins"] = pins
-    local = stage in ("validation_input", "test_input", "workload_input")
+    local = stage in ("validation_input", "test_input", "replay_checkpoint")
     if local:
         spec["root"] = "/var/tmp/fsla-results/artifacts"
         files += ctx.files._results_store

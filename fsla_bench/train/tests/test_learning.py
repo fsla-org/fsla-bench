@@ -234,26 +234,72 @@ def test_selection_requires_every_seed_and_every_rate():
 
 
 def test_learned_layer_replay(tmp_path):
-    from fsla_bench.train import learned
+    import json
+
+    from fsla_devtools.results import artifacts, store_step
+
+    from fsla_bench.train import checkpoint, host, learned
     from fsla_bench.train.identity import key
 
-    spec, study, model = small()
+    spec, study, _ = small()
     split = study["tests"]["standard"]
-    model.eval()
-    ref = {"artifact": {"sha256": "a" * 64}, "execution": {"code": "b" * 64}}
-    result = learned.observe(model, mqar, split, torch.device("cpu"), tmp_path, ref)
-    record = dict(result, checkpoint=ref, split=split)
+    execution = {"code": "b" * 64, "candidate": None, "datasets": {"test": "a" * 64}}
+    fit = tmp_path / "fit"
+    ref = checkpoint.measure(spec, "fit", mqar, {"start": 0, "end": 8}, execution, fit)
+    weights = fit / "weights.pt"
+    model, device = checkpoint.reload_model(weights, ref, spec)
+    result = learned.observe(model, mqar, split, device, ref)
     assert result["validation"]["status"] == "passed"
-    launch = learned.prepare(tmp_path / "input.pt", record, spec["model"], "cpu")
-    assert learned.digest(launch()) == result["workload"]["output_digest"]
+    record = dict(result, checkpoint=ref, split=split, execution=execution, stage="routing", status="ok",
+                  fit=key(spec), attempt=ref["attempt"])
     assert result["workload"]["split"] == key(split)
+    observation = tmp_path / "observation"
+    observation.mkdir()
+    (observation / "record.json").write_text(json.dumps(record))
+    stamp = tmp_path / "stamp"
+    stamp.write_text("STABLE_GIT_COMMIT " + "c" * 40 + "\nSTABLE_GIT_DIFF_SHA256 \n")
+    sample = tmp_path / "sample"
+    host.publish(observation, sample, "routing.smoke.cpu-reference.7.standard", stamp)
+    assert not store_step.read(sample).get("artifacts")
+    assert "operand" not in json.loads((sample / "result.json").read_bytes())
+    root = tmp_path / "artifacts"
+    artifacts.publish(root, weights, ref["artifact"])
+    imported = tmp_path / "import"
+    host.dispatch({"stage": "replay_checkpoint", "root": str(root), "selected": str(sample / "result.json")}, imported)
+    weights.unlink()
+    weights = imported / "weights.pt"
+    record = host.read(imported / "record.json")
+    path = tmp_path / "input.pt"
+    learned.reconstruct(path, weights, record, spec, mqar, execution)
+    payload = torch.load(path, map_location="cpu", weights_only=True)
+    assert set(payload) == {"identity", "state", "hidden"}
+    first = path.read_bytes()
+    path.unlink()
+    learned.reconstruct(path, weights, record, spec, mqar, execution)
+    assert path.read_bytes() == first
+    launch = learned.prepare(path, record, spec["model"], "cpu")
+    assert learned.digest(launch()) == result["workload"]["output_digest"]
     other = copy.deepcopy(spec["model"])
     other["blocks"][1]["implementation"] = "other"
     with pytest.raises(ValueError, match="artifact"):
-        learned.prepare(tmp_path / "input.pt", record, other, "cpu")
-    record["workload"]["input_digest"] = "c" * 64
-    with pytest.raises(ValueError):
-        learned.prepare(tmp_path / "input.pt", record, spec["model"], "cpu")
+        learned.prepare(path, record, other, "cpu")
+    with pytest.raises(ValueError, match="datasets"):
+        learned.reconstruct(path, weights, record, spec, mqar, dict(execution, datasets={}))
+    with pytest.raises(ValueError, match="candidate"):
+        learned.reconstruct(path, weights, record, spec, mqar, dict(execution, candidate={"digest": "wrong"}))
+    with pytest.raises(ValueError, match="validated"):
+        learned.reconstruct(path, weights, dict(record, validation={"status": "failed"}), spec, mqar, execution)
+    with pytest.raises(ValueError, match="plan"):
+        learned.reconstruct(path, weights, dict(record, plan={}), spec, mqar, execution)
+    corrupt = copy.deepcopy(payload)
+    corrupt["state"]["out.weight"].zero_()
+    torch.save(corrupt, path)
+    with pytest.raises(ValueError, match="output"):
+        learned.prepare(path, record, spec["model"], "cpu")
+    payload["hidden"].zero_()
+    torch.save(payload, path)
+    with pytest.raises(ValueError, match="bytes"):
+        learned.prepare(path, record, spec["model"], "cpu")
 
 
 def test_fit_identity_is_independent_of_names_and_rejects_collisions():

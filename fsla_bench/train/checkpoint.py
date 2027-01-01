@@ -180,7 +180,7 @@ def measure(spec, stage, task, action, execution, out, prior=None):
                 if stage == "routing":
                     from .learned import observe
 
-                    row.update(observe(model, task, split, device, out, checkpoint))
+                    row.update(observe(model, task, split, device, checkpoint))
                 else:
                     if split["split"] != ("validation" if stage == "validate" else "test"):
                         raise ValueError("wrong split")
@@ -210,7 +210,16 @@ if __name__ == "__main__":
     provenance["datasets"] = {p.name: {"sha256": describe(p)["sha256"], "bytes": p.stat().st_size} for p in datasets}
     out = Path(sys.argv[2])
     prior = Path(sys.argv[3]) if sys.argv[3] else None
-    row = measure(spec, action["stage"], mqar.staged(datasets), action, provenance, out, prior)
+    task = mqar.staged(datasets)
+    if action["stage"] == "replay":
+        from .learned import reconstruct
+
+        record = json.loads((prior / "record.json").read_bytes())
+        if record["split"] != action["split"]:
+            raise ValueError("wrong replay split")
+        reconstruct(out, prior / "weights.pt", record, spec, task, provenance)
+        sys.exit(0)
+    row = measure(spec, action["stage"], task, action, provenance, out, prior)
     if action["stage"] == "fit" and prior:
         # Bazel's action template declares the payload filename before the stopping decision.
         payload = out / "payload.pt"

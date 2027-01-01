@@ -28,10 +28,9 @@ def publish(source, out, target, status):
         checkouts["candidate"] = row["execution"]["candidate"]["stamp"]
     out.mkdir(exist_ok=True)
     files = {}
-    for field, filename in (("artifact", "weights.pt"), ("operand", "input.pt")):
-        if field in row:
-            shutil.copyfile(source / filename, out / filename)
-            files[filename] = row[field]
+    if row["stage"] == "fit" and "artifact" in row:
+        shutil.copyfile(source / "weights.pt", out / "weights.pt")
+        files["weights.pt"] = row["artifact"]
     shutil.copyfile(source / "record.json", out / "result.json")
     store_step.write_sample(
         out,
@@ -65,9 +64,8 @@ def dispatch(action, out):
             records[target] = session(target, **pin)
         else:
             records[target] = read_record(target, **pin)
-    if stage == "workload_input":
-        row = read(action["selected"])
-        shutil.copyfile(artifacts.verified(Path(action["root"]), row["operand"]), out)
+    if stage == "replay_checkpoint":
+        fetch(read(action["selected"]), Path(action["root"]), out)
         return
     if stage == "workload":
         ref = records.get(action["target"])
@@ -78,6 +76,8 @@ def dispatch(action, out):
         from .evidence import check_observation
 
         check_observation(ref, winner, "routing", action["split"], action["window"], key(selected))
+        if ref["validation"]["status"] != "passed":
+            raise ValueError("routing observation failed numerical validation")
         ref["model"] = action["options"][winner["fit"]]["model"]
         out.write_text(canonical(ref))
         return
