@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 
 from fsla_devtools.results.store import label_path
-from fsla_devtools.timing import session, stopwatch
+from fsla_devtools.timing import session
 
 
 class Sessions(unittest.TestCase):
@@ -28,9 +28,6 @@ class Sessions(unittest.TestCase):
         cls.labels = json.loads((Path(os.environ["LABELS"]) / "_main" / "measure" / "session_labels.json").read_text())
 
     def test_shared_sampling_protocol(self):
-        self.assertEqual(stopwatch.protocol(), {
-            "version": 3, "instrument": "cuda_graph_stamps+l2_flush+blocking", "cache": "flushed",
-        })
         self.assertEqual((session.MIN_CALLS, session.MIN_TIME_S, session.CALLS_INSTEAD_OF_TIME), (10, 0.5, 1100))
         self.assertEqual((session.MAX_NOISE, session.TIMEOUT_S), (0.005, 15.0))
 

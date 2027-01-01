@@ -118,6 +118,12 @@ def _session(group="decode-populated-layer-h2048-pilot", family="fa4", *, run="a
 
 
 class Forward(unittest.TestCase):
+    def test_timing_requires_the_pinned_stream_policy(self):
+        _, record, output, _ = _session()
+        self.assertTrue(forward._standard(record, output))
+        record["semantics"]["timer"]["stream"] = "unknown"
+        self.assertFalse(forward._standard(record, output))
+
     def test_pilot_attempts_require_registered_long_prompt(self):
         group = "prefill-stateless-layer-h2048-t1048576"
         _, record, output, _ = _session(group)

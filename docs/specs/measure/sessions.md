@@ -281,8 +281,13 @@ are 360 seconds, 600 seconds for prompts of at least 524,288 tokens and 1,200 se
 from 1,048,576 tokens. The populated decode groups with 15 members reserve 1,110 seconds
 for 30 workers. Engineering and pilot actions have a 1,800-second floor.
 
+The pinned devtools timer and allocator protocols determine which results are comparable.
+Timer v4 and allocator v3 use one non-default CUDA stream per worker for fixture setup, retained
+forward graphs, warmup, reset, explicit graph capture, upload, replay and checks. The timestamps
+still bracket only the measured launch. Compare results using the same stream policy.
+
 A memory pass starts a fresh worker for each member, with five calls per measurement phase. The
-`cuda_allocator_v2` record includes construction, eager samples after reset, graph capture and residency,
+allocator record includes construction, eager samples after reset, graph capture and residency,
 replay samples and teardown. An eager result can survive a graph failure. Compare the allocated and reserved
 peaks separately. The inventory counts shared tensor backing once, including packed KV. A retained cache
 or FLA recurrence belongs to state. A preallocated cache used only between segments belongs to workspace.
@@ -291,7 +296,7 @@ and realized workload including strategy and storage layout. Numerical diagnosti
 can differ. A matching memory record never makes an ineligible time eligible.
 
 Each session records the unlocked SM clock. A timed call is one replay of the entry's captured CUDA graph.
-Its GPU time (`gpu_ms`) spans two in-graph device timestamps. The v3 stopwatch flushes L2 and holds the
+Its GPU time (`gpu_ms`) spans two in-graph device timestamps. The stopwatch flushes L2 and holds the
 stream until the host queues the replay. A blocker timeout rejects the sample. Standard comparison,
 paper and pilot sessions use `trace = []`. The per-kernel breakdown runs separately. A
 group with a breakdown claim (the attention reference where the card is full, the dense linear-attention reference, the matched
