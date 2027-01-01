@@ -321,7 +321,6 @@ _TRAIN_DATA = [
     "//fsla_bench/measure:linear.py",
     "//fsla_bench/measure:training.py",
     ":__init__.py",
-    ":training_checks.py",
     ":layer_reference.py",
 ]
 
@@ -331,7 +330,7 @@ pytest_tier(
     size = "large",
     tier = "oracle",
     candidate = False,
-    data = _TRAIN_DATA + [":test_training_device.py"],
+    data = _TRAIN_DATA + [":training_checks.py", ":test_training_device.py"],
     needs = ["card_b200", "gpu_exclusive"],
     python_headers = PYTHON_HEADERS,
     tests = ["fsla_bench/measure/tests/test_training_device.py"],
@@ -370,6 +369,6 @@ pytest_tier(
     size = "small",
     tier = "unit",
     candidate = False,
-    data = _TRAIN_DATA + [":test_training.py"],
+    data = _TRAIN_DATA + [":training_checks.py", ":test_training.py"],
     tests = ["fsla_bench/measure/tests/test_training.py"],
 )
