@@ -78,37 +78,37 @@ CENTRE_HIDDEN = 2048
 
 
 SWEEP_CELLS = (
-    "layer-alt-entmax2-16x16x16x16-T65536-w2048-q4-h4-s7401",
-    "layer-alt-entmax2-16x16x16x16-T65536-w1024-q4-h4-s7401",
-    "layer-alt-entmax2-16x16x16x16-T65536-w4096-q4-h4-s7401",
-    "layer-alt-entmax2-16x16x16x16-T65536-w8192-q4-h4-s7401",
-    "layer-alt-entmax2-256x256-T65536-w2048-q4-h4-s7401", "layer-alt-entmax2-32x64x32-T65536-w2048-q4-h4-s7401",
-    "layer-alt-entmax2-16x16x16x16-T65536-w2048-h4-s7401",
-    "layer-alt-entmax2-16x16x16x16-T65536-w2048-q16-h4-s7401",
-    "layer-dense-softmax-16x16x16x16-T65536-w2048-q4-h4-s7401",
+    "layer-alt-entmax2-16x16x16x16-T65536-w2048-q4-h4-g2-s7401",
+    "layer-alt-entmax2-16x16x16x16-T65536-w1024-q4-h4-g2-s7401",
+    "layer-alt-entmax2-16x16x16x16-T65536-w4096-q4-h4-g2-s7401",
+    "layer-alt-entmax2-16x16x16x16-T65536-w8192-q4-h4-g2-s7401",
+    "layer-alt-entmax2-256x256-T65536-w2048-q4-h4-g2-s7401", "layer-alt-entmax2-32x64x32-T65536-w2048-q4-h4-g2-s7401",
+    "layer-alt-entmax2-16x16x16x16-T65536-w2048-h4-g2-s7401",
+    "layer-alt-entmax2-16x16x16x16-T65536-w2048-q16-h4-g2-s7401",
+    "layer-dense-softmax-16x16x16x16-T65536-w2048-q4-h4-g2-s7401",
 )
 
 # The centre draw is fixed across length, batch, width, grid, state size, gain and read terms.
-CENTRE = "layer-alt-entmax2-16x16x16x16-T65536-w2048-q4-h4-s7401"
-CENTRE_DENSE = "layer-dense-softmax-16x16x16x16-T65536-w2048-q4-h4-s7401"
+CENTRE = "layer-alt-entmax2-16x16x16x16-T65536-w2048-q4-h4-g2-s7401"
+CENTRE_DENSE = "layer-dense-softmax-16x16x16x16-T65536-w2048-q4-h4-g2-s7401"
 STATE_CELLS = (CENTRE, CENTRE_DENSE,
-               "layer-alt-entmax2-16x16-T65536-w2048-q4-h4-s7401",
-               "layer-dense-softmax-16x16-T65536-w2048-q4-h4-s7401",
-               "layer-alt-entmax2-16x16x16-T65536-w2048-q4-h4-s7401",
-               "layer-dense-softmax-16x16x16-T65536-w2048-q4-h4-s7401",
-               "layer-alt-entmax2-32x32x32x32-T65536-w2048-q4-h4-s7401",
-               "layer-dense-softmax-32x32x32x32-T65536-w2048-q4-h4-s7401")
+               "layer-alt-entmax2-16x16-T65536-w2048-q4-h4-g2-s7401",
+               "layer-dense-softmax-16x16-T65536-w2048-q4-h4-g2-s7401",
+               "layer-alt-entmax2-16x16x16-T65536-w2048-q4-h4-g2-s7401",
+               "layer-dense-softmax-16x16x16-T65536-w2048-q4-h4-g2-s7401",
+               "layer-alt-entmax2-32x32x32x32-T65536-w2048-q4-h4-g2-s7401",
+               "layer-dense-softmax-32x32x32x32-T65536-w2048-q4-h4-g2-s7401")
 LENGTHS = (4096, 8192, 16384, 32768, 131072, 262144, 524288, 1048576)
-READ_CELLS = {2: "layer-alt-entmax2-16x16x16x16-T65536-w2048-q2-h4-s7401",
-              8: "layer-alt-entmax2-16x16x16x16-T65536-w2048-q8-h4-s7401"}
-BATCH_CELLS = {4: ("layer-alt-entmax2-16x16x16x16-T65536-w2048-b4-q4-h4-s7401", "qkv-L65536-dv64-h16-b4"),
-               16: ("layer-alt-entmax2-16x16x16x16-T65536-w2048-b16-q4-h4-s7401", "qkv-L65536-dv64-h16-b16")}
-GAIN_CELLS = tuple(CENTRE.replace("-s7401", f"{suffix}-s7401") for suffix in ("-g0.25", "-g0.5", "", "-g2", "-g4"))
+READ_CELLS = {2: "layer-alt-entmax2-16x16x16x16-T65536-w2048-q2-h4-g2-s7401",
+              8: "layer-alt-entmax2-16x16x16x16-T65536-w2048-q8-h4-g2-s7401"}
+BATCH_CELLS = {4: ("layer-alt-entmax2-16x16x16x16-T65536-w2048-b4-q4-h4-g2-s7401", "qkv-L65536-dv64-h16-b4"),
+               16: ("layer-alt-entmax2-16x16x16x16-T65536-w2048-b16-q4-h4-g2-s7401", "qkv-L65536-dv64-h16-b16")}
+GAIN_CELLS = tuple(CENTRE.replace("-g2-", f"{suffix}-") for suffix in ("-g0.25", "-g0.5", "", "-g2", "-g4"))
 GAIN_EQUAL = ("seed", "routing", "tokens", "B", "dv", "dtype")
 
 
 def length_cell(tokens: int) -> str:
-    return f"layer-alt-entmax2-16x16x16x16-T{tokens}-w2048-q4-h4-s7401"
+    return f"layer-alt-entmax2-16x16x16x16-T{tokens}-w2048-q4-h4-g2-s7401"
 
 
 PREFIXES = (4096, 16384, 65536, 262144, 1048576)
@@ -159,7 +159,7 @@ def _control_groups(operation, mode, cells, hidden, *, heads=4, terms=4, suffix=
 
 def forward_groups():
     for hidden in HIDDENS:
-        cells = tuple(f"layer-alt-entmax2-16x16x16x16-T{p}-w{hidden}-q4-h4-dec1-s7430" for p in PREFIXES)
+        cells = tuple(f"layer-alt-entmax2-16x16x16x16-T{p}-w{hidden}-q4-h4-g2-dec1-s7430" for p in PREFIXES)
         dense = tuple(c.replace("alt-entmax2", "dense-softmax") for c in cells) if hidden == CENTRE_HIDDEN else ()
         # A single input offset suffices for a zero-state control. No history is constructed.
         yield from _control_groups("decode", "empty", cells[:1] + dense[:1], hidden)
@@ -167,7 +167,7 @@ def forward_groups():
         if hidden == CENTRE_HIDDEN:
             yield from _flash_groups("populated", cells[:1], hidden, 1, prefixes=PREFIXES[:1], suffix="-pilot")
         for chunk in (128, 256, 1024, 4096):
-            sources = tuple(f"layer-alt-entmax2-16x16x16x16-T{chunk}-w{hidden}-q4-h4-ctx{p}-s7431"
+            sources = tuple(f"layer-alt-entmax2-16x16x16x16-T{chunk}-w{hidden}-q4-h4-g2-ctx{p}-s7431"
                             for p in PREFIXES)
             yield from _flash_groups("continued", sources, hidden, chunk, prefixes=PREFIXES, suffix=f"-c{chunk}",
                                      breakdown=True)
@@ -178,7 +178,7 @@ def forward_groups():
             yield from _flash_groups(mode, cells, CENTRE_HIDDEN, tokens, suffix=f"-t{tokens}", breakdown=True)
 
     for tokens in LENGTHS:
-        cell = f"layer-alt-entmax2-16x16x16x16-T{tokens}-w2048-h4-s7401"
+        cell = f"layer-alt-entmax2-16x16x16x16-T{tokens}-w2048-h4-g2-s7401"
         yield from _flash_groups("stateless", (cell,), CENTRE_HIDDEN, tokens, terms=1,
                                  suffix=f"-t{tokens}-terms1", scopes=("layer",))
 
@@ -413,7 +413,7 @@ def training_matrix():
         key = f"{method}.{phase}." + (f"dk{dk}." if dk is not None else "") + name
         subject = f"layer_training_{phase}_stateless"
         if method == "fsla":
-            if (c.hidden_size, c.H, c.gain, c.seed) != (CENTRE_HIDDEN, 4, 1, 7401):
+            if (c.hidden_size, c.H, c.gain, c.seed) != (CENTRE_HIDDEN, 4, 2, 7401):
                 raise ValueError(f"unexpected training layer {name}")
             owner = f"@candidate//:{subject}_{name}"
             executor = "measure.provider:timed"

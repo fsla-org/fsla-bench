@@ -47,11 +47,11 @@ successful peer measurements.
 
 The `PAPER` groups are the matched forward comparisons and the gain controls defined by the group
 registry. The primary alternating layer uses entmax 2 (sparsemax) on each sparse factor and softmax
-on each dense factor. It and the dense softmax control use native gain 1 in prefill, decode and
+on each dense factor. It and the dense softmax control use gain 2 in prefill, decode and
 all three training phases. The gain sweep times five candidate entries independently. For controlled parameter sweeps,
 keep random draws fixed wherever geometry permits. All five logit gains (0.25, 0.5, 1, 2 and 4) use
 the same initial weights and inputs from seed 7401 in the 2,048-wide sweep. Only the routing
-projection is scaled. The paper manifest compares each gain to gain 1, including a self-comparison. Report support, mask density,
+projection is scaled. The paper manifest compares each gain to gain 2, including a self-comparison. Report support, mask density,
 execution plans and latencies separately from the centre's FA4 comparison. The `PILOT`
 subset covers the 524,288- and 1,048,576-token prompt lengths at op, projected and layer scope,
 both stateless and retaining. Prefix length and total tokens across a batch do not qualify a group.
@@ -336,7 +336,7 @@ reuses an eager graph with its saves already live at baseline. The latter two ph
 explain the work. Neither their times nor their peaks are additive.
 
 The length sweeps double from 4,096 to 1,048,576 tokens. FSLA uses four writers, 16⁴
-slots each, alternating sparsemax and softmax routing at native gain 1. Compare one term
+slots each, alternating sparsemax and softmax routing at gain 2. Compare one term
 with four query heads and four terms with sixteen. FA4 always has four KV heads and
 uses one packed projection, native CuTe attention and a trainable output map. The output
 map takes 256 FSLA channels and 256 or 1,024 FA4 channels respectively. At 65,536 tokens

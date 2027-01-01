@@ -33,7 +33,7 @@ from fsla_devtools.timing.session import (
 )
 from fsla_devtools.timing.stopwatch import protocol
 
-from .groups import GAIN_CELLS, PAPER, PILOT, STANDARD
+from .groups import CENTRE, GAIN_CELLS, PAPER, PILOT, STANDARD
 
 COLLECTIONS = {"standard": STANDARD, "paper": PAPER, "pilot": PILOT}
 TIMING = {"standard": "//measure:session.", "paper": "//measure:paper_session.", "pilot": "//measure:pilot_session."}
@@ -135,9 +135,8 @@ def requests(collection="standard"):
     """The candidate roster and central cells determine the expected pairs independently of successful runs."""
     for group in COLLECTIONS[collection].values():
         if group.cells == GAIN_CELLS and collection == "paper":
-            reference, = [name for name in group.cells if cell(name).gain == 1]
             for name in group.cells:
-                yield _request(group, name, reference, "gain", collection)
+                yield _request(group, name, CENTRE, "gain", collection)
         if not group.forward:
             continue
         refs = group.flash_arms or group.linear_arms

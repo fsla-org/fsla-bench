@@ -56,7 +56,7 @@ The default collection is `standard`. Use `--collection paper` for publication g
 The timing records must declare `independent/v1` in both the output and the stored semantics.
 Paper and pilot use `paper_memory` for an explicitly selected matching memory pass.
 The paper manifest includes candidate-only gain sweeps. Each sweep compares gains 0.25, 0.5, 1, 2
-and 4 to native gain 1. Select a single validation owner for the gain 1 self-comparison.
+and 4 to gain 2. Select a single validation owner for the gain 2 self-comparison.
 
 * Give each point a distinct `key`. Copy `group`, `left` and `right` from one manifest entry.
   The last two are member owner labels. Optional `section` and `column` fields travel with the row.
