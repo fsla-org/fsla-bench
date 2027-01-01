@@ -1,5 +1,6 @@
 """Independent training sources, validation bindings, and partial reports."""
 
+import hashlib
 import json
 import math
 from copy import deepcopy
@@ -200,3 +201,37 @@ def test_refused_singleton_preserves_its_own_evidence(sources):
     assert member["validation"]["failure"] == "runtime OOM"
     assert table["comparisons"][0]["candidate_ms"] == 6
     assert table["comparisons"][0]["speedup"] is None
+
+
+@pytest.mark.parametrize("bad", [None, "pin", "files", "hash", "digest", "unreviewed"])
+def test_reviewed_timing_harness_provenance(sources, bad):
+    pins, records, reports, pair = sources
+    chosen = pins["members"][pair["reference"]]
+    _, out = records[chosen["timing"]]
+    (timing,) = out["bundles"].values()
+    base = reports[chosen["validation"]][0]["bundle"]
+    file = "executor" if bad == "files" else "timing/session"
+    path = f"external/fsla_devtools++environment+bench_env/fsla_devtools/{file}.py "
+    timing["environment"] = base["environment"] = path + "1" * 64
+    chosen["memory"] = "20261201T000000Z-memory"
+    rec, memory = records[chosen["memory"]] = deepcopy(records[chosen["timing"]])
+    rec["semantics"]["mode"] = "memory"
+    (member,) = memory.pop("members")
+    memory.update(rows=[member], protocol=forward.MEMORY_PROTOCOL, calls=5)
+    member.update(protocol=forward.MEMORY_PROTOCOL, eager=[{"peak": {"allocated": 200}}] * 5,
+                  graph_status="failed", graph_error="capture error", peak_allocated_bytes=200)
+    timing["stamp"]["git_sha"] = "d" * 40
+    timing["environment"] = path + "2" * 64
+    if bad == "digest":
+        timing["digest"] = "3" * 64
+    if bad != "unreviewed":
+        chosen["timing_harness"] = {
+            "bench": ("e" if bad == "pin" else "d") * 40,
+            "evidence_sha256": hashlib.sha256(base["environment"].encode()).hexdigest(),
+            "timing_sha256": "0" * 64 if bad == "hash" else hashlib.sha256(timing["environment"].encode()).hexdigest(),
+        }
+    row = training.export(json.dumps(pins), None)["comparisons"][0]
+    if bad:
+        assert row["reason"] and row["speedup"] is None
+    else:
+        assert row["reference_peak_bytes"] == 200 and row["speedup"] == 2

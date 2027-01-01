@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import re
@@ -231,21 +232,53 @@ def _validate(repo, pins, m, run, bundle, built):
     return {"status": "passed", "run": run, "report": report}
 
 
+def _reviewed_harness(timing, evidence, review):
+    """Verify an explicitly reviewed pair of environments, including every non-timer input."""
+    if timing["digest"] != evidence["digest"]:
+        return False
+    before, after = evidence["environment"], timing["environment"]
+    if any(hashlib.sha256(data.encode()).hexdigest() != review[key]
+           for data, key in ((before, "evidence_sha256"), (after, "timing_sha256"))):
+        return False
+    prefix = "external/fsla_devtools++environment+bench_env/fsla_devtools/timing/"
+    allowed = {prefix + name + ".py" for name in ("entry_worker", "session", "stopwatch")}
+    old, new = before.splitlines(), after.splitlines()
+    if len(old) != len(new) or old == new:
+        return False
+    for a, b in zip(old, new, strict=True):
+        if a == b:
+            continue
+        path, _, digest = a.partition(" ")
+        other, _, replacement = b.partition(" ")
+        if path not in allowed or path != other or not all(re.fullmatch("[0-9a-f]{64}", d) for d in (digest, replacement)):
+            return False
+    return True
+
+
 def _member(repo, pins, m, chosen):
-    if set(chosen) - {"timing", "memory", "validation", "reason"}:
+    if set(chosen) - {"timing", "memory", "validation", "reason", "timing_harness"}:
         raise ValueError("unexpected source fields")
     if "reason" in chosen and (not isinstance(chosen["reason"], str) or not chosen["reason"].strip()):
         raise ValueError("missing source requires a nonempty reason")
     result = {"owner": m["owner"], "reason": chosen.get("reason", "unmeasured")}
+    review = chosen.get("timing_harness")
+    if "timing_harness" in chosen and (
+        m["method"] == "fsla" or not {"timing", "memory", "validation"} <= chosen.keys()
+        or not isinstance(review, dict) or set(review) != {"bench", "evidence_sha256", "timing_sha256"}
+        or not isinstance(review["bench"], str) or not re.fullmatch("[0-9a-f]{40}", review["bench"])
+    ):
+        raise ValueError("expected a pinned reference timing harness and all three runs")
     bundle = built = None
     for kind in ("timing", "memory"):
         if kind not in chosen:
             continue
         try:
-            src, source_bundle = _source(repo, pins, m, kind, chosen[kind])
+            source_pins = dict(pins, bench=review["bench"]) if review and kind == "timing" else pins
+            src, source_bundle = _source(repo, source_pins, m, kind, chosen[kind])
             if "timing" in result and result["timing"].get("bundle"):
                 previous = result["timing"]
-                if any(src[k] != previous[k] for k in ("bundle", "draw", "machine")) or (
+                same = _reviewed_harness(bundle, source_bundle, review) if review else src["bundle"] == previous["bundle"]
+                if not same or any(src[k] != previous[k] for k in ("draw", "machine")) or (
                     built and src["built"] and src["built"] != built
                 ):
                     raise ValueError("memory source differs from timing")
@@ -254,6 +287,10 @@ def _member(repo, pins, m, chosen):
             src = {"status": "invalid", "run": chosen[kind], "reason": str(exc)}
         result[kind] = src
     check = {"status": "missing"}
+    if review and result["memory"]["status"] != "ok":
+        result["reason"] = "unverified timing harness transition"
+        result["validation"] = check
+        return result
     if "validation" in chosen:
         try:
             check = _validate(repo, pins, m, chosen["validation"], bundle, built)

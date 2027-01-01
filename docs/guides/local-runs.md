@@ -157,7 +157,18 @@ bazel build --gpu_work //fsla_bench/measure/tests:store_training.fa4.step.qkv-L4
 Use a JSON selection with schema `training-selection/v1`, full commit IDs in
 `results_commit`, `candidate` and `bench`, and a `members` object keyed by manifest ID.
 Each member can supply individual `timing`, `memory` and `validation` run IDs and a
-`reason` for missing observations. Unselected members appear as unmeasured. Export a
+`reason` for missing observations. Unselected members appear as unmeasured.
+
+By default the three observations must share one source revision and environment.
+A reference timing repeated after a reviewed timer-only change can supply a
+`timing_harness` object with the new `bench` commit and the SHA-256 hashes of
+the original and new environment strings in `evidence_sha256` and `timing_sha256`.
+Review the source diff before pinning those hashes. All three runs are required.
+Only the timing worker, session and stopwatch files may differ. The exporter checks
+the implementation digest, other dependencies, draw, device, workload, numerical
+evidence and sampling protocol as usual. It retains each observation's own revision.
+
+Export a
 `training-table/v1` report with the following command.
 
 ```bash
