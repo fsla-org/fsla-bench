@@ -2,6 +2,7 @@
 
 import json
 import platform
+import shutil
 from pathlib import Path
 
 import torch
@@ -9,7 +10,7 @@ from fsla_devtools.results.artifacts import describe
 from fsla_devtools.results.store import run_id
 
 from . import loop
-from .identity import canonical, key
+from .identity import canonical, complete, key
 from .model import Backbone
 
 
@@ -64,7 +65,7 @@ def reload_model(path, receipt, spec):
         receipt["fit"] != key(spec)
         or weights["schema"] != "weights/v1"
         or weights["fit"] != key(spec)
-        or weights["step"] != spec["recipe"]["updates"]
+        or not complete(spec["recipe"], weights["step"], receipt["epochs"])
         or weights["step"] != receipt["step"]
         or weights["model"] != spec["model"]
         or weights["vocab"] != spec["train"]["vocab"]
@@ -78,15 +79,25 @@ def reload_model(path, receipt, spec):
 
 
 def chunk(spec, task, start, end, out, execution, prior=None):
-    model, device = construct(spec)
     attempt = run_id()
     previous = None
     if prior:
         metadata = json.loads((prior / "record.json").read_bytes())
         if metadata["status"] != "ok":
             return metadata
+        if "artifact" in metadata:
+            if (
+                metadata["fit"] != key(spec)
+                or metadata["execution"] != execution
+                or not complete(spec["recipe"], metadata["step"], metadata["epochs"])
+                or metadata["artifact"] != describe(prior / "weights.pt")
+            ):
+                raise ValueError("invalid completed predecessor")
+            shutil.copyfile(prior / "weights.pt", out / "weights.pt")
+            return metadata
         previous = load(prior / "resume.pt", metadata["resume"])
         attempt = metadata["attempt"]
+    model, device = construct(spec)
     record = {
         "schema": "training-result/v1",
         "stage": "fit",
@@ -102,10 +113,11 @@ def chunk(spec, task, start, end, out, execution, prior=None):
     changed = state.pop("changed")
     if not changed or not all(torch.isfinite(p).all() for p in model.parameters()):
         raise FloatingPointError("mixer unchanged or nonfinite model")
-    record.update(status="ok", step=end, history=state["history"], changed=changed)
+    step = state["step"]
+    record.update(status="ok", step=step, epochs=state["epochs"], history=state["history"], changed=changed)
     if prior:
         record["predecessor"] = metadata["resume"]["sha256"]
-    if end == spec["recipe"]["updates"]:
+    if complete(spec["recipe"], step, state["epochs"]):
         record["artifact"] = save(
             out / "weights.pt",
             {
@@ -113,7 +125,7 @@ def chunk(spec, task, start, end, out, execution, prior=None):
                 "fit": key(spec),
                 "model": spec["model"],
                 "vocab": spec["train"]["vocab"],
-                "step": end,
+                "step": step,
                 "state": {k: v.detach().cpu() for k, v in state["model"].items()},
             },
         )

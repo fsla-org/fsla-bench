@@ -1,12 +1,9 @@
 """Two pre-normalized sequence blocks with the same local mixer and tied masked readout for every arm."""
 
-from types import SimpleNamespace
-
 import torch
 from torch import nn
-from torch.nn import functional as F
-from zoology.mixers.base_conv import BaseConv
-from zoology.model import TransformerBlock
+from zoology.config import ModelConfig, ModuleConfig
+from zoology.model import LanguageModel
 
 
 def sequence(width, spec):
@@ -49,33 +46,35 @@ class Boundary(nn.Module):
         return output(self.mixer(x.bfloat16())).float()
 
 
-def block(i, width, mixer):
-    config = SimpleNamespace(
-        d_model=width,
-        embed_dropout=0.0,
-        resid_dropout=0.0,
-        drop_path=0.0,
-        sequence_mixer=SimpleNamespace(instantiate=lambda **_: mixer),
-        state_mixer=SimpleNamespace(instantiate=lambda **_: nn.Identity()),
-    )
-    return TransformerBlock(config, i)
-
-
-class Backbone(nn.Module):
+class Backbone(LanguageModel):
     def __init__(self, spec, vocab):
-        super().__init__()
-        w = spec["width"]
-        self.embedding = nn.Embedding(vocab, w)
         local, mixer = spec["blocks"]
-        self.first = block(0, w, BaseConv(d_model=w, l_max=1, kernel_size=local["kernel"]))
+        # Let Zoology finish both initialization passes and tie the head before installing native parameters.
+        config = ModelConfig(
+            d_model=spec["width"],
+            vocab_size=vocab,
+            max_position_embeddings=0,
+            embed_dropout=spec["embed_dropout"],
+            resid_dropout=spec["resid_dropout"],
+            drop_path=spec["drop_path"],
+            sequence_mixer=ModuleConfig(
+                name="zoology.mixers.hybrid.Hybrid",
+                kwargs={"configs": [
+                    {"name": "zoology.mixers.base_conv.BaseConv",
+                     "kwargs": {"kernel_size": local["kernel"], "l_max": local["l_max"], "implicit_long_conv": True}},
+                    {"name": "torch.nn.Identity"},
+                ]},
+            ),
+            state_mixer=ModuleConfig(name="torch.nn.Identity"),
+        )
+        super().__init__(config)
         self.spec = mixer
-        self.second = block(1, w, Boundary(sequence(w, mixer)))
-        self.norm = nn.LayerNorm(w)
+        self.backbone.layers[1].sequence_mixer = Boundary(sequence(spec["width"], mixer))
         self.inventory = self.inspect(spec, vocab)
 
     @property
     def mixer(self):
-        return self.second.sequence_mixer.mixer
+        return self.backbone.layers[1].sequence_mixer.mixer
 
     def inspect(self, spec, vocab):
         w = spec["width"]
@@ -93,12 +92,13 @@ class Backbone(nn.Module):
             expected += h * ((logits + gains) * w + r["bias"] * logits + gains + 2 * w * ((v + 7) // 8 * 8))
         else:
             expected += 2 * w * h * (p["dk"] + v)
+        conv = self.backbone.layers[0].sequence_mixer.mixer
         params = sum(t.numel() for t in self.parameters())
         if (
             params != expected
-            or local != {"method": "base-conv", "kernel": 3}
-            or self.first.sequence_mixer.conv.conv.kernel_size != (3,)
-            or spec["dropout"] != 0
+            or local["method"] != "base-conv"
+            or conv.conv.conv.kernel_size != (3,)
+            or self.lm_head.weight is not self.backbone.embeddings.word_embeddings.weight
             or spec["residual"] != "fp32"
             or spec["loss"] != "fp32"
         ):
@@ -106,7 +106,7 @@ class Backbone(nn.Module):
         for name, param in self.named_parameters():
             dtype = (
                 torch.bfloat16
-                if name.startswith("second.sequence_mixer.") and not name.endswith("bias")
+                if name.startswith("backbone.layers.1.sequence_mixer.") and not name.endswith("bias")
                 else torch.float32
             )
             if param.dtype != dtype:
@@ -114,7 +114,7 @@ class Backbone(nn.Module):
         return {
             "parameters": params,
             "implementation": p["implementation"],
-            "sequence": [type(self.first.sequence_mixer).__name__, type(self.mixer).__name__],
+            "sequence": [type(conv).__name__, type(self.mixer).__name__],
             "layout": {n: [list(t.shape), str(t.dtype)] for n, t in self.named_parameters()},
             "logical_state_elements": h * (v + 1) * (p["slots"] if native else p.get("dk", 0))
             if p["method"] in ("fsla", "fla")
@@ -122,7 +122,5 @@ class Backbone(nn.Module):
         }
 
     def forward(self, tokens, mask=None):
-        hidden, residual = self.first(self.embedding(tokens))
-        hidden, residual = self.second(hidden, residual)
-        z = self.norm(hidden + residual)
-        return F.linear(z if mask is None else z[mask], self.embedding.weight)
+        hidden = self.backbone(tokens)
+        return self.lm_head(hidden if mask is None else hidden[mask])

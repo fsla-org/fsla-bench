@@ -65,8 +65,9 @@ def _fit_impl(name, visibility, chunk_updates):
         target = name + "." + run
         before = None
         total = spec["recipe"]["updates"]
-        for start in range(0, total, chunk_updates):
-            end = min(total, start + chunk_updates)
+        stride = spec["recipe"]["steps_per_epoch"] if spec["recipe"]["stop"] else chunk_updates
+        for start in range(0, total, stride):
+            end = min(total, start + stride)
             label = target + ".step" + str(end)
             _worker(label, dict(stage = "fit", spec = spec, start = start, end = end), spec, before)
             before = ":" + label

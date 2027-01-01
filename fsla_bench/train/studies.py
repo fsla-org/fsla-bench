@@ -1,6 +1,7 @@
 """Expand the learning studies on the same pinned host interpreter as the timing matrix."""
 
 import math
+import re
 from dataclasses import asdict, dataclass, replace
 from itertools import product
 
@@ -24,54 +25,45 @@ class Split:
 
     def __post_init__(self):
         if (
-            self.split not in ("train", "validation", "test")
+            any(type(x) is not int for x in (self.seed, self.batch, self.examples, self.length, self.pairs, self.vocab))
+            or self.split not in ("train", "validation", "test")
             or self.generator != "zoology.multiquery_ar/v2"
             or self.labels != "designated-query"
-            or self.passes != 1
+            or type(self.random_non_queries) is not bool
+            or type(self.power_a) not in (int, float)
+            or type(self.passes) is not int or self.passes != 1
             or self.length % 2
             or not 0 < self.pairs * 4 <= self.length < self.vocab
             or self.power_a <= 0
             or not 0 < self.batch <= self.examples
-            or self.examples % self.batch
             or self.seed < 0
             or not math.isfinite(self.power_a)
         ):
             raise ValueError(f"invalid single-pass MQAR split {self}")
 
 
-@dataclass(frozen=True)
-class Recipe:
-    seed: int
-    shuffle_seed: int
-    lr: float
-    updates: int
-    accumulation: int = 1
-    clip: float = 1.0
-    optimizer: str = "AdamW"
-    betas: tuple = (0.9, 0.999)
-    eps: float = 1e-8
-    weight_decay: float = 0.01
-    schedule: str = "constant"
-    precision: str = "fp32-master"
-    scaler: bool = False
-
-    def __post_init__(self):
-        if (
-            min(self.updates, self.accumulation, self.lr, self.clip, self.eps) <= 0
-            or min(self.seed, self.shuffle_seed) < 0
-            or not all(math.isfinite(x) for x in (self.lr, self.eps, self.clip, self.weight_decay))
-            or len(self.betas) != 2
-            or not all(0 <= b < 1 for b in self.betas)
-            or self.weight_decay < 0
-            or self.optimizer != "AdamW"
-            or self.schedule != "constant"
-            or self.scaler
-            or self.precision != "fp32-master"
-        ):
-            raise ValueError("invalid update recipe")
+# Resolved by the pinned Zoology loader from DataConfig.seed=123. The graph interpreter
+# is standard-library only. The recipe test regenerates these draws and the LR grid.
+TRAIN = (
+    (64, 4, 100000, 843828734),
+    (128, 8, 20000, 914636141),
+    (256, 16, 20000, 1228959102),
+    (256, 32, 20000, 1840268610),
+    (256, 64, 20000, 974319580),
+)
+EVAL = (
+    (64, 4, 2967327842, 4212350166),
+    (64, 8, 2367878886, 3912390369),
+    (64, 16, 3088727057, 2941321312),
+    (128, 32, 3090095699, 2489768049),
+    (256, 64, 4256823402, 4213070462),
+    (512, 128, 3964712059, 2748567599),
+    (1024, 256, 3350193721, 3831615561),
+)
+RATES = [0.001, 0.0031622776601683794, 0.01, 0.03162277660168379]
 
 
-def routing(widths, terms, dense, gain=4.0, bias=False):
+def routing(widths, terms, dense, bias=False):
     def term(write):
         levels = [
             {"type": "SoftmaxActivation"}
@@ -86,12 +78,12 @@ def routing(widths, terms, dense, gain=4.0, bias=False):
         "widths": list(widths),
         "write": term(True),
         "read": [term(False) for _ in range(terms)],
-        "gain_bias_init": gain,
+        "gain_bias_init": None,
         "bias": bias,
     }
 
 
-def model(method, width, heads, dv, route=None):
+def model(method, width, heads, dv, route=None, *, length=1024):
     if (
         any(type(v) is not int for v in (width, heads, dv))
         or min(width, heads, dv) < 1
@@ -121,10 +113,12 @@ def model(method, width, heads, dv, route=None):
             mixer.update(normalize=True, feature_map="elu+1", mode="chunk")
     return {
         "width": width,
-        "backbone": "zoology-prenorm/v1",
-        "initialization": "torch-default-tied-embedding",
-        "blocks": [{"method": "base-conv", "kernel": 3}, mixer],
-        "dropout": 0.0,
+        "backbone": "zoology.LanguageModel",
+        "initialization": "zoology-tied-normal-0.02",
+        "blocks": [{"method": "base-conv", "kernel": 3, "l_max": length}, mixer],
+        "embed_dropout": 0.1,
+        "resid_dropout": 0.0,
+        "drop_path": 0.0,
         "residual": "fp32",
         "loss": "fp32",
     }
@@ -139,24 +133,51 @@ def register(runs, names, config, fit):
     return identity, run
 
 
-def matrix():
+def matrix(*, additional_tests=None):
     runs, names, studies = {}, {}, {}
 
-    def study(name, models, data, seeds, rates, steps, window, device, extrapolate=False):
-        valid = replace(data, split="validation", seed=data.seed + 1)
-        tests = {"standard": replace(data, split="test", seed=data.seed + 2)}
-        if extrapolate:
-            tests["extrapolation"] = replace(tests["standard"], length=2 * data.length, seed=data.seed + 3)
+    def study(name, models, data, validation, tests, seeds, rates, epochs, device, *, early=False):
+        extra = (additional_tests or {}).get(name, {})
+        if tests.keys() & extra.keys():
+            raise ValueError("duplicate test condition")
+        tests = tests | extra
+        splits = [*data, *validation.values(), *tests.values()]
+        if (
+            not data or not validation or not tests
+            or any(not isinstance(x, Split) for x in splits)
+            or any(not isinstance(k, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", k)
+                   for k in (*validation, *tests))
+            or any(x.split != "train" for x in data)
+            or any(x.split != "validation" for x in validation.values())
+            or any(x.split != "test" for x in tests.values())
+            or len({x.seed for x in splits}) != len(splits)
+            or len({x.vocab for x in splits}) != 1
+        ):
+            raise ValueError("incompatible split, seed, condition name or vocabulary")
+        train = {"vocab": data[0].vocab, "segments": [asdict(x) for x in data]}
+        steps = sum(math.ceil(x.examples / x.batch) for x in data)
+        valid = {k: asdict(v) for k, v in validation.items()}
         roster = {}
         for config, spec in models.items():
             for seed, lr in product(seeds, rates):
-                recipe = Recipe(seed, seed + 1000, lr, steps)
+                recipe = {
+                    "seed": seed,
+                    "lr": lr,
+                    "epochs": epochs,
+                    "steps_per_epoch": steps,
+                    "updates": epochs * steps,
+                    "optimizer": "AdamW",
+                    "weight_decay": 0.1,
+                    "schedule": "CosineAnnealingLR",
+                    "eta_min": 0.0,
+                    "precision": "fp32-master",
+                    "stop": {"metric": "valid/accuracy", "threshold": 0.99, "validation": valid} if early else None,
+                }
                 fit = {
-                    "schema": "fit/v1",
+                    "schema": "fit/v2",
                     "model": spec,
-                    "train": asdict(data),
-                    "recipe": asdict(recipe),
-                    "effective_batch": data.batch * recipe.accumulation,
+                    "train": train,
+                    "recipe": recipe,
                     "device": device,
                 }
                 identity, run = register(runs, names, config, fit)
@@ -168,38 +189,64 @@ def matrix():
             "comparisons": [
                 [a, b]
                 for a, b in product(sorted(models), repeat=2)
-                if models[a]["blocks"][1]["method"] == "fsla" and (models[b]["blocks"][1]["method"] != "fsla" or a < b)
+                if models[a]["width"] == models[b]["width"]
+                and models[a]["blocks"][1]["method"] == "fsla"
+                and (models[b]["blocks"][1]["method"] != "fsla" or a < b)
             ],
             "roster": roster,
             "seeds": seeds,
             "rates": rates,
-            "window": window,
-            "validation": {"standard": asdict(valid)},
+            "window": 4096,
+            "validation": valid,
             "tests": {k: asdict(v) for k, v in tests.items()},
             "selection": "mean-condition-seed-accuracy/lower-lr",
             "metric": "joint-query-counts/v1",
         }
 
+    def fixture(name, models, data, rate, epochs, device):
+        validation = {"standard": replace(data, split="validation", seed=data.seed + 1)}
+        tests = {"standard": replace(data, split="test", seed=data.seed + 2)}
+        study(name, models, [data], validation, tests, [7], [rate], epochs, device)
+
+    def experiment(name, models, train, validation, tests):
+        study(name, models, train, validation, tests, [123, 124, 125], RATES, 32, "cuda", early=True)
+
     smoke = Split("train", 101, 4, 2, 16, 2, 32)
-    study("smoke", {"cpu-reference": model("cpu-reference", 16, 2, 8)}, smoke, [7], [0.01], 8, 8, "cpu")
-    controls = {m: model(m, 128, 4, 64) for m in ("fa4", "fla")}
+    fixture("smoke", {"cpu-reference": model("cpu-reference", 16, 2, 8, length=16)}, smoke, 0.01, 4, "cpu")
+    train = [Split("train", seed, count, 256, length, pairs, 8192) for length, pairs, count, seed in TRAIN]
+    validation = {f"kv{k}": Split("validation", seed, 1000, 32, t, k, 8192) for t, k, seed, _ in EVAL}
+    held = {f"kv{k}": Split("test", seed, 1000, 32, t, k, 8192) for t, k, _, seed in EVAL}
+    reference = {
+        f"{method}-w{width}": model(method, width, 2, width // 2,
+                                  routing([16] * 4, 4, False) if method == "fsla" else None)
+        for method, width in product(("fa4", "fla", "fsla"), (32, 64, 128))
+    }
+    experiment("reference", reference, train, validation, held)
+    controls = {m: model(m, 128, 2, 64, length=16384) for m in ("fa4", "fla")}
     variants = {
-        f"{'dense' if dense else 'alt'}-{w}-g{g}": model("fsla", 128, 4, 64, routing([w] * 4, g, dense))
+        f"{'dense' if dense else 'alt'}-{w}-g{g}": model("fsla", 128, 2, 64, routing([w] * 4, g, dense), length=16384)
         for w, g, dense in product((8, 16), (1, 4), (True, False))
     }
     small = controls | {"alt-16-g4": variants["alt-16-g4"]}
-    study("device", small, Split("train", 201, 4, 1, 128, 8, 256), [7], [0.003], 4, 4096, "cuda")
-    pilot = Split("train", 301, 8, 1, 8192, 128, 32768)
-    study("pilot", small, pilot, [7], [0.001], 8, 4096, "cuda", True)
-    study("capacity", controls | variants, pilot, [7, 13, 29], [0.0003, 0.001], 8, 4096, "cuda", True)
+    fixture("device", small, Split("train", 201, 4, 1, 128, 8, 256), 0.003, 1, "cuda")
+    long_train = [Split("train", 301, 8, 1, 8192, 128, 32768)]
+    long_validation = {"standard": Split("validation", 302, 8, 1, 8192, 128, 32768)}
+    long_tests = {
+        "standard": Split("test", 303, 8, 1, 8192, 128, 32768),
+        "extrapolation": Split("test", 304, 8, 1, 16384, 128, 32768),
+    }
+    experiment("pilot", small, long_train, long_validation, long_tests)
+    experiment("capacity", controls | variants, long_train, long_validation, long_tests)
+    if (additional_tests or {}).keys() - studies.keys():
+        raise ValueError("unknown study")
     return {"runs": runs, "studies": studies}
 
 
-def graph():
+def graph(*, additional_tests=None):
     """Materialize relations separately. One validation case can serve several studies."""
     import json
 
-    result = json.loads(canonical(matrix()))
+    result = json.loads(canonical(matrix(additional_tests=additional_tests)))
     valid = {}
     for _name, study in result["studies"].items():
         cases = {}

@@ -17,10 +17,10 @@ pytest_tier(
     size = "medium",
     tier = "integration",
     candidate = False,
-    data = _ORACLE + ["//:pyproject.toml", "//fsla_bench:__init__.py", "//fsla_bench/train:files", "//fsla_bench:layers.py", ":__init__.py", ":test_learning.py",
+    data = _ORACLE + ["//:pyproject.toml", "//fsla_bench:__init__.py", "//fsla_bench/train:files", "//fsla_bench:layers.py", ":__init__.py", ":test_learning.py", ":test_recipe.py",
             "//fsla_bench/report:__init__.py", "//fsla_bench/report:forward.py",
             "//fsla_bench/measure:forward.py", "//fsla_bench/measure:groups.py"],
-    tests = ["fsla_bench/train/tests/test_learning.py"],
+    tests = ["fsla_bench/train/tests/test_learning.py", "fsla_bench/train/tests/test_recipe.py"],
 )
 
 tree_part(name = "tracked",files = TRACKED[package_name()],visibility = ["//:__pkg__"])

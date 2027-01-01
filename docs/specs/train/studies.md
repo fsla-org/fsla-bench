@@ -1,6 +1,6 @@
 ---
 id: train/studies
-spec: One fixed-budget fit serves independent validation, held-out scoring and learned layer timing.
+spec: One fit serves independent validation, held-out scoring and learned layer timing.
 applies-to:
   - "train/**"
   - "fsla_bench/train/**"
@@ -14,7 +14,7 @@ checkpoint and scores two held-out lengths. It reproduces the report after remov
 
 ```bash
 bazel test --nogpu_work //fsla_bench/train/tests:test_learning
-bazel build --nogpu_work //train:fit.cpu-reference-93378f1f5a003555.step8
+bazel build --nogpu_work //train:fit.cpu-reference-fd941f68b043e037.step8
 bazel build --nogpu_work //train:report.smoke
 ```
 
@@ -23,6 +23,66 @@ observations and reports missing evidence until runs have been pinned. The study
 in `fsla_bench/train/studies.py`. The shared groups extension expands them on the pinned host Python.
 List exact labels with `bazel query '//train:all'`. Only a concrete measurement label stores evidence.
 A GPU run requires explicit device enablement and a candidate checkout for FSLA.
+
+## Reference MQAR
+
+The reference study follows the [original Zoology sweep](https://github.com/HazyResearch/zoology/blob/1ad20d193b6113cae1e8f3c655c300d7b4b3f4bb/zoology/experiments/mqar_example_configs/original_mqar_configs.py)
+as resolved by the pinned Zoology fork. The attention factory sets the backbone widths to
+32, 64 and 128 with two heads. Compare FSLA, FA4 and FLA within each width. FSLA uses
+four levels of width 16 and four alternating read terms. Route gains use the native
+initialization. Synthetic timing gain settings have no effect on these fits.
+
+Train on the following segments in order. Never shuffle, pack lengths together or drop a
+partial batch. Both inputs and query targets come from the pinned single-pass generator
+with random filler, power 0.01 and vocabulary 8,192.
+
+| Tokens | Pairs | Training examples |
+| ---: | ---: | ---: |
+| 64 | 4 | 100,000 |
+| 128 | 8 | 20,000 |
+| 256 | 16 | 20,000 |
+| 256 | 32 | 20,000 |
+| 256 | 64 | 20,000 |
+
+Batch 256 gives 707 updates per epoch. Train for at most 32 epochs. AdamW uses weight
+decay 0.1, PyTorch's default betas and epsilon, and no clipping. Sweep initial rates
+0.001, 0.0031622776601683794, 0.01 and 0.03162277660168379. After each epoch evaluate
+on validation and stop at the first mean per-example accuracy strictly above 0.99.
+Otherwise advance CosineAnnealingLR once per epoch with a 32-epoch horizon and zero
+minimum. The stopping checkpoint is final. The remaining graph steps pass it through
+without updates. One private action covers one epoch, so an interrupted fit can reuse
+completed epochs. The final receipt records the actual step, learning rates and validation history.
+
+Validation and held-out scoring each use 1,000 examples in batches of 32 for every
+(tokens, pairs) condition below. Each segment ends with eight examples.
+
+| Tokens | Pairs |
+| ---: | ---: |
+| 64 | 4, 8, 16 |
+| 128 | 32 |
+| 256 | 64 |
+| 512 | 128 |
+| 1,024 | 256 |
+
+### Differences from Zoology
+
+- Data seed 123 drives the same ordered segment seed draws. The pinned fork uses
+  local deterministic generation including filler. Exact examples can differ from
+  upstream. The upstream test segments serve as validation because the trainer
+  evaluates them for stopping. A second independent draw supplies held-out scores.
+  Only validation ranks rates. The model seed grid expands 123 with 124 and 125.
+- The shared Zoology LanguageModel initializes the width-three BaseConv, two
+  pre-normalized blocks, zero positional embeddings, identity state mixers and
+  tied token embedding and readout (normal standard deviation 0.02). Embedding dropout
+  is 0.1, residual dropout and stochastic depth are zero. The second mixer is installed
+  after backbone initialization to preserve its native weights. The comparison uses
+  native bias and dropout settings. In particular FA4 does not reproduce the original
+  MHA's attention dropout of 0.1 or its projection biases.
+- Native mixers use BF16 with FP32 master parameters, residuals and loss.
+  Project only labeled positions at the tied vocabulary head. This yields the same
+  cross-entropy and gradients as ignoring all other positions. The study stores
+  checkpoints and counts locally through the declared graph instead of logging
+  individual predictions to a training service.
 
 ## Layer ownership
 
@@ -43,9 +103,9 @@ digest and producing code with the operand and check them before reporting costs
 
 ## Collection
 
-1. Build the chosen fit labels, for example `//train:fit.cpu-reference-93378f1f5a003555`. The final step
+1. Build the chosen fit labels, for example `//train:fit.cpu-reference-fd941f68b043e037`. The final step
    exports portable weights. Earlier outputs include private optimizer, FP32 master, sampler and
-   RNG state. All chunks stop at update boundaries. A resumed chunk must change at least
+   RNG and cosine scheduler state. All chunks stop at update boundaries. A resumed chunk must change at least
    one mixer parameter from the restored checkpoint. A cache hit has the same attempt ID.
 2. Pin the results archive in MODULE.bazel with the training_data tag. In train/pins.json add each
    selected label without the package prefix under records with a run field naming the exact receipt
@@ -69,12 +129,28 @@ digest and producing code with the operand and check them before reporting costs
    matching workload, validation, machine and implementation evidence. No quality threshold or
    speedup claim follows automatically from a fit.
 
-## Scope
+## Named evaluation conditions and extensions
 
-The device smoke study runs four updates. The pilot trains with 128 associations at 8,192 tokens
-and tests at both 8,192 and 16,384, using a 4,096-token window. The capacity study varies routing
-at fixed model width, with two rates and three seeds. Its short budget is for infrastructure
-qualification. Report training quality only after choosing and documenting a sufficient budget.
+Declare each test in the study's test mapping using a distinct name and a Split with
+role test, an independent seed, example count, batch, length, number of pairs and the
+training vocabulary. Names accept letters, digits, hyphens and underscores. Invalid
+geometry, seed overlap and vocabulary changes are rejected. Additional test conditions
+share the same validation decision and checkpoint. The graph creates evaluate, routing,
+learned_session and learned_memory labels for every device configuration, seed and
+condition. The report reads each condition separately.
+
+For example, the reference width-128 FSLA run at seed 123 and rate 0.001 has first
+epoch target `//train:fit.fsla-w128-861d627648980e2a.step707`. Its validation label for
+128 pairs is `//train:validate.fsla-w128-861d627648980e2a.kv128`. Following selection,
+the corresponding held-out labels end in `reference.fsla-w128.123.kv128`.
+
+The eight-update CPU smoke fixture and four-update accelerator fixture explicitly use
+small budgets and omit early stopping. Neither is reference evidence. The pilot and
+capacity studies use the reference optimizer, rates, epoch limit, stopping and seed grid
+with eight examples per segment, batch one, vocabulary 32,768 and 128 pairs. The train
+and validation lengths are 8,192. Two independent held-out conditions use 8,192 and
+16,384. Capacity adds routing variants. The three pilot configurations reuse their
+fits in capacity. Report these workload extensions separately from reference MQAR.
 
 ## Why
 

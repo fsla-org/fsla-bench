@@ -9,7 +9,7 @@ from statistics import mean, pstdev
 from fsla_devtools.results.store import FORMAT
 from fsla_devtools.results.store import key as store_key
 
-from .identity import key
+from .identity import complete, key
 
 
 def checked(condition, window, counts):
@@ -86,13 +86,13 @@ def checkpoint(receipt, identity):
         receipt["stage"] != "fit"
         or receipt["fit"] != identity
         or key(spec) != identity
-        or receipt["step"] != spec["recipe"]["updates"]
+        or not complete(spec["recipe"], receipt["step"], receipt["epochs"])
         or not re.fullmatch("[a-f0-9]{64}", a["sha256"])
         or a["locator"] != "sha256/" + a["sha256"]
         or a["bytes"] <= 0
     ):
         raise ValueError("wrong fit or checkpoint")
-    return {k: receipt[k] for k in ("fit", "step", "artifact", "inventory", "attempt", "execution", "source")}
+    return {k: receipt[k] for k in ("fit", "step", "epochs", "artifact", "inventory", "attempt", "execution", "source")}
 
 
 def check_observation(row, ref, stage, split, window, selection=None):

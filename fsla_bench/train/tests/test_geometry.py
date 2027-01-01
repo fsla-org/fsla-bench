@@ -14,12 +14,17 @@ def test_native_serialization():
     assert layer.inventory["logical_state_elements"] == 2 * 14 * 8 * 16 * 8 * 16
 
 
-def test_capacity():
+def test_study_layers_construct_with_native_defaults():
     m = matrix()
-    for name in {v["run"] for v in m["studies"]["pilot"]["roster"].values()}:
-        spec = m["runs"][name]
-        layer = Backbone(spec["model"], spec["train"]["vocab"])
-        assert layer.inventory["parameters"] > 0
+    for name in ("reference", "capacity"):
+        slots = m["studies"][name]["roster"].values()
+        for run in {s["config"]: s["run"] for s in slots}.values():
+            spec = m["runs"][run]
+            layer = Backbone(spec["model"], spec["train"]["vocab"])
+            assert layer.inventory["parameters"] > 0
+            if layer.spec["method"] == "fsla":
+                assert layer.mixer.routing.gain_bias_init is None
+                assert not layer.mixer.gain_bias.any()
 
 
 def test_same_weight_training_paths(monkeypatch):

@@ -7,7 +7,7 @@ import torch
 
 from fsla_bench.train import loop, mqar
 from fsla_bench.train.model import Backbone
-from fsla_bench.train.studies import matrix
+from fsla_bench.train.studies import Split, matrix
 
 
 def small():
@@ -23,9 +23,11 @@ def test_fit(tmp_path):
     device = torch.device("cpu")
     original = copy.deepcopy(model)
     end = spec["recipe"]["updates"]
+    initial_rng = torch.get_rng_state()
     state = loop.fit(model, mqar, spec, device, 0, end)
     assert not torch.equal(model.mixer.qkv.weight, original.mixer.qkv.weight)
     assert state["history"][-1]["loss"] < state["history"][0]["loss"]
+    torch.set_rng_state(initial_rng)
     first = loop.fit(original, mqar, spec, device, 0, 3)
     torch.save(first, tmp_path / "state")
     resumed = small()[-1]
@@ -53,17 +55,16 @@ def test_other_task():
         loss = staticmethod(torch.nn.functional.mse_loss)
 
     spec, _, _ = small()
-    spec["train"] = {"examples": 4, "batch": 2}
+    spec["train"] = {"segments": [{"examples": 4, "batch": 2}]}
     spec["model"] = "scalar regression"
-    spec["recipe"]["accumulation"] = 2
-    spec["effective_batch"] = 4
     end = loop.fit(torch.nn.Linear(1, 1), Regression, spec, torch.device("cpu"), 0, 2)
-    assert end["history"][-1]["labels"] == 4
+    assert end["history"][-1]["labels"] == 2
 
 
 def test_label_projection_and_causality():
     spec, _, layer = small()
-    inputs, labels = mqar.data(spec["train"])
+    layer.eval()
+    inputs, labels = mqar.data(spec["train"]["segments"][0])
     mask = labels != -100
     full = layer(inputs)
     loss = mqar.loss(full.flatten(0, 1), labels.flatten())
@@ -84,7 +85,7 @@ def test_sources_and_coverage():
     _, s, q = mqar.positions(x, y, 1)
     assert int(s) == 1 and int(q) == 4
     studies = graph()
-    assert len(studies["runs"]) == 64
+    assert len(studies["studies"]["reference"]["roster"]) == 3 * 3 * 4 * 3
     pilot = studies["studies"]["pilot"]
     for condition in pilot["tests"].values():
         _, source, query = mqar.positions(*mqar.data(condition), condition["pairs"])
@@ -126,7 +127,7 @@ def test_end_to_end(tmp_path):
         spec,
         "validate",
         mqar,
-        {"split": study["validation"]["standard"], "window": 8},
+        {"split": study["validation"]["standard"], "window": study["window"]},
         {},
         tmp_path / "counts",
         tmp_path / "validate",
@@ -138,10 +139,14 @@ def test_end_to_end(tmp_path):
     host.fetch(
         {"status": "ok", "checkpoint": winner, "selection": key(frozen)}, tmp_path / "artifacts", tmp_path / "evaluate"
     )
-    for name, length in (("standard", 16), ("long", 24)):
-        split = dict(study["tests"]["standard"], length=length, seed=1000 + length)
-        study["tests"][name] = split
-        ck.measure(spec, "evaluate", mqar, {"split": split, "window": 8}, {}, tmp_path / "held", tmp_path / "evaluate")
+    extra = Split("test", 517, 5, 2, 24, 3, 32)
+    expanded = matrix(additional_tests={"smoke": {"long": extra}})
+    study = expanded["studies"]["smoke"]
+    assert expanded["runs"][run] == spec
+    assert evidence.select(study, records) == frozen
+    for name, split in study["tests"].items():
+        action = {"split": split, "window": study["window"]}
+        ck.measure(spec, "evaluate", mqar, action, {}, tmp_path / "held", tmp_path / "evaluate")
         record("evaluate.smoke.cpu-reference.7." + name, tmp_path / "held")
     assert frozen == evidence.select(study, records)
     shutil.rmtree(tmp_path / "artifacts")
@@ -170,6 +175,7 @@ def test_selection_requires_every_seed_and_every_rate():
             "stage": "fit",
             "status": "ok",
             "step": spec["recipe"]["updates"],
+            "epochs": [{"epoch": i+1, "valid/accuracy": 0.5} for i in range(spec["recipe"]["epochs"])],
             "attempt": "fit-" + identity,
             "spec": spec,
             "fit": identity,
@@ -244,7 +250,7 @@ def test_learned_layer_replay(tmp_path):
 
 
 def test_fit_identity_is_independent_of_names_and_rejects_collisions():
-    from fsla_bench.train.studies import Split, register
+    from fsla_bench.train.studies import register
 
     runs, names = {}, {}
     spec = small()[0]

@@ -1,4 +1,4 @@
-"""Fixed-budget updates. All boundaries are between optimizer steps."""
+"""Ordered epoch training with resumable optimizer, scheduler and dropout streams."""
 
 import random
 
@@ -37,35 +37,30 @@ def fit(model, task, spec, device, start, end, previous=None, *, provenance=None
     recipe = spec["recipe"]
     if not 0 <= start < end <= recipe["updates"] or bool(start) != (previous is not None):
         raise ValueError("invalid update interval or missing predecessor")
-    if recipe["schedule"] != "constant" or recipe["scaler"] or recipe["optimizer"] != "AdamW":
+    if recipe["schedule"] != "CosineAnnealingLR" or recipe["optimizer"] != "AdamW":
         raise ValueError("unsupported update policy")
-    dataset = task.data(spec["train"])
-    size, batch = spec["train"]["examples"], spec["train"]["batch"]
-    if (
-        any(len(t) != size for t in dataset)
-        or size % batch
-        or recipe["accumulation"] * batch != spec["effective_batch"]
-    ):
-        raise ValueError("invalid dataset or effective batch")
+    batches = []
+    for split in spec["train"]["segments"]:
+        tensors = task.data(split)
+        size, batch = split["examples"], split["batch"]
+        if any(len(t) != size for t in tensors):
+            raise ValueError("invalid dataset size")
+        batches.extend(tuple(t[i:i + batch] for t in tensors) for i in range(0, size, batch))
+    steps = len(batches)
+    if steps != recipe["steps_per_epoch"] or recipe["updates"] != steps * recipe["epochs"]:
+        raise ValueError("invalid epoch geometry")
     model.train()
     params = list(model.parameters())
     masters = [p.detach().float().clone().requires_grad_() for p in params]
-    optimizer = torch.optim.AdamW(
-        masters,
-        lr=recipe["lr"],
-        betas=tuple(recipe["betas"]),
-        eps=recipe["eps"],
-        weight_decay=recipe["weight_decay"],
-        foreach=False,
-        fused=False,
+    optimizer = torch.optim.AdamW(masters, lr=recipe["lr"], weight_decay=recipe["weight_decay"])
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+        optimizer, T_max=recipe["epochs"], eta_min=recipe["eta_min"]
     )
-    shuffle = torch.Generator().manual_seed(recipe["shuffle_seed"])
-    order = torch.empty(0, dtype=torch.long)
-    cursor = 0
     history = []
+    epochs = []
     if previous is not None:
         if (
-            previous["schema"] != "resume/v1"
+            previous["schema"] != "resume/v2"
             or previous["fit"] != key(spec)
             or previous["step"] != start
             or previous["provenance"] != provenance
@@ -84,13 +79,11 @@ def fit(model, task, spec, device, start, end, previous=None, *, provenance=None
                 state[k].shape != m.shape or state[k].dtype != m.dtype for k in ("exp_avg", "exp_avg_sq")
             ):
                 raise ValueError("invalid optimizer state")
-        order, cursor = previous["order"], previous["cursor"]
-        if cursor != (start * spec["effective_batch"] - 1) % size + 1 or not torch.equal(
-            order.sort().values, torch.arange(size)
-        ):
-            raise ValueError("invalid sampler position")
+        scheduler.load_state_dict(previous["scheduler"])
+        if scheduler.last_epoch != start // steps or len(previous["epochs"]) != start // steps:
+            raise ValueError("invalid epoch position")
         history = previous["history"].copy()
-        shuffle.set_state(previous["shuffle"])
+        epochs = previous["epochs"].copy()
         random.setstate(previous["rng"]["python"])
         torch.set_rng_state(previous["rng"]["torch"])
         if device.type == "cuda":
@@ -98,22 +91,11 @@ def fit(model, task, spec, device, start, end, previous=None, *, provenance=None
     before = {name: (p, p.detach().clone()) for name, p in tracked}
     for step in range(start, end):
         model.zero_grad(set_to_none=True)
-        queries = tokens = 0
-        loss_sum = 0.0
-        for _ in range(recipe["accumulation"]):
-            if cursor == len(order):
-                order = torch.randperm(size, generator=shuffle)
-                cursor = 0
-            ids = order[cursor : cursor + batch]
-            cursor += batch
-            args, targets = task.supervision(*(t[ids].to(device) for t in dataset))
-            loss = task.loss(model(*args), targets) / recipe["accumulation"]
-            if not torch.isfinite(loss):
-                raise FloatingPointError("nonfinite training loss")
-            loss.backward()
-            loss_sum += loss.detach().item()
-            queries += targets.numel()
-            tokens += args[0].numel()
+        args, targets = task.supervision(*(t.to(device) for t in batches[step % steps]))
+        loss = task.loss(model(*args), targets)
+        if not torch.isfinite(loss):
+            raise FloatingPointError("nonfinite training loss")
+        loss.backward()
         for m, p in zip(masters, params, strict=True):
             if p.grad is None:
                 if p.numel():
@@ -121,7 +103,7 @@ def fit(model, task, spec, device, start, end, previous=None, *, provenance=None
                 m.grad = torch.zeros_like(m)
             else:
                 m.grad = p.grad.float()
-        norm = torch.nn.utils.clip_grad_norm_(masters, recipe["clip"])
+        norm = torch.nn.utils.get_total_norm([m.grad for m in masters])
         if not torch.isfinite(norm):
             raise FloatingPointError("nonfinite gradient")
         optimizer.step()
@@ -130,25 +112,32 @@ def fit(model, task, spec, device, start, end, previous=None, *, provenance=None
                 p.copy_(m)
         history.append({
             "update": step + 1,
-            "examples": spec["effective_batch"],
-            "tokens": tokens,
-            "labels": queries,
-            "loss": loss_sum,
+            "examples": len(args[0]),
+            "tokens": args[0].numel(),
+            "labels": targets.numel(),
+            "loss": loss.detach().item(),
             "grad_norm": norm.item(),
-            "lr": recipe["lr"],
+            "lr": optimizer.param_groups[0]["lr"],
         })
+        if (step + 1) % steps == 0:
+            stop = recipe["stop"]
+            valid = task.validation(model, stop["validation"], device) if stop else None
+            epochs.append({"epoch": (step + 1) // steps, "valid/accuracy": valid})
+            if stop and valid > stop["threshold"]:
+                break
+            scheduler.step()
+            model.train()
     return {
         "changed": [name for name, (p, original) in before.items() if not torch.equal(p, original)],
-        "schema": "resume/v1",
+        "schema": "resume/v2",
         "fit": key(spec),
         "provenance": provenance,
-        "step": end,
+        "step": len(history),
         "model": model.state_dict(),
         "masters": [m.detach() for m in masters],
         "optimizer": optimizer.state_dict(),
+        "scheduler": scheduler.state_dict(),
         "history": history,
-        "order": order,
-        "cursor": cursor,
-        "shuffle": shuffle.get_state(),
+        "epochs": epochs,
         "rng": rng(device),
     }

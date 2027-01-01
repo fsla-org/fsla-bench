@@ -65,3 +65,22 @@ def score(model, split, window, device):
             counts[name]["correct"] += int(correct[mask].sum())
             counts[name]["total"] += int(mask.sum())
     return dict(length=split["length"], pairs=split["pairs"], window=window, **counts)
+
+
+@torch.no_grad()
+def validation(model, splits, device):
+    """Zoology averages per-example accuracies. Each segment has a fixed query count per example."""
+    model.eval()
+    correct, examples = 0.0, 0
+    for split in splits.values():
+        if split["split"] != "validation":
+            raise ValueError("early stopping requires validation inputs")
+        inputs, labels = data(split)
+        for x, y in zip(inputs.split(split["batch"]), labels.split(split["batch"]), strict=True):
+            args, targets = supervision(x.to(device), y.to(device))
+            logits = model(*args)
+            if not torch.isfinite(logits).all():
+                raise FloatingPointError("nonfinite validation logits")
+            correct += (logits.argmax(-1) == targets).sum().item() / split["pairs"]
+            examples += len(x)
+    return correct / examples
