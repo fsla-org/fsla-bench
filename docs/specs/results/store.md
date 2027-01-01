@@ -4,21 +4,19 @@ spec: Every result is stored through `fsla_devtools.results` at the label of the
 applies-to:
   - "fsla_bench/results.py"
   - "measure/**"
-  - "mqar/**"
+  - "train/**"
 guide: docs/guides/local-runs.md
 ---
 ## What
 
-Every result is stored through `fsla_devtools.results` (fsla-devtools' store), in the data repository fsla-results (the
-checkout the dev config's `store.root` names), at the label of the target that produced it: each grid's rows at its
-store target's (`@fsla_bench//mqar:grid.<config>`, `grid.<config>.<tier>`, `grid.<config>.<arch>...`: `fsla_bench/results.py`), one
-sample a row whose semantics are its file and the digests of what produced it (the bench's package and specs, the
-candidate's tree), stored once for that code; and the measurement suite at each storing target's own label
-(`@fsla_bench//measure:session.<group>`, `memory.<group>`, `store_diff.<surface>`). Failures are
-samples too. The readers (`fsla_bench.mqar.analysis.graph`, the seed confirmation's winners) take every label of one
-config, the newest ok row per run id. Nothing is written on a box: a row reaches this machine as a build output, and
-the store target's run writes it.
+Each session or training observation reaches the local store through an explicit target.
+The measurement suite stores one session at its label. The [training graph](../train/studies.md)
+stores each fit, validation, test and learned workload independently. A receipt identifies an
+immutable attempt. The local artifact store holds weights and operands outside the Git checkout.
+An offline reader resolves only the requested runs at the pinned results revision.
 
 ## Why
 
-Blake (2026-11-22): "i think thats a smart way to use fsla results, keeping packages generic when they should be and fsla bench handles that results recording durably for our own usage".
+An exact run ID preserves the outcome of an attempted measurement, including a failure. Keeping
+large blobs separate makes it possible to rebuild a table with just the small records. Replaying
+the model additionally requires the bytes identified by the checkpoint digest.

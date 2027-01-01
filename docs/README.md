@@ -4,8 +4,7 @@ Docs are three kinds, and a fact is stated once, by the doc that owns it:
 
 - [`rules/`](rules/) -- what every change in a rule's paths must do: one file a rule, by area, its front matter naming the
   paths it applies to and what enforces it.
-- [`specs/`](specs/) -- what something is, by topic, and the owner's why: the FSLA arms ([arms](specs/arms/)), the MQAR grids
-  ([mqar](specs/mqar/)), the measurement suite ([measure](specs/measure/)), the stored results ([results](specs/results/)) and
+- [`specs/`](specs/) -- what something is, by topic, and the owner's why: the [training graph](specs/train/studies.md), the measurement suite ([measure](specs/measure/)), the stored results ([results](specs/results/)) and
   what the bench depends on ([platform](specs/platform/)).
 - [`guides/`](guides/) -- how to do a thing properly: [local runs](guides/local-runs.md) and [the tests and the
   gate](guides/testing.md).

@@ -1,10 +1,11 @@
 # fsla-bench
 
-FSLA's benchmarks and its measurement suite, as Bazel targets. The benchmark (MQAR recall) is a declarative spec whose
-cells train as graph actions: each a chain of chunk actions routed by the GPU its spec needs -- this machine's card, or a
-rented one through fsla-devtools' router and its providers -- and stored on this machine. The measurement suite times
-two fsla commits against each other and the attention reference, and diffs their surfaces. Every result goes through
-fsla-devtools' store, `fsla_devtools.results`.
+FSLA's benchmarks run as Bazel targets. The training graph fits a model once and uses its retained
+checkpoint for validation, held-out evaluation and independent layer timing. The measurement suite
+also compares synthetic workloads across builds. Each observation has an explicit record in the
+fsla-devtools store.
+
+[Run a training experiment](docs/specs/train/studies.md)
 
 The documents are in [docs/](docs/README.md): guides (how to do a thing), specs (what something is, and why) and rules (what every
 change must do).
@@ -13,12 +14,9 @@ change must do).
 
 ```
 fsla_bench/
-  models/fsla.py        the FSLA arms: wirings and cells, built through fla; state read off the layer
-  mqar/                 build_configs.py (a spec's cells), cells.py (the cell manifests), chunk.py (a cell's chunk and
-                        row), smoke.py, realized_state.py, winners.py, analysis/graph.py, experiments/*.yaml and their
-                        *.cells.json
+  train/                MQAR studies, optimizer, checkpoints and held-out observations
   measure/              the measurement suite's groups and attention reference (docs/specs/measure/sessions.md)
-mqar/                   the grids' targets: every cell's chain of chunk actions, its row, each grid's store (grids.bzl)
+train/                  independent fits, evaluations and offline reports
 measure/                the measurement suite's targets: sessions, memory passes and diffs over the bundles
 tests/measure/          the tests that cross packages (the comparison sessions over `measure/`); a package's own tests are its `tests/` subfolder's
 ```

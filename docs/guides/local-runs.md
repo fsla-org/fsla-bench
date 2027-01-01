@@ -1,23 +1,12 @@
 # Local runs
 
-Everything runs through Bazel (`bazel run`, its arguments after `--`, in this checkout), on one of the workspace's two
-environments. Each is composed in the graph (`MODULE.bazel`, fsla-devtools' `python` tag) from its lock's wheels --
-one repository a wheel, fetched against the lock's hashes and held once in the shared repository cache -- and the
-packages no index serves, pinned by their public commits' archives:
+The bench interpreter runs through `bazel run //:bench_python -- <args>`. Devtools composes it from the
+pinned CPython interpreter, wheels in requirements.lock and source archives in MODULE.bazel.
+It includes the FLA fork, Zoology, FA4 and FSLA's PyTorch build. A measured FSLA commit brings
+its own lock so two builds can be compared without changing their dependencies.
 
-| Environment | Its stack | Its interpreter |
-|---|---|---|
-| `bench_env` | torch 2.14 (CUDA 13.0, fsla's), FA4 (`flash-attn-4`, the CuTe DSL FlashAttention torch registers as its flash implementation `FA4`), the fla fork's fsla branch, zoology, chromatic-recall, fsla_devtools (`requirements.lock`) | `bazel run //:bench_python -- <args>` |
-| `research_env` | the baselines' stack: torch 2.6 (CUDA 12.4), flash-attn's release wheel, upstream fla 0.4.2, zoology, chromatic-recall (`research.lock`) | `bazel run //:research_python -- <args>` |
-
-fsla is never installed: a run that imports it (the arms registry does, so the cells' chunks, the manifests' tool, the
-smoke and the model tests) reads it from the candidate bundle's tree (`@candidate//:tree`, the fsla checkout a command
-names with `--repo_env=FSLA_CANDIDATE=PATH`, built by its own pins), never a checkout on a path. The MQAR smoke builds
-every arm on a device and runs one forward pass; it is a device test like any other, routed by its needs (`sm_100a`):
-
-```bash
-bazel test --gpu_work //fsla_bench/mqar/tests:test_mqar_smoke --repo_env=FSLA_CANDIDATE=<fsla checkout>
-```
+For the two-layer CPU smoke path and checkpoint replay, see the [training guide](../specs/train/studies.md).
+Native training reads the candidate bundle. The attention and linear controls need only the bench environment.
 
 The measurement suite is Bazel targets (`measure/`, over fsla-devtools' measurement rules): two fsla BUNDLES -- the
 `candidate`, the fsla checkout a run names, and the `baseline`, the fsla commit or checkout it names the same way (`--repo_env=FSLA_BASELINE=<fsla checkout or full commit sha>`), else the head of fsla's `master` -- each built in its own

@@ -25,7 +25,7 @@ use_repo(python, "python_3_11_host", "python_3_11_x86_64-unknown-linux-gnu")
 
 #: THE ENVIRONMENTS (fsla-devtools' environment extension), each composed in the graph from a lock's wheels (a hub below)
 #: and source packages: `bench_env`, the fork's stack on fsla's torch, which the gate, the tests and the local runs
-#: import; `research_env`, the baselines' stack (torch 2.6, the flash-attn wheel, upstream fla); `candidate_env` and
+#: import; `candidate_env` and
 #: `baseline_env`, each fsla bundle's own, from the lock and the packages (fsla_devtools at the bundle's pin) its
 #: bundle ships. The packages no index serves are pinned by public commit (the archives below).
 environment = use_extension("@fsla_devtools//bazel:extensions.bzl", "environment")
@@ -36,20 +36,8 @@ environment.python(
     packages = [
         "@fla//:package",
         "@zoology//:package",
-        "@chromatic_recall//:package",
     ],
     requirements = "@fsla_pypi//:requirements.bzl",
-)
-environment.python(
-    name = "research_env",
-    interpreter = "@python_3_11_x86_64-unknown-linux-gnu//:python",
-    lock = "//:research.lock",
-    packages = [
-        "@zoology//:package",
-        "@chromatic_recall//:package",
-    ],
-    requirements = "@research_pypi//:requirements.bzl",
-    own_hub = True,
 )
 environment.python(
     name = "candidate_env",
@@ -68,6 +56,13 @@ environment.python(
     packages = ["@baseline//:packages"],
     requirements = "@baseline_pypi//:requirements.bzl",
     own_hub = True,
+)
+#: Offline training reports take explicit run ids from this immutable data snapshot.
+environment.data(
+    name = "training_data",
+    commit = "82c9a7570098b3b560d53f45178b3bf892dbf96d",
+    remote = "https://github.com/fsla-org/fsla-results",
+    sha256 = "29c5f32dd806e987f14322f6ab10ebf3afb590a6e579f27010478dae4ba9260a",
 )
 environment.tree(name = "bench_tree")
 environment.docrefs(name = "docrefs")
@@ -106,7 +101,7 @@ environment.host_toolchain(
     pin = "@fsla_devtools//pins:host_toolchain_pin.json",
     python = "@python_3_11_host//:python",
 )
-use_repo(environment, "baseline", "baseline_env", "bench_env", "bench_tree", "candidate", "candidate_env", "docrefs", "fsla_cells", "host_toolchain", "research_env")
+use_repo(environment, "baseline", "baseline_env", "bench_env", "bench_tree", "candidate", "candidate_env", "docrefs", "fsla_cells", "host_toolchain", "training_data")
 
 #: THE LOCKS' WHEELS, one repository each, fetched by Bazel's downloader against the lock's hashes and held once in the
 #: shared repository cache (so a bundle's torch, fsla's, is stored once with the bench's); torch from the index each lock
@@ -128,14 +123,6 @@ pip.parse(
 )
 pip.parse(
     enable_implicit_namespace_pkgs = True,
-    extra_pip_args = ["--extra-index-url", "https://download.pytorch.org/whl/cu124"],
-    hub_name = "research_pypi",
-    parallel_download = False,
-    python_version = "3.11",
-    requirements_lock = "//:research.lock",
-)
-pip.parse(
-    enable_implicit_namespace_pkgs = True,
     #: the toolkit pin's torch index (fsla-devtools' pins/cuda_toolkit_pin.json `torch_index`)
     extra_pip_args = ["--extra-index-url", "https://download.pytorch.org/whl/cu130"],
     hub_name = "candidate_pypi",
@@ -151,10 +138,10 @@ pip.parse(
     python_version = "3.11",
     requirements_lock = "@baseline//:requirements.lock",
 )
-use_repo(pip, "baseline_pypi", "candidate_pypi", "fsla_pypi", "research_pypi")
+use_repo(pip, "baseline_pypi", "candidate_pypi", "fsla_pypi")
 
 #: THE PINNED PACKAGES no index serves, each at its public commit's archive by digest: its package directory, linked into
-#: the environments file by file -- the fla fork, the zoology fork (its `fsla-pins` merge commit), chromatic-recall
+#: the environments file by file -- the fla fork, the zoology fork (its `fsla-pins` merge commit)
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
 http_archive(
@@ -173,22 +160,9 @@ http_archive(
     urls = ["https://github.com/fsla-org/fsla-zoology/archive/faea727da90fce4770bdd9b63c33556096d2730a.tar.gz"],
 )
 
-http_archive(
-    name = "chromatic_recall",
-    build_file_content = 'filegroup(name = "package", srcs = glob(["chromatic_recall/**"]), visibility = ["//visibility:public"])\n',
-    sha256 = "fc4ab18b6389b35cc80b7af162665094f07c6b7dbce79af097c26782de5c7c62",
-    strip_prefix = "chromatic-recall-ffdd03b3582b6c82af27fa00f19950c1378e652e",
-    urls = ["https://github.com/Blakexx/chromatic-recall/archive/ffdd03b3582b6c82af27fa00f19950c1378e652e.tar.gz"],
-)
-
 register_toolchains("@host_toolchain//:toolchain")
 
 #: THE GROUPS (`fsla_bench/measure/groups.py`) as Starlark, checked against the central registry, for the sessions'
 #: macro (`measure/sessions.bzl`)
 groups = use_extension("//bazel:private/groups.bzl", "groups")
 use_repo(groups, "bench_groups")
-
-#: THE MQAR CELL MANIFESTS (`fsla_bench/mqar/experiments/*.cells.json`) as Starlark, for the grids' macro
-#: (`mqar/grids.bzl`)
-mqar_cells = use_extension("//bazel:private/mqar_cells.bzl", "mqar_cells")
-use_repo(mqar_cells, "mqar_cells")

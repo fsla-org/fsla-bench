@@ -1,11 +1,11 @@
-"""Exports: requirements.lock, research.lock (the environments' locks, which fsla-devtools' environment extension reads).
+"""Exports: requirements.lock (the environments' locks, which fsla-devtools' environment extension reads).
 
 fsla-bench's root package: its checks and gate, and the tracked tree beside them."""
 
 load("@bench_env//:flags.bzl", "VENV")
 load("@bench_tree//:tree.bzl", "TRACKED")
 load("@fsla_devtools//bazel:defs.bzl", "repo_checks")
-load("//bazel:defs.bzl", "bench_python", "pytest_tier", "research_python", "tree_part")
+load("//bazel:defs.bzl", "bench_python", "tree_part")
 
 #: what fsla-devtools' macros read of this repository by default -- the hook files and the Bazel release for `checks`, the lock and
 #: `.bazelrc` for the hermetic checks -- is visible to its macro package, which declares those targets
@@ -13,7 +13,6 @@ exports_files([
     ".githooks/pre-commit",
     ".githooks/pre-push",
     ".bazelversion",
-    #: the hermetic check's inputs, which `//fsla_bench/mqar/tests:hermetic` reads too
     ".bazelrc",
     "MODULE.bazel",
     "MODULE.bazel.lock",
@@ -26,7 +25,6 @@ exports_files([
 exports_files(
     [
         "requirements.lock",
-        "research.lock",
     ],
     visibility = ["//visibility:public"],
 )
@@ -40,15 +38,7 @@ tree_part(
 filegroup(
     name = "tree",
     srcs = ["//%s:tracked" % package for package in TRACKED],
-    #: the hermetic check's Starlark scan, which `//fsla_bench/mqar/tests:hermetic` reads too
-    visibility = ["//fsla_bench/mqar/tests:__pkg__", "@fsla_devtools//bazel/private/macro:__pkg__"],
-)
-
-#: what an MQAR cell's chunk and row read of the tree: the bench's package and its specs (`mqar/grids.bzl`)
-alias(
-    name = "mqar_package",
-    actual = "//fsla_bench:package",
-    visibility = ["//mqar:__pkg__"],
+    visibility = ["@fsla_devtools//bazel/private/macro:__pkg__"],
 )
 
 #: the attention and linear-attention references and their package, which the bench's bundle carries (`//measure:bundle`)
@@ -93,8 +83,6 @@ repo_checks(
         "pyproject.toml": "the root's configuration",
         "requirements.in": "the root's configuration",
         "requirements.lock": "the root's configuration",
-        "research.in": "the root's configuration",
-        "research.lock": "the root's configuration",
         "LICENSE": "the licenses",
         "**/README.md": "the READMEs",
         "**/*.refs": "the doc references' pins, read by the docrefs check",
@@ -116,40 +104,19 @@ repo_checks(
     },
     targets = [
         ":bench_python",
-        ":mqar_cells",
-        ":mqar_cells_test",
-        ":research_python",
         "//fsla_bench/measure/tests:test_attention",
-        "//fsla_bench/models/tests:test_fsla",
         "//fsla_bench/report:forward",
         "//fsla_bench/report/tests:test_forward",
         "//fsla_bench/tests:test_records",
+        "//fsla_bench/train/tests:test_learning",
+        "//fsla_bench/train/tests:test_geometry",
+        "//train:report.smoke",
         "//tests/measure:test_sessions",
         "//measure:bundle",
         "//measure:sessions",
-        "//mqar:grid.chain_smoke.rows",
     ],
 )
 
-#: THE RUNS (docs/guides/local-runs.md): each environment's interpreter, and the documented commands. A run that imports fsla
+#: THE RUNS (docs/guides/local-runs.md): the bench interpreter, and the documented commands. A run that imports fsla
 #: reads it from the candidate bundle's tree (`--repo_env=FSLA_CANDIDATE=<fsla checkout>`), never a checkout on a path.
 bench_python(name = "bench_python")
-
-research_python(name = "research_python")
-
-#: THE MQAR CELL MANIFESTS (`fsla_bench/mqar/cells.py`): their writer, which expands the specs over the candidate's fsla
-bench_python(
-    name = "mqar_cells",
-    module = "fsla_bench.mqar.cells",
-    fsla = True,
-)
-
-#: every manifest is its spec's expansion
-pytest_tier(
-    name = "mqar_cells_test",
-    size = "medium",
-    tier = "lint",
-    #: on the bench environment's interpreter, the candidate fsla bundle's tree on its import path (the specs' arms are built from fsla)
-    cmd = ["python", "-m", "fsla_bench.mqar.cells", "check"],
-    data = ["//fsla_bench:package"],
-)

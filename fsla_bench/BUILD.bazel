@@ -15,17 +15,12 @@ filegroup(
     visibility = ["//:__subpackages__"],
 )
 
-#: THE WHOLE PACKAGE, the modules a run that imports any of them reads: every directory's files (the mqar directory and its experiments import each other, so the
-#: directories' own targets cannot name each other whole)
+#: The synthetic measurement package.
 filegroup(
     name = "package",
     srcs = [
         ":files",
         "//fsla_bench/measure:files",
-        "//fsla_bench/models:files",
-        "//fsla_bench/mqar:files",
-        "//fsla_bench/mqar/analysis:files",
-        "//fsla_bench/mqar/experiments:files",
     ],
     visibility = ["//:__subpackages__"],
 )

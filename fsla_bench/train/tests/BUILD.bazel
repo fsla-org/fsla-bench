@@ -1,0 +1,39 @@
+"""Host checks and explicit device integration tests."""
+load("@bench_tree//:tree.bzl", "TRACKED")
+load("//bazel:defs.bzl", "pytest_tier", "tree_part")
+
+exports_files(glob(["*.py"]), visibility = ["//:__subpackages__"])
+
+pytest_tier(
+    name = "test_learning",
+    visibility = ["//:__pkg__"],
+    size = "medium",
+    tier = "integration",
+    candidate = False,
+    data = ["//:pyproject.toml", "//fsla_bench:__init__.py", "//fsla_bench/train:files", ":__init__.py", ":test_learning.py",
+            "//fsla_bench/report:__init__.py", "//fsla_bench/report:forward.py",
+            "//fsla_bench/measure:__init__.py", "//fsla_bench/measure:forward.py", "//fsla_bench/measure:groups.py",
+            "//fsla_bench/measure/tests:__init__.py", "//fsla_bench/measure/tests:linear_reference.py"],
+    tests = ["fsla_bench/train/tests/test_learning.py"],
+)
+
+tree_part(name = "tracked",files = TRACKED[package_name()],visibility = ["//:__pkg__"])
+
+pytest_tier(
+    name = "test_geometry",
+    visibility = ["//:__pkg__"],
+    size = "medium",
+    tier = "integration",
+    data = ["//:pyproject.toml", "//fsla_bench:__init__.py", "//fsla_bench/train:files", ":__init__.py", ":test_geometry.py"],
+    tests = ["fsla_bench/train/tests/test_geometry.py"],
+)
+
+pytest_tier(
+    name = "test_device",
+    visibility = ["//:__pkg__"],
+    size = "medium",
+    tier = "integration",
+    needs = ["card_b200", "gpu_exclusive"],
+    data = ["//:pyproject.toml", "//fsla_bench:__init__.py", "//fsla_bench/train:files", ":__init__.py", ":test_device.py"],
+    tests = ["fsla_bench/train/tests/test_device.py"],
+)

@@ -33,7 +33,7 @@ The rules, each one line:
 
 The shared rules (`fsla_devtools/rules/shared/build/`) state each rule once, with its Good and Bad examples, and are shown beside this page; they are the one statement if the two ever differ.
 
-In this repository the rules govern the bench's own macros (`bazel/private/macros.bzl`, `measure/sessions.bzl`, `mqar/grids.bzl`), its BUILD files, `.bazelrc` and `MODULE.bazel`; the `diffs` test suite stays, named with its reason in the root `aggregates`.
+In this repository the rules govern the bench's own macros (`bazel/private/macros.bzl`, `measure/sessions.bzl`, `train/stages.bzl`), its BUILD files, `.bazelrc` and `MODULE.bazel`; the `diffs` test suite stays, named with its reason in the root `aggregates`.
 
 ## Good
 

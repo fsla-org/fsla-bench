@@ -1,5 +1,4 @@
 {"python": "3.11"}
 {"pinned_at": "15b5b70930f0", "reviewed": true, "sha256": "", "target": ".github/workflows/gate.yml"}
-{"pinned_at": "15b5b70930f0", "reviewed": true, "sha256": "", "target": "fsla_bench/tests/test_records.py"}
-{"pinned_at": "dc224069738a", "reviewed": true, "sha256": "", "target": "tests"}
+{"pinned_at": "9c522f59e4da", "reviewed": true, "sha256": "", "target": "docs/specs/train/studies.md"}
 {"pinned_at": "15b5b70930f0", "reviewed": true, "sha256": "", "target": "tests/measure/test_sessions.py"}

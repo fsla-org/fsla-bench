@@ -5,7 +5,7 @@ load("//bazel:defs.bzl", "bench_python", "tree_part")
 
 exports_files(
     ["__init__.py", "forward.py", "training.py"],
-    visibility = ["//fsla_bench/report/tests:__pkg__"],
+    visibility = ["//fsla_bench/report/tests:__pkg__", "//train:__pkg__", "//fsla_bench/train/tests:__pkg__"],
 )
 
 bench_python(

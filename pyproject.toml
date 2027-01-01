@@ -8,17 +8,10 @@ license = { file = "LICENSE" }
 version = "0.1.0"
 description = "FSLA's benchmarks (MQAR) and its measurement suite, as Bazel targets"
 requires-python = ">=3.10"
-# The dependency edges: the benches build FSLA through fla (our fork's FSLA layer wraps fsla), MQAR's model and
-# baselines come from zoology, and every result is stored through fsla-devtools' store
-# (`fsla_devtools.results`, into the data repository fsla-results). First-party
-# packages come from their own repositories (locally the graph's environments pin them by public commit and a run names
-# fsla from the candidate bundle, docs/guides/local-runs.md); they are listed so pip verifies they
-# are present.
 dependencies = [
     "fsla",          # the model and kernels
     "flash-linear-attention",  # fla, from the fork's fsla branch: FSLA's layer and HF model, and the baseline layers
-    "zoology",       # MQAR's model and baselines, the fork's fsla-pins (its FSLAMixer wraps fla's FSLA)
-    "chromatic-recall",  # the recall tasks (presence, graph, cue consistency) and the launcher MQAR runs through
+    "zoology",       # the generator and backbone components
     "fsla-devtools",  # the result store's code (fsla_devtools.results)
     "torch",
     "numpy",
@@ -43,4 +36,3 @@ select = ["E", "F", "UP", "B", "SIM", "I", "C4", "E301", "E302", "E303", "E304",
 [tool.pytest.ini_options]
 #: `-p no:cacheprovider`: it writes no `.pytest_cache` into the tree it runs in
 addopts = "-p no:cacheprovider"
-markers = ["kernel: trains on the CUDA op, so it runs in the device test (`//fsla_bench/mqar/tests:test_mqar_grid_kernel`, tagged `gpu`) and the CPU tests leave it out"]

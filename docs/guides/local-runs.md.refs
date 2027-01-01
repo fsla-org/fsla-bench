@@ -2,4 +2,5 @@
 {"pinned_at": "15b5b70930f0", "reviewed": true, "sha256": "", "target": "docs/specs/measure/sessions.md"}
 {"pinned_at": "df2e27c81e31", "reviewed": true, "sha256": "dbc72f16613e5471", "target": "docs/specs/measure/sessions.md#forward-comparisons"}
 {"pinned_at": "1564e17c3de0", "reviewed": true, "sha256": "43bf2836218ee5b0", "target": "docs/specs/measure/sessions.md#stateless-layer-training"}
+{"pinned_at": "9c522f59e4da", "reviewed": true, "sha256": "", "target": "docs/specs/train/studies.md"}
 {"pinned_at": "15b5b70930f0", "reviewed": true, "sha256": "", "target": "measure"}

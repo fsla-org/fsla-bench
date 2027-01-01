@@ -1,0 +1,207 @@
+"""One label per fit, held-out observation, selection and table. Pinned readers have no edges to producers."""
+load("@bench_env//:flags.bzl", "VENV")
+load("@bench_groups//:groups.bzl", "DRAW", "LEARNING", "PINS")
+load("@fsla_devtools//bazel:defs.bzl", "cell", "device_routing", "device_session", "store_routing", "store_samples", "timing_entry")
+load("//bazel:defs.bzl", "artifact_import", "descriptor", "device_step", "evidence", "host_step", "timing_bundle")
+
+load("//measure:policy.bzl", "ACTIONS", "PROCESSES", "REPS", "ROUNDS", "TIMING_NEEDS")
+
+_ROOT = ["//fsla_bench:__init__.py", "//fsla_bench/train:__init__.py", "//fsla_bench/train:identity.py"]
+_HOST = dict(venv = VENV, worker = "fsla_bench.train.host", sources = _ROOT + ["//fsla_bench/train:host.py", "//fsla_bench/train:evidence.py"])
+_RUNS = LEARNING["runs"]
+_STUDIES = LEARNING["studies"]
+_MANUAL = ["manual", "training"]
+
+def _records(names):
+    refs = {}
+    for name in names:
+        if name in PINS:
+            pin = PINS[name]
+            run = pin["run"]
+            base = "@training_data//:records/fsla_bench/train/" + name + "/" + run
+            refs[base + ".json"] = name + "|" + run + "|record"
+            if not pin.get("error"):
+                refs[base + "/output.json"] = name + "|" + run + "|output"
+    return refs
+
+_SCREEN = ["//fsla_bench/measure:__init__.py", "//fsla_bench/measure/tests:__init__.py", "//fsla_bench/measure/tests:linear_reference.py"]
+
+def _worker(name, request, spec, before):
+    native = spec["model"]["blocks"][1]["method"] == "fsla"
+    modules = ["loop", "mqar", "model", "checkpoint", "native" if native else "controls"]
+    if request["stage"] == "routing":
+        modules.append("learned")
+    gpu = spec["device"] == "cuda"
+    step = device_step if gpu else host_step
+    step(
+        name = name,
+        venv = VENV,
+        worker = "fsla_bench.train.checkpoint",
+        spec = json.encode(request),
+        before = before,
+        sources = _ROOT + ["//fsla_bench/train:" + m + ".py" for m in modules] + (_SCREEN if request["stage"] == "routing" else []),
+        native = ["@candidate//:tree"] if native else [],
+        tags = _MANUAL + (["gpu"] if gpu else []),
+        **(device_routing(name, TIMING_NEEDS, 360) if gpu else {})
+    )
+
+def _publish(name, source, visibility):
+    evidence(
+        name = name + ".sample",
+        spec = json.encode(dict(stage = "sample", target = name)),
+        before = source,
+        tags = _MANUAL,
+        **_HOST
+    )
+    store_samples(name = name, samples = [":" + name + ".sample"], venv = VENV, tags = ["training"], visibility = visibility)
+
+def _fit_impl(name, visibility, chunk_updates):
+    for run, spec in _RUNS.items():
+        target = name + "." + run
+        before = None
+        total = spec["recipe"]["updates"]
+        for start in range(0, total, chunk_updates):
+            end = min(total, start + chunk_updates)
+            label = target + ".step" + str(end)
+            _worker(label, dict(stage = "fit", spec = spec, start = start, end = end), spec, before)
+            before = ":" + label
+        _publish(target, before, visibility)
+
+fit = macro(implementation = _fit_impl, attrs = {"chunk_updates": attr.int(mandatory = True, configurable = False)})
+
+def _validate_impl(name, visibility):
+    for case, desc in LEARNING["validations"].items():
+        label = name + "." + case
+        spec = _RUNS[desc["run"]]
+        target = "fit." + desc["run"]
+        artifact_import(
+            name = label + ".input",
+            spec = json.encode(dict(stage = "validation_input", target = target, identity = desc["identity"])),
+            records = _records([target]),
+            **(store_routing({"tags": ["training"]}) | _HOST)
+        )
+        _worker(label + ".observation", dict(stage = "validate", spec = spec, split = desc["split"], window = desc["window"]),
+                spec, ":" + label + ".input")
+        _publish(label, ":" + label + ".observation", visibility)
+
+validate = macro(implementation = _validate_impl)
+
+def _offline_impl(name, visibility):
+    for study, desc in _STUDIES.items():
+        inputs = []
+        for slot in desc["roster"].values():
+            run = slot["run"]
+            inputs.append("fit." + run)
+            inputs += ["validate." + run + "." + c for c in desc["validation"]]
+        report = name == "report"
+        if report:
+            inputs += [prefix + "." + study + "." + c for c in desc["cases"]
+                       for prefix in ["evaluate", "routing", "learned_session", "learned_memory"]]
+        # Selection has no test inputs, even in its request file.
+        fields = {k: v for k, v in desc.items() if k != "cases" and (report or k not in ("tests", "comparisons"))}
+        evidence(
+            name = name + "." + study,
+            selected = ":select." + study if report else None,
+            spec = json.encode(dict(stage = name, study = fields, name = study)),
+            records = _records(inputs),
+            visibility = visibility,
+            **(_HOST | {"sources": _HOST["sources"] + [
+                "//fsla_bench/train:cost.py",
+                "//fsla_bench/report:__init__.py",
+                "//fsla_bench/report:forward.py",
+                "//fsla_bench/measure:__init__.py",
+                "//fsla_bench/measure:forward.py",
+                "//fsla_bench/measure:groups.py",
+            ]} if report else _HOST)
+        )
+
+offline = macro(implementation = _offline_impl)
+
+def _observe_impl(name, visibility):
+    for study, desc in _STUDIES.items():
+        for case, fields in desc["cases"].items():
+            label = name + "." + study + "." + case
+            artifact_import(
+                name = label + ".input",
+                spec = json.encode(dict(stage = "test_input", config = fields["config"], seed = fields["seed"])),
+                selected = ":select." + study,
+                **(store_routing({"tags": ["training"]}) | _HOST)
+            )
+            spec = fields["options"].values()[0]
+            _worker(label + ".observation", dict(fields, stage = name), spec, ":" + label + ".input")
+            _publish(label, ":" + label + ".observation", visibility)
+
+observe = macro(implementation = _observe_impl)
+
+def _learned_impl(name, visibility):
+    for study, desc in _STUDIES.items():
+        for case, fields in desc["cases"].items():
+            spec = fields["options"].values()[0]
+            if spec["device"] != "cuda":
+                continue
+            key = study + "." + case
+            target = "routing." + key
+            label = name + "." + key
+            is_native = spec["model"]["blocks"][1]["method"] == "fsla"
+            evidence(
+                name = label + ".reference",
+                selected = ":select." + study,
+                spec = json.encode(dict(fields, stage = "workload", target = target)),
+                records = _records([target]),
+                tags = _MANUAL,
+                **_HOST
+            )
+            artifact_import(
+                name = label + ".operand",
+                selected = ":" + label + ".reference",
+                spec = json.encode(dict(stage = "workload_input")),
+                **(store_routing({"tags": ["training"]}) | _HOST)
+            )
+            modules = ["learned", "loop", "checkpoint", "model", "native" if is_native else "controls"]
+            timing_bundle(
+                name = label + ".bundle",
+                layout = {":" + label + ".operand": "input.pt", ":" + label + ".reference": "observation.json"},
+                data = _ROOT + _SCREEN + ["//fsla_bench/train:" + m + ".py" for m in modules] + (["@candidate//:tree"] if is_native else []),
+                binds = ["fsla_bench.train.learned"],
+                tags = _MANUAL,
+            )
+            pin = PINS.get(target, {}).get("run")
+            descriptor(
+                name = label + ".description",
+                value = json.encode(dict(name = key, data = "fsla_bench.train.learned:cell",
+                                         params = dict(case = target, seed = fields["split"]["seed"]), draw = DRAW)),
+                tags = _MANUAL,
+            )
+            cell(name = label + ".cell", src = ":" + label + ".description", tags = _MANUAL)
+            timing_entry(
+                name = label,
+                cells = [":" + label + ".cell"],
+                bundle = ":" + label + ".bundle",
+                executor = "fsla_bench.train.learned:timed",
+                params = json.encode(dict(run = pin, native = "../" + Label("@candidate//:tree").repo_name + "/tree/_main" if is_native else None)),
+                tags = _MANUAL,
+                visibility = visibility,
+            )
+
+learned = macro(implementation = _learned_impl)
+
+def _cost_impl(name, visibility):
+    for study, desc in _STUDIES.items():
+        for case, fields in desc["cases"].items():
+            if fields["options"].values()[0]["device"] == "cuda":
+                key = study + "." + case
+                device_session(
+                    name = name + "." + key,
+                    entries = [":learned." + key],
+                    needs = TIMING_NEEDS,
+                    timeout_s = 360,
+                    memory = name == "learned_memory",
+                    processes_per_member = PROCESSES,
+                    rounds = ROUNDS,
+                    reps = REPS,
+                    actions = ACTIONS,
+                    venv = VENV,
+                    visibility = visibility,
+                )
+
+cost = macro(implementation = _cost_impl)

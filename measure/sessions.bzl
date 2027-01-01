@@ -31,22 +31,13 @@ load(
 )
 load("//bazel:defs.bzl", "session_labels_file")
 
-#: WHAT A SESSION NEEDS of its platform (Blake, 2026-11-29: measurements declare their needs like tests): a timing
-#: session and a memory pass the card they measure, the B200 (a measurement of one card names its model, which names
-#: its architecture), and the device to themselves. None needs a clock lock (each runs at the card's own clocks, which
-#: it records), and none reads the counters
-TIMING_NEEDS = ["card_b200", "gpu_exclusive"]
+load(":policy.bzl", "ACTIONS", "PROCESSES", "REPS", "ROUNDS", "TIMING_NEEDS")
 
 #: THE INTERPRETER'S HEADERS a group whose entries JIT (Triton compiles its driver's C when a kernel first runs) names: the
 #: session's actions are handed the graph's compiler and them (fsla-devtools' `device_session(python_headers)`)
 PYTHON_HEADERS = "@python_3_11_x86_64-unknown-linux-gnu//:python_headers"
 
-#: Two independent passes in opposite configuration orders. Each worker runs its own sampling budget.
-PROCESSES = 2
-ROUNDS = 8
-REPS = 11
 PILOT_REPS = 3
-ACTIONS = 1
 
 #: WHAT A VERDICT OVER A SIDE ON THE DEVICE NEEDS of its platform (fsla-devtools' `diff_verdict(needs)`: a device action,
 #: routed as a device test is): the architecture fsla builds its kernels for, Blackwell's alone (a correctness test

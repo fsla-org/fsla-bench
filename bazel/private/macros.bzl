@@ -1,6 +1,6 @@
 """fsla-bench's SYMBOLIC MACROS over fsla-devtools' rules, each handed this workspace's environment: a check over the tree
 (`tree_test`), a test tier (`pytest_tier`), the bench's bundle
-(`timing_bundle`) and the runs on its two environments (`bench_python`, `research_python`). Every test states its tier
+(`timing_bundle`) and the bench interpreter (`bench_python`). Every test states its tier
 tag (`tier`) and its `size`: both are mandatory typed attributes."""
 
 load("@bench_env//:flags.bzl", "VENV")
@@ -11,7 +11,6 @@ load(
     _tool_run = "tool_run",
     _tree_test = "tree_test",
 )
-load("@research_env//:flags.bzl", RESEARCH_VENV = "VENV")
 
 #: THE TIER TAGS (fsla-devtools' docs/guides/gate.md#the-tags): what a test is, which a run selects by
 TIERS = ["unit", "integration", "oracle", "lint"]
@@ -86,22 +85,6 @@ bench_python = macro(
     doc = "A run on the bench environment (the fork's stack), the checkout importable, and the candidate fsla bundle's " +
           "tree after it where the run imports fsla.",
     implementation = _bench_python_impl,
-    inherit_attrs = _tool_run,
-    attrs = {
-        "fsla": attr.bool(default = False, configurable = False, doc = "the run imports fsla"),
-        "venv": None,
-        "path": None,
-        "pythonpath": None,
-    },
-)
-
-def _research_python_impl(name, visibility, fsla, **kwargs):
-    _tool_run(name = name, visibility = visibility, venv = RESEARCH_VENV, path = True, pythonpath = _FSLA if fsla else {},
-              **_given(kwargs))
-
-research_python = macro(
-    doc = "A run on the research environment (the baselines' stack), the checkout importable.",
-    implementation = _research_python_impl,
     inherit_attrs = _tool_run,
     attrs = {
         "fsla": attr.bool(default = False, configurable = False, doc = "the run imports fsla"),

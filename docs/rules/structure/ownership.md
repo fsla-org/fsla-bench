@@ -5,7 +5,7 @@ applies-to:
   - "bazel/**"
   - "fsla_bench/**"
   - "measure/**"
-  - "mqar/**"
+  - "train/**"
 enforced-by: //:checks.stray_files (every tracked file belongs to a target or to a listed exemption with its reason); review: the rest
 ---
 The ownership rule is stated once, in fsla-devtools' page docs/rules/structure/ownership.md: who owns what, and the four consequences (a job in the wrong repository moves to its owner; a wrapper goes and its policy moves to the owner; nothing hand-kept that can be derived; one path). In this repository, before adding a file:
