@@ -31,11 +31,7 @@ load(
 )
 load("//bazel:defs.bzl", "session_labels_file")
 
-load(":policy.bzl", "ACTIONS", "PROCESSES", "REPS", "ROUNDS", "TIMING_NEEDS")
-
-#: THE INTERPRETER'S HEADERS a group whose entries JIT (Triton compiles its driver's C when a kernel first runs) names: the
-#: session's actions are handed the graph's compiler and them (fsla-devtools' `device_session(python_headers)`)
-PYTHON_HEADERS = "@python_3_11_x86_64-unknown-linux-gnu//:python_headers"
+load(":policy.bzl", "ACTIONS", "PROCESSES", "PYTHON_HEADERS", "REPS", "ROUNDS", "TIMING_NEEDS")
 
 PILOT_REPS = 3
 

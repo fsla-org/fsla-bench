@@ -203,6 +203,10 @@ if __name__ == "__main__":
     from . import mqar
 
     action = json.loads(Path(sys.argv[1]).read_text())
+    if "jit" in action:
+        from fsla_devtools.timing.session import jit_environment
+
+        jit_environment(*action.pop("jit"))
     spec = action.get("spec")
     if spec is None:
         identity = json.loads((Path(sys.argv[3]) / "record.json").read_bytes())["checkpoint"]["fit"]

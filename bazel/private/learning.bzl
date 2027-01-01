@@ -1,5 +1,7 @@
 """A sequential update or observation, a pinned host transformation, and a local digest import."""
-load("@fsla_devtools//bazel:defs.bzl", "DEVICE", "DEVICE_EXEC_GROUPS", "VENV_ATTR", "device_backend", "environment")
+load("@fsla_devtools//bazel:defs.bzl", "DEVICE", "DEVICE_EXEC_GROUPS", "VENV_ATTR", "device_backend", "device_jit", "environment")
+load("@rules_cc//cc:find_cc_toolchain.bzl", "use_cc_toolchain")
+load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 
 Product = provider(doc = "A verified input or measured product.", fields = {"directory": "the stage's directory"})
 Selection = provider(doc = "A frozen decision derived on the host.", fields = {"file": "selection JSON"})
@@ -63,10 +65,14 @@ def _step(ctx):
         if len(manifest) != 1:
             fail("expected one candidate measurement bundle manifest")
         sources += manifest
+    jit = device_jit(ctx) if ctx.attr._gpu else None
+    if jit:
+        spec["jit"] = [jit.cc.path, jit.include.dirname]
     spec["datasets"] = [f.path for f in ctx.files.datasets]
     request = _request(ctx, spec)
     own = device_backend(ctx) if ctx.attr._gpu else None
     inputs = [env.key, request] + ctx.files.sources + ctx.files.native + ctx.files.datasets + (own.inputs if own else [])
+    tools = jit.files if jit else []
     args = ["-m", ctx.attr.worker, request.path, raw.path, before.path if before else "", env.key.path] + [f.path for f in sources]
     runtime = {"PYTHONPATH": paths, "OMP_NUM_THREADS": "1", "PYTHONDONTWRITEBYTECODE": "1"} | (own.env if own else {"CUDA_VISIBLE_DEVICES": ""})
     if resume:
@@ -74,7 +80,7 @@ def _step(ctx):
             input_directories = {"before": before},
             output_directories = {"chunk": raw},
             tools = {"worker": env.tool},
-            additional_inputs = {"inputs": depset(inputs)},
+            additional_inputs = {"inputs": depset(inputs, transitive = tools)},
             additional_params = {"args": "\n".join(args), "label": str(ctx.label)},
             env = runtime,
             exec_group = DEVICE if own else None,
@@ -93,7 +99,7 @@ def _step(ctx):
     else:
         ctx.actions.run(
             executable = env.tool,
-            inputs = inputs + ([before] if before else []),
+            inputs = depset(inputs + ([before] if before else []), transitive = tools),
             arguments = args,
             outputs = [out],
             env = runtime,
@@ -115,7 +121,16 @@ _STEP = {
 }
 
 host_step = rule(implementation = _step, attrs = _STEP | {"_gpu": attr.bool(default = False)})
-device_step = rule(implementation = _step, attrs = _STEP | {"_gpu": attr.bool(default = True)}, exec_groups = DEVICE_EXEC_GROUPS)
+device_step = rule(
+    implementation = _step,
+    attrs = _STEP | {
+        "_gpu": attr.bool(default = True),
+        "python_headers": attr.label(providers = [CcInfo]),
+        "_cc_toolchain": attr.label(default = "@rules_cc//cc:current_cc_toolchain"),
+    },
+    exec_groups = DEVICE_EXEC_GROUPS,
+    toolchains = use_cc_toolchain(),
+)
 
 def _host(ctx):
     env = environment(ctx)

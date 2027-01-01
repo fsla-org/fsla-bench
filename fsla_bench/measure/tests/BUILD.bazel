@@ -5,6 +5,7 @@ load("@bench_env//:flags.bzl", "VENV")
 load("@fsla_devtools//bazel:defs.bzl", "instrument", "results_store")
 load("@bench_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "pytest_tier", "tree_part")
+load("//measure:policy.bzl", "PYTHON_HEADERS")
 
 exports_files(
     glob(["*.py"]),
@@ -70,7 +71,7 @@ pytest_tier(
     candidate = False,
     data = _FLA_DATA,
     needs = ["sm_100a"],
-    python_headers = "@python_3_11_x86_64-unknown-linux-gnu//:python_headers",
+    python_headers = PYTHON_HEADERS,
     tests = ["fsla_bench/measure/tests/test_linear_device.py"],
 )
 
@@ -150,7 +151,7 @@ pytest_tier(
     data = _FA4_DATA,
     marks = "kernel",
     needs = ["sm_100a"],
-    python_headers = "@python_3_11_x86_64-unknown-linux-gnu//:python_headers",
+    python_headers = PYTHON_HEADERS,
     tests = ["fsla_bench/measure/tests/test_forward_attention.py"],
 )
 
@@ -159,7 +160,7 @@ instrument(
     arguments = ["fla"],
     data = _FLA_DATA + ["//measure:bundle"],
     needs = ["sm_100a"],
-    python_headers = "@python_3_11_x86_64-unknown-linux-gnu//:python_headers",
+    python_headers = PYTHON_HEADERS,
     timeout_s = 600,
     tool = "numerics.py",
     venv = VENV,
@@ -178,7 +179,7 @@ instrument(
     arguments = ["fa4"],
     data = _FA4_DATA + ["//measure:bundle"],
     needs = ["sm_100a"],
-    python_headers = "@python_3_11_x86_64-unknown-linux-gnu//:python_headers",
+    python_headers = PYTHON_HEADERS,
     timeout_s = 600,
     tool = "numerics.py",
     venv = VENV,
@@ -214,7 +215,7 @@ instrument(
     arguments = ["centre"],
     data = _SIZE_DATA + ["//measure:bundle"],
     needs = ["card_b200", "gpu_exclusive"],
-    python_headers = "@python_3_11_x86_64-unknown-linux-gnu//:python_headers",
+    python_headers = PYTHON_HEADERS,
     timeout_s = 1200,
     tool = "size_checks.py",
     venv = VENV,
@@ -233,7 +234,7 @@ instrument(
     arguments = ["splits"],
     data = _SIZE_DATA + ["//measure:bundle"],
     needs = ["card_b200", "gpu_exclusive"],
-    python_headers = "@python_3_11_x86_64-unknown-linux-gnu//:python_headers",
+    python_headers = PYTHON_HEADERS,
     timeout_s = 1200,
     tool = "size_checks.py",
     venv = VENV,
@@ -252,7 +253,7 @@ instrument(
     arguments = ["extremes"],
     data = _SIZE_DATA + ["//measure:bundle"],
     needs = ["card_b200", "gpu_exclusive"],
-    python_headers = "@python_3_11_x86_64-unknown-linux-gnu//:python_headers",
+    python_headers = PYTHON_HEADERS,
     timeout_s = 1200,
     tool = "size_checks.py",
     venv = VENV,
@@ -271,7 +272,7 @@ instrument(
     arguments = ["variations"],
     data = _SIZE_DATA + ["//measure:bundle"],
     needs = ["card_b200", "gpu_exclusive"],
-    python_headers = "@python_3_11_x86_64-unknown-linux-gnu//:python_headers",
+    python_headers = PYTHON_HEADERS,
     timeout_s = 1200,
     tool = "size_checks.py",
     venv = VENV,
@@ -290,7 +291,7 @@ instrument(
     arguments = ["one_term_lengths"],
     data = _SIZE_DATA + ["//measure:bundle"],
     needs = ["card_b200", "gpu_exclusive"],
-    python_headers = "@python_3_11_x86_64-unknown-linux-gnu//:python_headers",
+    python_headers = PYTHON_HEADERS,
     timeout_s = 1200,
     tool = "size_checks.py",
     venv = VENV,
@@ -332,7 +333,7 @@ pytest_tier(
     candidate = False,
     data = _TRAIN_DATA + [":test_training_device.py"],
     needs = ["card_b200", "gpu_exclusive"],
-    python_headers = "@python_3_11_x86_64-unknown-linux-gnu//:python_headers",
+    python_headers = PYTHON_HEADERS,
     tests = ["fsla_bench/measure/tests/test_training_device.py"],
 )
 
@@ -342,7 +343,7 @@ pytest_tier(
         arguments = [key],
         data = _TRAIN_DATA + ["//measure:bundle"],
         needs = ["card_b200", "gpu_exclusive"],
-        python_headers = "@python_3_11_x86_64-unknown-linux-gnu//:python_headers",
+        python_headers = PYTHON_HEADERS,
         timeout_s = 1800,
         tool = "training_checks.py",
         venv = VENV,

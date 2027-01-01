@@ -11,3 +11,6 @@ PROCESSES = 2
 ROUNDS = 8
 REPS = 11
 ACTIONS = 1
+
+#: Device tests, training actions and sessions use the same pinned CPython headers for Triton.
+PYTHON_HEADERS = "@python_3_11_x86_64-unknown-linux-gnu//:python_headers"
