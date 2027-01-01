@@ -35,6 +35,12 @@ def histogram(rows, side, terms, level, offset=0):
     ]
 
 
+def _query_blocks(x, heads, terms, rows):
+    """Keep a single FP64 score plane within 512 MiB, including the expanded read terms."""
+    width = max(1, 2**26 // (x.size(0) * heads * terms * x.size(1)))
+    return rows.split(width)
+
+
 def native_reference(layer, x, rows, shape):
     from fsla.execution.prefill import block_weights
     from fsla.ops.constants import READOUT_EPS
@@ -46,15 +52,24 @@ def native_reference(layer, x, rows, shape):
     wide = x.double()
     _, v, reads, writes = compose(wide, r, r.layout(), layer._weights(wide))
     terms = layer.read_terms
-    scores = None
     structural = []
     for i, (q, k) in enumerate(zip(reads, writes, strict=True)):
         structural += histogram(q, "read", terms, i) + histogram(k, "write", 1, i)
-        part = torch.einsum("brhgd,bthd->bhrtg", q[:, rows].unflatten(2, (-1, terms)), k)
-        scores = part if scores is None else scores * part
-    scores = scores.sum(-1).masked_fill(torch.arange(x.size(1), device=x.device) > rows[:, None], 0)
-    result = (scores @ v.transpose(1, 2)) / (scores.sum(-1, keepdim=True) + READOUT_EPS)
-    result = result.transpose(1, 2)[..., : layer.d_v].flatten(2) @ layer.state_dict()["o_proj.weight"].double().T
+
+    def selected(indices):
+        scores = None
+        for q, k in zip(reads, writes, strict=True):
+            part = torch.einsum("brhgd,bthd->bhrtg", q[:, indices].unflatten(2, (-1, terms)), k)
+            if scores is None:
+                scores = part
+            else:
+                scores.mul_(part)
+        scores = scores.sum(-1).masked_fill(torch.arange(x.size(1), device=x.device) > indices[:, None], 0)
+        values = (scores @ v.transpose(1, 2)) / (scores.sum(-1, keepdim=True) + READOUT_EPS)
+        return values.transpose(1, 2)[..., : layer.d_v].flatten(2)
+
+    pieces = [selected(block) for block in _query_blocks(x, layer.num_heads, terms, rows)]
+    result = torch.cat(pieces, dim=1) @ layer.state_dict()["o_proj.weight"].double().T
     encoded = []
     for block in shape.blocks(x.size(0), layer.num_heads):
         projection = block_weights(weights, block, layer.op_d_v)
@@ -83,13 +98,16 @@ def reference(mixer, spec, x, rows):
     else:
         weights = dict(mixer.named_parameters())
     plan = {"heads": h, "kv_heads": h, "d_v": v, "d_k": k, "method": method}
-    return equations(plan, x.double(), {n: w.double() for n, w in weights.items()}, rows.tolist())
+    wide = x.double()
+    weights = {n: w.double() for n, w in weights.items()}
+    blocks = _query_blocks(x, h, 1, rows)
+    return torch.cat([equations(plan, wide, weights, block.tolist()) for block in blocks], dim=1)
 
 
 @torch.no_grad()
 def observe(model, task, split, device, out, checkpoint):
     inputs, labels = task.data(split)
-    x, y = inputs[: split["batch"]].to(device), labels[: split["batch"]].to(device)
+    x, y = inputs[: split["batch"]].to(device, dtype=torch.long), labels[: split["batch"]].to(device)
     captured = []
 
     def capture(module, args, result):

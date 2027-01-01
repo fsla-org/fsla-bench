@@ -11,7 +11,7 @@ load(
     _tree_test = "tree_test",
 )
 load("@fsla_devtools//bazel:defs.bzl", _tree_part = "tree_part")
-load(":private/learning.bzl", _artifact_import = "artifact_import", _descriptor = "descriptor", _device_step = "device_step", _evidence = "evidence", _host_step = "host_step")
+load(":private/learning.bzl", _artifact_import = "artifact_import", _descriptor = "descriptor", _device_step = "device_step", _evidence = "evidence", _host_step = "host_step", _training_data = "training_data")
 load(":private/labels.bzl", _session_labels_file = "session_labels_file")
 
 bench_python = _bench_python
@@ -26,3 +26,4 @@ device_step = _device_step
 evidence = _evidence
 host_step = _host_step
 descriptor = _descriptor
+training_data = _training_data

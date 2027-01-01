@@ -133,7 +133,15 @@ def register(runs, names, config, fit):
     return identity, run
 
 
-def matrix(*, additional_tests=None):
+CAPACITY_BATCH = 8
+CAPACITY_EXAMPLES = 500
+LOADS = (32, 128, 512, 1024)
+LENGTHS = (4096, 8192, 16384, 32768)
+
+
+def matrix(*, additional_tests=None, capacity_batch=CAPACITY_BATCH, capacity_examples=CAPACITY_EXAMPLES):
+    if capacity_batch not in (8, 16) or type(capacity_batch) is not int:
+        raise ValueError("capacity batch must be 8 or 16")
     runs, names, studies = {}, {}, {}
 
     def study(name, models, data, validation, tests, seeds, rates, epochs, device, *, early=False):
@@ -217,36 +225,44 @@ def matrix(*, additional_tests=None):
     validation = {f"kv{k}": Split("validation", seed, 1000, 32, t, k, 8192) for t, k, seed, _ in EVAL}
     held = {f"kv{k}": Split("test", seed, 1000, 32, t, k, 8192) for t, k, _, seed in EVAL}
     reference = {
-        f"{method}-w{width}": model(method, width, 2, width // 2,
+        f"{method}-w128": model(method, 128, 2, 64,
                                   routing([16] * 4, 4, False) if method == "fsla" else None)
-        for method, width in product(("fa4", "fla", "fsla"), (32, 64, 128))
+        for method in ("fa4", "fla", "fsla")
     }
     experiment("reference", reference, train, validation, held)
-    controls = {m: model(m, 128, 2, 64, length=16384) for m in ("fa4", "fla")}
+    controls = {m: model(m, 128, 2, 64, length=max(LENGTHS)) for m in ("fa4", "fla")}
     variants = {
-        f"{'dense' if dense else 'alt'}-{w}-g{g}": model("fsla", 128, 2, 64, routing([w] * 4, g, dense), length=16384)
+        f"{'dense' if dense else 'alt'}-{w}-g{g}": model("fsla", 128, 2, 64, routing([w] * 4, g, dense), length=max(LENGTHS))
         for w, g, dense in product((8, 16), (1, 4), (True, False))
     }
     small = controls | {"alt-16-g4": variants["alt-16-g4"]}
     fixture("device", small, Split("train", 201, 4, 1, 128, 8, 256), 0.003, 1, "cuda")
-    long_train = [Split("train", 301, 8, 1, 8192, 128, 32768)]
-    long_validation = {"standard": Split("validation", 302, 8, 1, 8192, 128, 32768)}
-    long_tests = {
-        "standard": Split("test", 303, 8, 1, 8192, 128, 32768),
-        "extrapolation": Split("test", 304, 8, 1, 16384, 128, 32768),
+    long_train = [
+        Split("train", 3000 + i, 2048, capacity_batch, 8192, load, 65536)
+        for i, load in enumerate(LOADS)
+    ]
+    long_validation = {
+        f"kv{load}": Split("validation", 4000 + i, capacity_examples, capacity_batch, 8192, load, 65536)
+        for i, load in enumerate(LOADS)
     }
-    experiment("pilot", small, long_train, long_validation, long_tests)
+    long_tests = {
+        f"t{length}-kv{load}": Split("test", 5000 + i, capacity_examples, capacity_batch, length, load, 65536)
+        for i, (length, load) in enumerate(product(LENGTHS, LOADS))
+    }
     experiment("capacity", controls | variants, long_train, long_validation, long_tests)
     if (additional_tests or {}).keys() - studies.keys():
         raise ValueError("unknown study")
-    return {"runs": runs, "studies": studies}
+    splits = [segment for run in runs.values() for segment in run["train"]["segments"]]
+    for desc in studies.values():
+        splits.extend((*desc["validation"].values(), *desc["tests"].values()))
+    return {"runs": runs, "studies": studies, "datasets": {key(split): split for split in splits}}
 
 
-def graph(*, additional_tests=None):
+def graph(**options):
     """Materialize relations separately. One validation case can serve several studies."""
     import json
 
-    result = json.loads(canonical(matrix(additional_tests=additional_tests)))
+    result = json.loads(canonical(matrix(**options)))
     valid = {}
     for _name, study in result["studies"].items():
         cases = {}

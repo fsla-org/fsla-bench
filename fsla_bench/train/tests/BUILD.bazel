@@ -18,6 +18,7 @@ pytest_tier(
     tier = "integration",
     candidate = False,
     data = _ORACLE + ["//:pyproject.toml", "//fsla_bench:__init__.py", "//fsla_bench/train:files", "//fsla_bench:layers.py", ":__init__.py", ":test_learning.py", ":test_recipe.py",
+            "//train:data.qualification",
             "//fsla_bench/report:__init__.py", "//fsla_bench/report:forward.py",
             "//fsla_bench/measure:forward.py", "//fsla_bench/measure:groups.py"],
     tests = ["fsla_bench/train/tests/test_learning.py", "fsla_bench/train/tests/test_recipe.py"],
@@ -41,6 +42,6 @@ pytest_tier(
     size = "medium",
     tier = "integration",
     needs = ["card_b200", "gpu_exclusive"],
-    data = _ORACLE + ["//:pyproject.toml", "//fsla_bench:__init__.py", "//fsla_bench/train:files", "//fsla_bench:layers.py", ":__init__.py", ":test_device.py"],
+    data = _ORACLE + ["//:pyproject.toml", "//fsla_bench:__init__.py", "//fsla_bench/train:files", "//fsla_bench:layers.py", ":__init__.py", ":test_device.py", "//train:data.qualification"],
     tests = ["fsla_bench/train/tests/test_device.py"],
 )

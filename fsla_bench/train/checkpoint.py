@@ -2,7 +2,6 @@
 
 import json
 import platform
-import shutil
 from pathlib import Path
 
 import torch
@@ -59,6 +58,17 @@ def construct(spec):
     return model, device
 
 
+def portable_state(model):
+    """Preserve shared parameters when moving the final state to the host."""
+    state = model.state_dict(keep_vars=True)
+    copies = {}
+    for name, tensor in state.items():
+        if tensor not in copies:
+            copies[tensor] = tensor.detach().cpu()
+        state[name] = copies[tensor]
+    return dict(state)
+
+
 def reload_model(path, receipt, spec):
     weights = load(path, receipt["artifact"])
     if (
@@ -83,18 +93,8 @@ def chunk(spec, task, start, end, out, execution, prior=None):
     previous = None
     if prior:
         metadata = json.loads((prior / "record.json").read_bytes())
-        if metadata["status"] != "ok":
-            return metadata
-        if "artifact" in metadata:
-            if (
-                metadata["fit"] != key(spec)
-                or metadata["execution"] != execution
-                or not complete(spec["recipe"], metadata["step"], metadata["epochs"])
-                or metadata["artifact"] != describe(prior / "weights.pt")
-            ):
-                raise ValueError("invalid completed predecessor")
-            shutil.copyfile(prior / "weights.pt", out / "weights.pt")
-            return metadata
+        if "resume" not in metadata:
+            raise ValueError("cannot train after a terminal chunk")
         previous = load(prior / "resume.pt", metadata["resume"])
         attempt = metadata["attempt"]
     model, device = construct(spec)
@@ -126,7 +126,7 @@ def chunk(spec, task, start, end, out, execution, prior=None):
                 "model": spec["model"],
                 "vocab": spec["train"]["vocab"],
                 "step": step,
-                "state": {k: v.detach().cpu() for k, v in state["model"].items()},
+                "state": portable_state(model),
             },
         )
     else:
@@ -205,7 +205,16 @@ if __name__ == "__main__":
     if spec is None:
         identity = json.loads((Path(sys.argv[3]) / "record.json").read_bytes())["checkpoint"]["fit"]
         spec = action["options"][identity]
+    datasets = [Path(p) for p in action["datasets"]]
     provenance = execution(torch.device(spec["device"]), Path(sys.argv[4]), [Path(p) for p in sys.argv[5:]])
-    measure(
-        spec, action["stage"], mqar, action, provenance, Path(sys.argv[2]), Path(sys.argv[3]) if sys.argv[3] else None
-    )
+    provenance["datasets"] = {p.name: {"sha256": describe(p)["sha256"], "bytes": p.stat().st_size} for p in datasets}
+    out = Path(sys.argv[2])
+    prior = Path(sys.argv[3]) if sys.argv[3] else None
+    row = measure(spec, action["stage"], mqar.staged(datasets), action, provenance, out, prior)
+    if action["stage"] == "fit" and prior:
+        # Bazel's action template declares the payload filename before the stopping decision.
+        payload = out / "payload.pt"
+        if row["status"] == "ok":
+            (out / ("resume.pt" if "resume" in row else "weights.pt")).rename(payload)
+        else:
+            payload.touch()

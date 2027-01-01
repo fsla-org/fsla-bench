@@ -5,9 +5,13 @@ import copy
 import pytest
 import torch
 
-from fsla_bench.train import loop, mqar
+from fsla_bench.train import loop
+from fsla_bench.train.dataset import generate
 from fsla_bench.train.model import Backbone
+from fsla_bench.train.mqar import Task, positions
 from fsla_bench.train.studies import Split, matrix
+
+mqar = Task(generate)
 
 
 def small():
@@ -82,14 +86,16 @@ def test_sources_and_coverage():
 
     x = torch.tensor([[1, 6, 1, 6, 1, 1]])
     y = torch.tensor([[-100, -100, -100, -100, 6, -100]])
-    _, s, q = mqar.positions(x, y, 1)
+    _, s, q = positions(x, y, 1)
     assert int(s) == 1 and int(q) == 4
     studies = graph()
-    assert len(studies["studies"]["reference"]["roster"]) == 3 * 3 * 4 * 3
-    pilot = studies["studies"]["pilot"]
-    for condition in pilot["tests"].values():
-        _, source, query = mqar.positions(*mqar.data(condition), condition["pairs"])
-        assert ((source // 4096) != (query // 4096)).sum() > 10
+    assert len(studies["studies"]["reference"]["roster"]) == 3 * 4 * 3
+    capacity = studies["studies"]["capacity"]
+    for condition in capacity["tests"].values():
+        short = dict(condition, examples=2)
+        _, source, query = positions(*mqar.data(short), short["pairs"])
+        if short["length"] == 4096:
+            assert not ((source // 4096) != (query // 4096)).any()
 
 
 def test_end_to_end(tmp_path):
@@ -166,8 +172,7 @@ def test_selection_requires_every_seed_and_every_rate():
     matrix_ = matrix()
     study = matrix_["studies"]["capacity"]
     records = {}
-    split = study["validation"]["standard"]
-    total = split["pairs"] * split["examples"]
+
     descriptor = {"sha256": "a" * 64, "locator": "sha256/" + "a" * 64, "bytes": 1234}
     for identity, slot in study["roster"].items():
         spec = matrix_["runs"][slot["run"]]
@@ -186,28 +191,30 @@ def test_selection_requires_every_seed_and_every_rate():
         }
         records["fit." + slot["run"]] = fit
         ref = evidence.checkpoint(fit, identity)
-        counts = {"correct": total // 2, "total": total}
-        records["validate." + slot["run"] + ".standard"] = {
-            "stage": "validate",
-            "status": "ok",
-            "fit": identity,
-            "checkpoint": ref,
-            "selection": None,
-            "source": {},
-            "attempt": "test-" + identity,
-            "split": split,
-            "window": 4096,
-            "execution": {},
-            "observation": key(["validate", descriptor, {}, split, 4096]),
-            "counts": {
-                "length": split["length"],
-                "pairs": split["pairs"],
+        for condition, split in study["validation"].items():
+            total = split["pairs"] * split["examples"]
+            counts = {"correct": total // 2, "total": total}
+            records["validate." + slot["run"] + "." + condition] = {
+                "stage": "validate",
+                "status": "ok",
+                "fit": identity,
+                "checkpoint": ref,
+                "selection": None,
+                "source": {},
+                "attempt": "test-" + identity,
+                "split": split,
                 "window": 4096,
-                "all": counts,
-                "same": counts,
-                "cross": {"correct": 0, "total": 0},
-            },
-        }
+                "execution": {},
+                "observation": key(["validate", descriptor, {}, split, 4096]),
+                "counts": {
+                    "length": split["length"],
+                    "pairs": split["pairs"],
+                    "window": 4096,
+                    "all": counts,
+                    "same": counts,
+                    "cross": {"correct": 0, "total": 0},
+                },
+            }
     selected = evidence.select(study, records)["configs"]
     assert all(r["rate"] == min(study["rates"]) and len(r["winners"]) == 3 for r in selected.values())
     case = next(k for k in records if k.startswith("validate.fa4-"))

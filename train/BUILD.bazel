@@ -1,12 +1,13 @@
 """Independent fits and pinned observation stages."""
 load("@bench_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
-load(":stages.bzl", "cost", "learned", "fit", "observe", "offline", "validate")
+load(":stages.bzl", "cost", "datasets", "learned", "fit", "observe", "offline", "validate")
 
 exports_files(["pins.json"], visibility = ["//:__subpackages__"])
 tree_part(name = "tracked", files = TRACKED[package_name()], visibility = ["//:__pkg__"])
 
-fit(name = "fit", chunk_updates = 4)
+datasets(name = "data", visibility = ["//fsla_bench/train/tests:__pkg__"])
+fit(name = "fit", chunk_epochs = 2, timeout_s = 360)
 validate(name = "validate")
 offline(name = "select")
 observe(name = "evaluate")

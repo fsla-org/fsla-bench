@@ -27,10 +27,10 @@ A GPU run requires explicit device enablement and a candidate checkout for FSLA.
 ## Reference MQAR
 
 The reference study follows the [original Zoology sweep](https://github.com/HazyResearch/zoology/blob/1ad20d193b6113cae1e8f3c655c300d7b4b3f4bb/zoology/experiments/mqar_example_configs/original_mqar_configs.py)
-as resolved by the pinned Zoology fork. The attention factory sets the backbone widths to
-32, 64 and 128 with two heads. Compare FSLA, FA4 and FLA within each width. FSLA uses
-four levels of width 16 and four alternating read terms. Route gains use the native
-initialization. Synthetic timing gain settings have no effect on these fits.
+as resolved by the pinned Zoology fork. Use its width-128 setting with two heads and
+64 value channels per head. Compare native FA4, normalized FLA and FSLA with four
+levels of width 16 and four terms with alternating softmax and entmax. Route gains
+use the native initialization. Synthetic timing gain settings have no effect on these fits.
 
 Train on the following segments in order. Never shuffle, pack lengths together or drop a
 partial batch. Both inputs and query targets come from the pinned single-pass generator
@@ -49,9 +49,9 @@ decay 0.1, PyTorch's default betas and epsilon, and no clipping. Sweep initial r
 0.001, 0.0031622776601683794, 0.01 and 0.03162277660168379. After each epoch evaluate
 on validation and stop at the first mean per-example accuracy strictly above 0.99.
 Otherwise advance CosineAnnealingLR once per epoch with a 32-epoch horizon and zero
-minimum. The stopping checkpoint is final. The remaining graph steps pass it through
-without updates. One private action covers one epoch, so an interrupted fit can reuse
-completed epochs. The final receipt records the actual step, learning rates and validation history.
+minimum. The stopping checkpoint is final. The final receipt records the actual step,
+learning rates and validation history. The 36 fits yield nine selected checkpoints and
+63 held-out cases.
 
 Validation and held-out scoring each use 1,000 examples in batches of 32 for every
 (tokens, pairs) condition below. Each segment ends with eight examples.
@@ -104,8 +104,8 @@ digest and producing code with the operand and check them before reporting costs
 ## Collection
 
 1. Build the chosen fit labels, for example `//train:fit.cpu-reference-fd941f68b043e037`. The final step
-   exports portable weights. Earlier outputs include private optimizer, FP32 master, sampler and
-   RNG and cosine scheduler state. All chunks stop at update boundaries. A resumed chunk must change at least
+   exports portable weights. Earlier outputs include private optimizer, FP32 master, update
+   cursor, RNG and cosine scheduler state. All chunks stop at update boundaries. A resumed chunk must change at least
    one mixer parameter from the restored checkpoint. A cache hit has the same attempt ID.
 2. Pin the results archive in MODULE.bazel with the training_data tag. In train/pins.json add each
    selected label without the package prefix under records with a run field naming the exact receipt
@@ -139,18 +139,73 @@ share the same validation decision and checkpoint. The graph creates evaluate, r
 learned_session and learned_memory labels for every device configuration, seed and
 condition. The report reads each condition separately.
 
-For example, the reference width-128 FSLA run at seed 123 and rate 0.001 has first
-epoch target `//train:fit.fsla-w128-861d627648980e2a.step707`. Its validation label for
-128 pairs is `//train:validate.fsla-w128-861d627648980e2a.kv128`. Following selection,
-the corresponding held-out labels end in `reference.fsla-w128.123.kv128`.
+## Capacity MQAR
 
-The eight-update CPU smoke fixture and four-update accelerator fixture explicitly use
-small budgets and omit early stopping. Neither is reference evidence. The pilot and
-capacity studies use the reference optimizer, rates, epoch limit, stopping and seed grid
-with eight examples per segment, batch one, vocabulary 32,768 and 128 pairs. The train
-and validation lengths are 8,192. Two independent held-out conditions use 8,192 and
-16,384. Capacity adds routing variants. The three pilot configurations reuse their
-fits in capacity. Report these workload extensions separately from reference MQAR.
+Hold width at 128 with two heads, 64 value channels and a vocabulary of 65,536. Use
+FA4, FLA and eight FSLA variants. Cross four levels of width 8 or 16 with dense or
+alternating routing and one or four read terms. The relative quality and cost of one
+and four terms are open questions.
+
+| Split | Lengths | Pairs at each length | Examples per condition |
+| --- | --- | --- | ---: |
+| Train | 8,192 | 32, 128, 512, 1,024 | 2,048 |
+| Validation | 8,192 | 32, 128, 512, 1,024 | 500 |
+| Held out | 4,096, 8,192, 16,384, 32,768 | 32, 128, 512, 1,024 | 500 |
+
+All methods, model seeds and rates reuse the same 8,192 distinct training sequences
+each epoch. The reference optimizer, stopping rule, rate grid and model seeds give
+120 capacity fits. All 16 held-out conditions reuse each of the 30 selected checkpoints,
+yielding 480 cases. Report joint same-window and cross-window counts. The 4,096-token
+condition is intra-only. A slice with no queries has unavailable accuracy.
+
+Set CAPACITY_BATCH to 8 or 16 in the study declarations. The default of 8 gives 1,024
+updates per epoch. A batch of 16 gives 512. CAPACITY_EXAMPLES controls the validation
+and held-out counts per condition. Changing validation changes the stopping inputs and
+therefore the fit identity. Adding an independent test leaves the fit and selection intact.
+The eight-update CPU smoke fixture and four-update accelerator fixture use separate
+budgets and omit early stopping. Neither is scientific evidence.
+
+## Staging, timeouts and first runs
+
+Each declared split has one content-addressed host generation target. The generator
+draws the entire segment in its original order. Current splits store two unsigned
+16-bit planes. Value IDs are in the upper half of the vocabulary, so zero represents
+an ignored label on disk. The worker restores the ignore index once and memory maps
+the token plane. Only batches move to the accelerator. The worker records artifact
+digests. No fit consumes its held-out cases.
+
+The largest plane pair occupies 64 MiB before file headers. At the default settings,
+train and validation together need about 106 MB per reference action and 334 MB per
+capacity action on a cold worker. All scientific data occupies about 940 MB in total.
+These estimates exclude interpreter inputs, checkpoint transfers, container metadata
+and cache replication. A resumed action also reads its previous optimizer checkpoint.
+The host resolves its output to a continuation or final weights. Allow for transfer of
+both checkpoints when the host cache is cold.
+
+Use the fit macro's chunk_epochs setting to choose how many epochs to attempt under
+the 360-second timeout. The default is two. Time the first chunk of each method on
+the intended device before expanding collection. Shorten the chunks if necessary.
+The grouping is outside the scientific identity. Changing the action graph may cause
+a cache miss. An interruption can lose the unfinished chunk. Validation, stopping and
+scheduler steps still happen every epoch. Only a predecessor with resume state causes
+Bazel to emit a continuation training action. Later host steps carry a completed result
+through without scheduling another accelerator action.
+
+For a first run use a private prefix of a real fit. The following targets select seed
+123 and initial rate 0.001 with the default batch and chunk sizes.
+
+| Method | Reference prefix | Capacity prefix |
+| --- | --- | --- |
+| FA4 | `//train:fit.fa4-w128-52fba04b9ab8d9b1.step1414` | `//train:fit.fa4-f185b3ffe35d902c.step2048` |
+| FLA | `//train:fit.fla-w128-d3fb09f0963223a4.step1414` | `//train:fit.fla-b5d0fbd343bc0521.step2048` |
+| Alternating FSLA, width 16 per level, four terms | `//train:fit.fsla-w128-861d627648980e2a.step1414` | `//train:fit.alt-16-g4-da8c4b836a1703f5.step2048` |
+
+Build the next prefix of the same fit to continue. For example,
+`//train:fit.alt-16-g4-da8c4b836a1703f5.step4096` depends on the completed step 2,048
+prefix. The full fit label without the step suffix stores the final result. For this
+fit the 1,024-pair validation label is `//train:validate.alt-16-g4-da8c4b836a1703f5.kv1024`.
+After selection the 32,768-token held-out labels end in
+`capacity.alt-16-g4.123.t32768-kv1024`.
 
 ## Why
 

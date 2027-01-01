@@ -71,7 +71,7 @@ def test_same_weight_training_paths(monkeypatch):
         calls.clear()
 
 
-def test_fsla_learned_inputs_across_writer_blocks():
+def test_fsla_learned_inputs_across_writer_blocks(monkeypatch):
     import fsla
     import torch
     from fsla.execution.geometry import _StepShape
@@ -90,6 +90,10 @@ def test_fsla_learned_inputs_across_writer_blocks():
     with torch.no_grad():
         expected, _ = learned.native_reference(original, x, rows, _StepShape(1, 9, 2, 2))
         actual, support = learned.native_reference(restored, x, rows, _StepShape(2, 8, 1, 1))
+        monkeypatch.setattr(learned, "_query_blocks", lambda x, h, g, rows: rows.split(1))
+        blocked, _ = learned.native_reference(original, x, rows, _StepShape(1, 9, 2, 2))
+    # A single query uses matrix-vector reductions instead of the multi-row matrix product.
+    torch.testing.assert_close(blocked, expected, atol=32 * torch.finfo(torch.float64).eps, rtol=0)
     torch.testing.assert_close(actual, expected, rtol=0, atol=0)
     assert actual.shape == (2, 3, 32)
     for side in ("structural_fp64", "encoded"):

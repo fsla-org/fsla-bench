@@ -9,41 +9,102 @@ def _request(ctx, spec):
     ctx.actions.write(f, json.encode(spec))
     return f
 
+def _data(ctx):
+    env = environment(ctx)
+    spec = _request(ctx, json.decode(ctx.attr.spec))
+    out = ctx.actions.declare_file(ctx.label.name + ".pt")
+    ctx.actions.run(
+        executable = env.tool,
+        inputs = [env.key, spec] + ctx.files.sources,
+        arguments = ["-m", "fsla_bench.train.dataset", spec.path, out.path],
+        outputs = [out],
+        env = {"PYTHONPATH": ".", "CUDA_VISIBLE_DEVICES": "", "PYTHONDONTWRITEBYTECODE": "1", "OMP_NUM_THREADS": "1"},
+        mnemonic = "GenerateSplit",
+        progress_message = "Generating %{label}",
+    )
+    return [DefaultInfo(files = depset([out]))]
+
+training_data = rule(implementation = _data, attrs = {
+    "venv": VENV_ATTR,
+    "sources": attr.label_list(allow_files = True),
+    "spec": attr.string(mandatory = True),
+})
+
+def _continue(template_ctx, *, input_directories, output_directories, tools, additional_inputs, additional_params):
+    """Only a resumable predecessor creates another action on the training platform."""
+    prior = input_directories["before"].children
+    if not any([f.basename == "resume.pt" for f in prior]):
+        return
+    directory = output_directories["chunk"]
+    record = template_ctx.declare_file("record.json", directory = directory)
+    payload = template_ctx.declare_file("payload.pt", directory = directory)
+    template_ctx.run(
+        executable = tools["worker"],
+        inputs = depset(prior, transitive = [additional_inputs["inputs"]]),
+        outputs = [record, payload],
+        arguments = additional_params["args"].split("\n"),
+        progress_message = "Resuming " + additional_params["label"],
+    )
+
 def _step(ctx):
     env = environment(ctx)
-    request = _request(ctx, json.decode(ctx.attr.spec))
+    spec = json.decode(ctx.attr.spec)
     before = ctx.attr.before[Product].directory if ctx.attr.before else None
+    resume = before and spec["stage"] == "fit"
     out = ctx.actions.declare_directory(ctx.label.name + ".product")
-    sources = ctx.files.sources + ctx.files.native
+    raw = ctx.actions.declare_directory(ctx.label.name + ".chunk") if resume else out
+    sources = list(ctx.files.sources)
     paths = "."
     if ctx.files.native:
         first = ctx.files.native[0].path
         paths += ":" + first[:first.index("/tree/") + len("/tree/")] + "_main"
-    own = device_backend(ctx) if ctx.attr._gpu else None
-    inputs = [env.key, request] + sources + ([before] if before else [])
-    args = ctx.actions.args()
-    args.add_all(["-m", ctx.attr.worker, request.path, out.path, before.path if before else "", env.key.path])
-    args.add_all(ctx.files.sources)
-    if ctx.files.native:
-        # Use the bundle's own stamp and digest instead of rehashing its full runfiles on each worker.
         manifest = [f for f in ctx.files.native if f.path.endswith("/tree/_main/measure/bundle.bundle.json")]
         if len(manifest) != 1:
             fail("expected one candidate measurement bundle manifest")
-        args.add(manifest[0])
-    ctx.actions.run(
-        executable = env.tool,
-        inputs = inputs + (own.inputs if own else []),
-        arguments = [args],
-        outputs = [out],
-        env = {"PYTHONPATH": paths, "OMP_NUM_THREADS": "1", "PYTHONDONTWRITEBYTECODE": "1"} |
-              (own.env if own else {"CUDA_VISIBLE_DEVICES": ""}),
-        exec_group = DEVICE if own else None,
-        mnemonic = "TrainingStep",
-        progress_message = "Running %{label}",
-    )
+        sources += manifest
+    spec["datasets"] = [f.path for f in ctx.files.datasets]
+    request = _request(ctx, spec)
+    own = device_backend(ctx) if ctx.attr._gpu else None
+    inputs = [env.key, request] + ctx.files.sources + ctx.files.native + ctx.files.datasets + (own.inputs if own else [])
+    args = ["-m", ctx.attr.worker, request.path, raw.path, before.path if before else "", env.key.path] + [f.path for f in sources]
+    runtime = {"PYTHONPATH": paths, "OMP_NUM_THREADS": "1", "PYTHONDONTWRITEBYTECODE": "1"} | (own.env if own else {"CUDA_VISIBLE_DEVICES": ""})
+    if resume:
+        ctx.actions.map_directory(
+            input_directories = {"before": before},
+            output_directories = {"chunk": raw},
+            tools = {"worker": env.tool},
+            additional_inputs = {"inputs": depset(inputs)},
+            additional_params = {"args": "\n".join(args), "label": str(ctx.label)},
+            env = runtime,
+            exec_group = DEVICE if own else None,
+            mnemonic = "ResumeTraining",
+            implementation = _continue,
+        )
+        ctx.actions.run(
+            executable = env.tool,
+            inputs = [env.key, raw, before, ctx.file._advance],
+            arguments = [ctx.file._advance.path, before.path, raw.path, out.path],
+            outputs = [out],
+            env = {"CUDA_VISIBLE_DEVICES": "", "PYTHONDONTWRITEBYTECODE": "1"},
+            mnemonic = "AdvanceTraining",
+            progress_message = "Resolving %{label}",
+        )
+    else:
+        ctx.actions.run(
+            executable = env.tool,
+            inputs = inputs + ([before] if before else []),
+            arguments = args,
+            outputs = [out],
+            env = runtime,
+            exec_group = DEVICE if own else None,
+            mnemonic = "TrainingStep",
+            progress_message = "Running %{label}",
+        )
     return [DefaultInfo(files = depset([out])), Product(directory = out)]
 
 _STEP = {
+    "datasets": attr.label_list(allow_files = True, mandatory = True),
+    "_advance": attr.label(default = "//fsla_bench/train:advance.py", allow_single_file = True),
     "worker": attr.string(mandatory = True),
     "native": attr.label_list(allow_files = True),
     "sources": attr.label_list(allow_files = True),

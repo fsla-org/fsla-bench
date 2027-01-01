@@ -2,7 +2,7 @@
 load("@bench_env//:flags.bzl", "VENV")
 load("@bench_groups//:groups.bzl", "DRAW", "LEARNING", "PINS")
 load("@fsla_devtools//bazel:defs.bzl", "cell", "device_routing", "device_session", "store_routing", "store_samples", "timing_entry")
-load("//bazel:defs.bzl", "artifact_import", "descriptor", "device_step", "evidence", "host_step", "timing_bundle")
+load("//bazel:defs.bzl", "artifact_import", "descriptor", "device_step", "evidence", "host_step", "timing_bundle", "training_data")
 
 load("//measure:policy.bzl", "ACTIONS", "PROCESSES", "REPS", "ROUNDS", "TIMING_NEEDS")
 
@@ -11,6 +11,35 @@ _HOST = dict(venv = VENV, worker = "fsla_bench.train.host", sources = _ROOT + ["
 _RUNS = LEARNING["runs"]
 _STUDIES = LEARNING["studies"]
 _MANUAL = ["manual", "training"]
+
+_DATA = {json.encode(split): "//train:data." + digest for digest, split in LEARNING["datasets"].items()}
+
+def _datasets_impl(name, visibility):
+    for digest, split in LEARNING["datasets"].items():
+        training_data(
+            name = name + "." + digest,
+            spec = json.encode(split),
+            sources = _ROOT + ["//fsla_bench/train:dataset.py"],
+            tags = _MANUAL,
+            venv = VENV,
+            visibility = visibility,
+        )
+    study = _STUDIES["device"]
+    spec = _RUNS[study["roster"].values()[0]["run"]]
+    native.filegroup(
+        name = name + ".qualification",
+        srcs = [_DATA[json.encode(x)] for x in spec["train"]["segments"] + study["tests"].values()],
+        tags = _MANUAL,
+        visibility = visibility,
+    )
+
+datasets = macro(implementation = _datasets_impl)
+
+def _inputs(request, spec):
+    if request["stage"] != "fit":
+        return [request["split"]]
+    stop = spec["recipe"]["stop"]
+    return spec["train"]["segments"] + (stop["validation"].values() if stop else [])
 
 def _records(names):
     refs = {}
@@ -31,7 +60,7 @@ def _layer_files(spec):
         return ["//fsla_bench/train:reference.py"]
     return [] if spec["model"]["blocks"][1]["method"] == "fsla" else ["//fsla_bench:layers.py"]
 
-def _worker(name, request, spec, before):
+def _worker(name, request, spec, before, timeout_s = 360):
     native = spec["model"]["blocks"][1]["method"] == "fsla"
     modules = ["loop", "mqar", "model", "checkpoint"]
     if request["stage"] == "routing":
@@ -45,9 +74,10 @@ def _worker(name, request, spec, before):
         spec = json.encode(request),
         before = before,
         sources = _ROOT + _layer_files(spec) + ["//fsla_bench/train:" + m + ".py" for m in modules] + (_SCREEN if request["stage"] == "routing" else []),
+        datasets = [_DATA[json.encode(x)] for x in _inputs(request, spec)],
         native = ["@candidate//:tree"] if native else [],
         tags = _MANUAL + (["gpu"] if gpu else []),
-        **(device_routing(name, TIMING_NEEDS, 360) if gpu else {})
+        **(device_routing(name, TIMING_NEEDS, timeout_s) if gpu else {})
     )
 
 def _publish(name, source, visibility):
@@ -60,20 +90,25 @@ def _publish(name, source, visibility):
     )
     store_samples(name = name, samples = [":" + name + ".sample"], venv = VENV, tags = ["training"], visibility = visibility)
 
-def _fit_impl(name, visibility, chunk_updates):
+def _fit_impl(name, visibility, chunk_epochs, timeout_s):
+    if chunk_epochs < 1 or timeout_s < 1:
+        fail("training chunks need positive epoch counts and timeouts")
     for run, spec in _RUNS.items():
         target = name + "." + run
         before = None
         total = spec["recipe"]["updates"]
-        stride = spec["recipe"]["steps_per_epoch"] if spec["recipe"]["stop"] else chunk_updates
+        stride = spec["recipe"]["steps_per_epoch"] * chunk_epochs if spec["recipe"]["stop"] else 4
         for start in range(0, total, stride):
             end = min(total, start + stride)
             label = target + ".step" + str(end)
-            _worker(label, dict(stage = "fit", spec = spec, start = start, end = end), spec, before)
+            _worker(label, dict(stage = "fit", spec = spec, start = start, end = end), spec, before, timeout_s if spec["recipe"]["stop"] else 360)
             before = ":" + label
         _publish(target, before, visibility)
 
-fit = macro(implementation = _fit_impl, attrs = {"chunk_updates": attr.int(mandatory = True, configurable = False)})
+fit = macro(implementation = _fit_impl, attrs = {
+    "chunk_epochs": attr.int(mandatory = True, configurable = False),
+    "timeout_s": attr.int(mandatory = True, configurable = False),
+})
 
 def _validate_impl(name, visibility):
     for case, desc in LEARNING["validations"].items():

@@ -8,8 +8,12 @@ import pytest
 import torch
 from zoology.experiments.mqar_example_configs import original_mqar_configs as original
 
-from fsla_bench.train import checkpoint, evidence, loop, mqar, studies
+from fsla_bench.train import advance, checkpoint, evidence, loop, studies
+from fsla_bench.train.dataset import generate
 from fsla_bench.train.model import Backbone
+from fsla_bench.train.mqar import Task
+
+mqar = Task(generate)
 
 
 def test_reference_resolves_zoology_declarations():
@@ -21,9 +25,7 @@ def test_reference_resolves_zoology_declarations():
     assert ref["rates"] == sorted({x.learning_rate for x in configs})
     assert ref["seeds"][0] == pinned.seed
     assert len(set(ref["seeds"])) == len(ref["seeds"])
-    assert {resolved["runs"][x["run"]]["model"]["width"] for x in ref["roster"].values()} == {
-        x.model.d_model for x in configs
-    }
+    assert {resolved["runs"][x["run"]]["model"]["width"] for x in ref["roster"].values()} == {128}
     rng = np.random.RandomState(data.seed)
     spec = resolved["runs"][next(iter(ref["roster"].values()))["run"]]
     segments = spec["train"]["segments"]
@@ -48,20 +50,20 @@ def test_reference_resolves_zoology_declarations():
         "threshold": pinned.early_stopping_threshold,
         "validation": ref["validation"],
     }
-    for width in (32, 64, 128):
-        expected = next(c.model for c in configs if c.model.d_model == width)
-        conv, mha = expected.sequence_mixer.kwargs["configs"]
-        for method in ("fsla", "fa4", "fla"):
-            key = f"{method}-w{width}"
-            run = next(s["run"] for s in ref["roster"].values() if s["config"] == key)
-            model = resolved["runs"][run]["model"]
-            local, mixer = model["blocks"]
-            assert (local["kernel"], local["l_max"]) == (conv["kwargs"]["kernel_size"], conv["kwargs"]["l_max"])
-            assert mixer["heads"] == mha["kwargs"]["num_heads"] and mixer["dv"] * mixer["heads"] == width
-            assert model["embed_dropout"] == expected.embed_dropout and model["resid_dropout"] == expected.resid_dropout
-            assert model["drop_path"] == expected.drop_path
-            if method == "fsla":
-                assert mixer["routing"]["gain_bias_init"] is None
+    width = 128
+    expected = next(c.model for c in configs if c.model.d_model == width)
+    conv, mha = expected.sequence_mixer.kwargs["configs"]
+    for method in ("fsla", "fa4", "fla"):
+        key = f"{method}-w{width}"
+        run = next(s["run"] for s in ref["roster"].values() if s["config"] == key)
+        model = resolved["runs"][run]["model"]
+        local, mixer = model["blocks"]
+        assert (local["kernel"], local["l_max"]) == (conv["kwargs"]["kernel_size"], conv["kwargs"]["l_max"])
+        assert mixer["heads"] == mha["kwargs"]["num_heads"] and mixer["dv"] * mixer["heads"] == width
+        assert model["embed_dropout"] == expected.embed_dropout and model["resid_dropout"] == expected.resid_dropout
+        assert model["drop_path"] == expected.drop_path
+        if method == "fsla":
+            assert mixer["routing"]["gain_bias_init"] is None
 
 
 def test_shared_initialization_and_native_defaults():
@@ -78,31 +80,31 @@ def test_shared_initialization_and_native_defaults():
 
 
 def test_new_condition_reuses_fit_selection_and_weights():
-    split = studies.Split("test", 601, 7, 3, 96, 11, 32768)
+    split = studies.Split("test", 601, 7, 3, 96, 11, 65536)
     original_graph = studies.graph()
-    expanded = studies.graph(additional_tests={"pilot": {"different-load": split}})
+    expanded = studies.graph(additional_tests={"capacity": {"different-load": split}})
     assert original_graph["runs"] == expanded["runs"]
     assert original_graph["validations"] == expanded["validations"]
-    prior = original_graph["studies"]["pilot"]
-    current = expanded["studies"]["pilot"]
+    prior = original_graph["studies"]["capacity"]
+    current = expanded["studies"]["capacity"]
     assert evidence.select(prior, {}) == evidence.select(current, {})
     case = current["cases"]["fa4.123.different-load"]
-    assert case["options"] == prior["cases"]["fa4.123.standard"]["options"]
+    assert case["options"] == prior["cases"]["fa4.123.t8192-kv32"]["options"]
     assert case["split"]["length"] == 96 and case["split"]["pairs"] == 11
-    for bad in (replace(split, vocab=8192), replace(split, split="train"), replace(split, seed=302)):
+    for bad in (replace(split, vocab=8192), replace(split, split="train"), replace(split, seed=4000)):
         with pytest.raises(ValueError, match="incompatible"):
-            studies.matrix(additional_tests={"pilot": {"invalid": bad}})
+            studies.matrix(additional_tests={"capacity": {"invalid": bad}})
     with pytest.raises(ValueError):
-        studies.matrix(additional_tests={"pilot": {"standard": split}})
+        studies.matrix(additional_tests={"capacity": {"t8192-kv32": split}})
     with pytest.raises(ValueError):
-        studies.matrix(additional_tests={"pilot": {"bad/name": split}})
+        studies.matrix(additional_tests={"capacity": {"bad/name": split}})
 
 
 def test_long_context_inherits_recipe(monkeypatch):
     monkeypatch.setattr(studies, "RATES", [0.002])
     resolved = studies.matrix()
     recipes = []
-    for name in ("reference", "pilot", "capacity"):
+    for name in ("reference", "capacity"):
         study = resolved["studies"][name]
         assert study["rates"] == [0.002]
         run = next(iter(study["roster"].values()))["run"]
@@ -111,7 +113,7 @@ def test_long_context_inherits_recipe(monkeypatch):
             del recipe[k]
         del recipe["stop"]["validation"]
         recipes.append(recipe)
-    assert recipes[0] == recipes[1] == recipes[2]
+    assert recipes[0] == recipes[1]
 
 
 def test_epoch_tails_cosine_and_early_checkpoint(tmp_path, monkeypatch):
@@ -133,7 +135,10 @@ def test_epoch_tails_cosine_and_early_checkpoint(tmp_path, monkeypatch):
     assert b["step"] == 4 and "artifact" in b
     assert [s["examples"] for s in b["history"]] == [2, 1, 2, 1]
     assert b["history"][2]["lr"] == pytest.approx(0.01 * (1 + np.cos(np.pi / 4)) / 2)
-    c = checkpoint.measure(spec, "fit", mqar, {"start": 4, "end": 8}, {}, tmp_path / "last", tmp_path / "early")
+    import json
+
+    advance.advance(tmp_path / "early", tmp_path / "empty", tmp_path / "last")
+    c = json.loads((tmp_path / "last/record.json").read_bytes())
     assert b == c
     c["source"] = {"run": c["attempt"]}
     ref = evidence.checkpoint(c, c["fit"])
@@ -163,3 +168,138 @@ def test_batch_order_and_partial_validation(monkeypatch):
     monkeypatch.setattr(mqar, "supervision", watch)
     loop.fit(model, mqar, spec, device, 0, 8)
     assert seen == [(2, 16), (2, 16), (2, 24), (1, 24)] * 2
+
+
+@pytest.mark.parametrize("vocab", [32, 32768, 65536])
+def test_staged_split_identity_and_parity(tmp_path, vocab):
+    from dataclasses import asdict
+
+    from fsla_bench.train.dataset import build
+    from fsla_bench.train.identity import key
+    from fsla_bench.train.mqar import staged
+
+    split = asdict(studies.Split("test", 350, 5, 2, 24, 3, vocab))
+    path = tmp_path / f"data.{key(split)}.pt"
+    expected = generate(split)
+    build(split, path)
+    task = staged([path])
+    actual = task.data(split)
+    for got, source in zip(actual, expected, strict=True):
+        assert torch.equal(got.long(), source)
+    assert actual[0].dtype == torch.uint16
+    assert actual is task.data(dict(split))
+    assert (actual[1] == -100).any()
+    torch.testing.assert_close(task.supervision(*actual), mqar.supervision(*expected))
+    with pytest.raises(ValueError, match="missing"):
+        task.data(dict(split, seed=351))
+    with pytest.raises(ValueError, match="identity"):
+        staged([path, path])
+    again = tmp_path / "again.pt"
+    build(split, again)
+    assert again.read_bytes() == path.read_bytes()
+    with pytest.raises(ValueError, match="identity"):
+        staged([again])
+
+
+def test_staged_multiepoch_resume_preserves_every_update(tmp_path, monkeypatch):
+    from fsla_bench.train import dataset
+    from fsla_bench.train.identity import key
+    from fsla_bench.train.mqar import staged
+
+    m = studies.matrix()
+    smoke = m["studies"]["smoke"]
+    spec = m["runs"][next(iter(smoke["roster"].values()))["run"]]
+    spec["recipe"]["stop"] = {"metric": "valid/accuracy", "threshold": 0.99, "validation": smoke["validation"]}
+    paths = []
+    for split in [*spec["train"]["segments"], *smoke["validation"].values(), *smoke["tests"].values()]:
+        path = tmp_path / f"data.{key(split)}.pt"
+        dataset.build(split, path)
+        paths.append(path)
+    monkeypatch.setattr(dataset, "generate", lambda _: pytest.fail("worker regenerated a split"))
+
+    def run(start, end, previous=None):
+        model, device = checkpoint.construct(spec)
+        return loop.fit(model, staged(paths), spec, device, start, end, previous)
+
+    full = run(0, 8)
+    part = run(0, 4)
+    torch.save(part, tmp_path / "resume")
+    resumed = run(4, 8, torch.load(tmp_path / "resume", weights_only=True))
+    for field in ("fit", "history", "epochs", "scheduler"):
+        assert full[field] == resumed[field]
+    assert len(full["epochs"]) == 4
+    for field in ("model", "masters", "optimizer", "rng"):
+        torch.testing.assert_close(full[field], resumed[field], rtol=0, atol=0)
+    model, device = checkpoint.construct(spec)
+    loop.restore(model, resumed["model"])
+    split = smoke["tests"]["standard"]
+    assert staged(paths).score(model, split, smoke["window"], device) == mqar.score(model, split, smoke["window"], device)
+
+
+def test_split_reuse_across_configurations():
+    resolved = studies.graph()
+    ref = resolved["studies"]["reference"]
+    from fsla_bench.train.identity import key
+
+    def inputs(slot):
+        run = resolved["runs"][slot["run"]]
+        return {key(x) for x in [*run["train"]["segments"], *run["recipe"]["stop"]["validation"].values()]}
+
+    shared = inputs(next(iter(ref["roster"].values())))
+    assert len(shared) == 12 and shared <= resolved["datasets"].keys()
+    assert all(inputs(slot) == shared for slot in ref["roster"].values())
+    assert shared.isdisjoint(key(x) for x in ref["tests"].values())
+
+
+def test_paper_matrix_and_workload_controls():
+    from itertools import product
+
+    g = studies.graph()
+    ref, capacity = (g["studies"][s] for s in ("reference", "capacity"))
+    assert len(ref["roster"]) == 36 and len(capacity["roster"]) == 120
+    assert len(ref["cases"]) == 63 and len(capacity["cases"]) == 480
+    conditions = {(s["length"], s["pairs"]) for s in capacity["tests"].values()}
+    assert conditions == set(product((4096, 8192, 16384, 32768), (32, 128, 512, 1024)))
+    assert all(s["examples"] == 500 for s in (*capacity["tests"].values(), *capacity["validation"].values()))
+    members = set()
+    for slot in capacity["roster"].values():
+        run = g["runs"][slot["run"]]
+        assert run["recipe"]["steps_per_epoch"] == 1024 and run["recipe"]["epochs"] == 32
+        assert run["train"]["vocab"] == 65536
+        assert [(s["length"], s["pairs"], s["examples"], s["batch"]) for s in run["train"]["segments"]] == [
+            (8192, load, 2048, 8) for load in (32, 128, 512, 1024)
+        ]
+        mixer = run["model"]["blocks"][1]
+        assert (run["model"]["width"], mixer["heads"], mixer["dv"]) == (128, 2, 64)
+        if mixer["method"] == "fsla":
+            route = mixer["routing"]
+            dense = all(level["type"] == "SoftmaxActivation" for level in route["write"]["levels"])
+            members.add((tuple(route["widths"]), dense, len(route["read"])))
+    assert members == set(product(((8,) * 4, (16,) * 4), (True, False), (1, 4)))
+    adjusted = studies.graph(capacity_batch=16, capacity_examples=64)
+    alt = adjusted["studies"]["capacity"]
+    assert len(alt["roster"]) == 120 and len(alt["cases"]) == 480
+    assert all(s["examples"] == 64 for s in (*alt["tests"].values(), *alt["validation"].values()))
+    assert all(adjusted["runs"][s["run"]]["recipe"]["updates"] == 512 * 32 for s in alt["roster"].values())
+    assert adjusted["studies"]["reference"] == ref
+    assert evidence.accuracy({"correct": 0, "total": 0}) is None
+
+
+def test_qualification_runfiles_and_shared_parameter_export(tmp_path):
+    from pathlib import Path
+
+    from fsla_bench.train.mqar import staged
+
+    resolved = studies.matrix()
+    study = resolved["studies"]["device"]
+    run = next(iter(study["roster"].values()))["run"]
+    spec = resolved["runs"][run]
+    task = staged(Path("train").glob("data.*.pt"))
+    for split in (*spec["train"]["segments"], *study["tests"].values()):
+        for got, expected in zip(task.data(split), generate(split), strict=True):
+            assert torch.equal(got.long(), expected)
+    smoke = resolved["studies"]["smoke"]
+    model, _ = checkpoint.construct(resolved["runs"][next(iter(smoke["roster"].values()))["run"]])
+    descriptor = checkpoint.save(tmp_path / "weights.pt", checkpoint.portable_state(model))
+    state = checkpoint.load(tmp_path / "weights.pt", descriptor)
+    assert state["lm_head.weight"] is state["backbone.embeddings.word_embeddings.weight"]

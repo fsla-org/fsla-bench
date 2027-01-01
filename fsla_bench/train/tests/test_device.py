@@ -5,12 +5,14 @@ from pathlib import Path
 import pytest
 import torch
 
-from fsla_bench.train import checkpoint, evidence, learned, mqar
+from fsla_bench.train import checkpoint, evidence, learned
+from fsla_bench.train.mqar import staged
 from fsla_bench.train.studies import matrix
 
 
 @pytest.mark.parametrize("method", ["fa4", "fla", "alt-16-g4"])
 def test_device(method, tmp_path):
+    mqar = staged(Path("train").glob("data.*.pt"))
     m = matrix()
     study = m["studies"]["device"]
     (slot,) = [s for s in study["roster"].values() if s["config"] == method]
