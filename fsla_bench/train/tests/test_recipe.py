@@ -256,8 +256,8 @@ def test_paper_matrix_and_workload_controls():
 
     g = studies.graph()
     ref, capacity = (g["studies"][s] for s in ("reference", "capacity"))
-    assert len(ref["roster"]) == 36 and len(capacity["roster"]) == 120
-    assert len(ref["cases"]) == 63 and len(capacity["cases"]) == 480
+    assert len(ref["roster"]) == 36 and len(capacity["roster"]) == 72
+    assert len(ref["cases"]) == 63 and len(capacity["cases"]) == 288
     conditions = {(s["length"], s["pairs"]) for s in capacity["tests"].values()}
     assert conditions == set(product((4096, 8192, 16384, 32768), (32, 128, 512, 1024)))
     assert all(s["examples"] == 500 for s in (*capacity["tests"].values(), *capacity["validation"].values()))
@@ -273,16 +273,37 @@ def test_paper_matrix_and_workload_controls():
         assert (run["model"]["width"], mixer["heads"], mixer["dv"]) == (128, 2, 64)
         if mixer["method"] == "fsla":
             route = mixer["routing"]
-            dense = all(level["type"] == "SoftmaxActivation" for level in route["write"]["levels"])
-            members.add((tuple(route["widths"]), dense, len(route["read"])))
-    assert members == set(product(((8,) * 4, (16,) * 4), (True, False), (1, 4)))
+            members.add((tuple(route["widths"]), len(route["read"])))
+    assert members == set(product(((8,) * 4, (16,) * 4), (1, 4)))
+    assert {slot["config"] for slot in capacity["roster"].values()} == {
+        "fa4", "fla", "alt-8-g1", "alt-8-g4", "alt-16-g1", "alt-16-g4",
+    }
     adjusted = studies.graph(capacity_batch=16, capacity_examples=64)
     alt = adjusted["studies"]["capacity"]
-    assert len(alt["roster"]) == 120 and len(alt["cases"]) == 480
+    assert len(alt["roster"]) == 72 and len(alt["cases"]) == 288
     assert all(s["examples"] == 64 for s in (*alt["tests"].values(), *alt["validation"].values()))
     assert all(adjusted["runs"][s["run"]]["recipe"]["updates"] == 512 * 32 for s in alt["roster"].values())
     assert adjusted["studies"]["reference"] == ref
     assert evidence.accuracy({"correct": 0, "total": 0}) is None
+
+
+def test_all_mqar_fsla_factors_alternate_entmax_two_and_softmax():
+    g = studies.graph()
+    sparse = {"type": "EntmaxActivation", "alpha": 2.0}
+    dense = {"type": "SoftmaxActivation"}
+    for name in ("reference", "capacity", "device"):
+        seen = False
+        for slot in g["studies"][name]["roster"].values():
+            mixer = g["runs"][slot["run"]]["model"]["blocks"][1]
+            if mixer["method"] != "fsla":
+                continue
+            seen = True
+            route = mixer["routing"]
+            assert route["write"]["levels"] == [sparse, dense, sparse, dense]
+            assert all(term["levels"] == [dense, sparse, dense, sparse] for term in route["read"])
+            if name != "capacity":
+                assert route["widths"] == [16] * 4 and len(route["read"]) == 4
+        assert seen
 
 
 def test_qualification_runfiles_and_shared_parameter_export(tmp_path):

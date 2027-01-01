@@ -63,12 +63,12 @@ EVAL = (
 RATES = [0.001, 0.0031622776601683794, 0.01, 0.03162277660168379]
 
 
-def routing(widths, terms, dense, bias=False):
+def routing(widths, terms, *, bias=False):
     def term(write):
         levels = [
             {"type": "SoftmaxActivation"}
-            if dense or i % 2 == int(write)
-            else {"type": "EntmaxActivation", "alpha": 1.5}
+            if i % 2 == int(write)
+            else {"type": "EntmaxActivation", "alpha": 2.0}
             for i in range(len(widths))
         ]
         return {"type": "RoutingTerm", "levels": levels, "gain": True}
@@ -226,14 +226,14 @@ def matrix(*, additional_tests=None, capacity_batch=CAPACITY_BATCH, capacity_exa
     held = {f"kv{k}": Split("test", seed, 1000, 32, t, k, 8192) for t, k, _, seed in EVAL}
     reference = {
         f"{method}-w128": model(method, 128, 2, 64,
-                                  routing([16] * 4, 4, False) if method == "fsla" else None)
+                                  routing([16] * 4, 4) if method == "fsla" else None)
         for method in ("fa4", "fla", "fsla")
     }
     experiment("reference", reference, train, validation, held)
     controls = {m: model(m, 128, 2, 64, length=max(LENGTHS)) for m in ("fa4", "fla")}
     variants = {
-        f"{'dense' if dense else 'alt'}-{w}-g{g}": model("fsla", 128, 2, 64, routing([w] * 4, g, dense), length=max(LENGTHS))
-        for w, g, dense in product((8, 16), (1, 4), (True, False))
+        f"alt-{w}-g{g}": model("fsla", 128, 2, 64, routing([w] * 4, g), length=max(LENGTHS))
+        for w, g in product((8, 16), (1, 4))
     }
     small = controls | {"alt-16-g4": variants["alt-16-g4"]}
     fixture("device", small, Split("train", 201, 4, 1, 128, 8, 256), 0.003, 1, "cuda")

@@ -5,7 +5,7 @@ from fsla_bench.train.studies import matrix, model, routing
 
 
 def test_native_serialization():
-    route = routing([8, 16, 8, 16], 4, False, bias=True)
+    route = routing([8, 16, 8, 16], 4, bias=True)
     route["read"][0]["levels"][0] = {"type": "tied"}
     layer = Backbone(model("fsla", 32, 2, 13, route), 128)
     assert layer.mixer.routing.widths == (8, 16, 8, 16)
@@ -16,13 +16,14 @@ def test_native_serialization():
 
 def test_study_layers_construct_with_native_defaults():
     m = matrix()
-    for name in ("reference", "capacity"):
+    for name in ("reference", "capacity", "device"):
         slots = m["studies"][name]["roster"].values()
         for run in {s["config"]: s["run"] for s in slots}.values():
             spec = m["runs"][run]
             layer = Backbone(spec["model"], spec["train"]["vocab"])
             assert layer.inventory["parameters"] > 0
             if layer.spec["method"] == "fsla":
+                assert layer.mixer.routing.to_dict() == layer.spec["routing"]
                 assert layer.mixer.routing.gain_bias_init is None
                 assert not layer.mixer.gain_bias.any()
 
@@ -78,7 +79,7 @@ def test_fsla_learned_inputs_across_writer_blocks(monkeypatch):
 
     from fsla_bench.train import learned, loop
 
-    declaration = routing([8, 16], 2, False, bias=True)
+    declaration = routing([8, 16], 2, bias=True)
     declaration["read"][0]["levels"][0] = {"type": "tied"}
     spec = model("fsla", 32, 2, 13, declaration)
     original = Backbone(spec, 128).mixer
