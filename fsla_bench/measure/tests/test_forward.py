@@ -16,7 +16,7 @@ from fsla_devtools.timing.stopwatch import protocol
 
 from fsla_bench.measure import forward
 from fsla_bench.measure.forward import attach_memory, compare, requests
-from fsla_bench.measure.groups import STANDARD
+from fsla_bench.measure.groups import STANDARD, training_matrix
 
 
 def _observations(output, *, timings=None, skipped=()):
@@ -395,14 +395,27 @@ class Forward(unittest.TestCase):
         member["workers"][1]["built"]["strategy"] = "other"
         self.assertEqual(compare(*args)["status"], "worker plan mismatch")
 
+    def test_systems_routing_and_native_gain(self):
+        layers = {row["cell"] for row in requests("paper") if row["family"] != "gain"}
+        training, _ = training_matrix()
+        layers.update(m["cell"] for m in training.values() if m["method"] == "fsla")
+        for name in layers:
+            spec = cell(name)
+            self.assertEqual(spec.gain, 1)
+            sparse = name.startswith("layer-alt-")
+            for side, factors in enumerate((spec.routing.write, *spec.routing.read)):
+                for level, factor in enumerate(factors):
+                    expected = "entmax2" if sparse and level % 2 == int(side != 0) else "softmax"
+                    self.assertEqual(factor, expected, name)
+
     def test_gain_manifest_and_controls(self):
         group = "prefill-stateless-layer-h2048-t65536-gain"
         rows = [r for r in requests("paper") if r["group"] == group]
-        self.assertEqual([cell(r["cell"]).gain for r in rows], [1, 4, 8, 16])
-        self.assertTrue(all(r["right"] == rows[1]["left"] for r in rows))
+        self.assertEqual([cell(r["cell"]).gain for r in rows], [0.25, 0.5, 1, 2, 4])
+        self.assertTrue(all(r["right"] == rows[2]["left"] for r in rows))
         args = _session(group, "gain")
         self.assertEqual(compare(*args)["ratio"], 0.5)
-        self.assertEqual(compare(rows[1], *args[1:])["ratio"], 1.0)
+        self.assertEqual(compare(rows[2], *args[1:])["ratio"], 1.0)
 
     def test_priming_is_refused(self):
         args = _session()

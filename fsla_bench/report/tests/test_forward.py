@@ -114,7 +114,7 @@ def test_gain_export_includes_same_session_centre(fixture):
     selection["rows"].append(centre)
     control, gain = export(json.dumps(selection).encode(), Path("results"))["rows"]
     assert control["request"]["family"] == gain["request"]["family"] == "gain"
-    assert len(control["arms"]) == 4
+    assert len(control["arms"]) == 5
     assert control["ratio"] == 1.0 and gain["ratio"] == 0.5
     assert control["left"]["validation"] == gain["right"]["validation"]
     output["members"].pop()

@@ -54,7 +54,7 @@ def _check_call(m, built):
     if m["method"] == "fsla":
         expected.update(
             terms=spec.group,
-            gain=4,
+            gain=spec.gain,
             bias=True,
             widths=list(spec.routing.topology),
             dy_stream=None if phase == "forward" else "QUERY",

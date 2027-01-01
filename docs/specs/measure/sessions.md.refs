@@ -1,5 +1,5 @@
 {"python": "3.11"}
-{"pinned_at": "df2e27c81e31", "reviewed": true, "sha256": "cf53351d911ab341", "target": "docs/guides/local-runs.md#selection"}
+{"pinned_at": "48abf4626118", "reviewed": true, "sha256": "869e7d9fbd3df5e4", "target": "docs/guides/local-runs.md#selection"}
 {"pinned_at": "df2e27c81e31", "reviewed": true, "sha256": "d7fe0c5c8659cc22", "target": "fsla_bench/results.py::comparable"}
 {"pinned_at": "15b5b70930f0", "reviewed": true, "sha256": "", "target": "measure"}
 {"pinned_at": "15b5b70930f0", "reviewed": true, "sha256": "", "target": "tests/measure/test_sessions.py"}

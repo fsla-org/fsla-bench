@@ -135,7 +135,7 @@ def requests(collection="regression"):
     """The candidate roster and central cells determine the expected pairs independently of successful runs."""
     for group in COLLECTIONS[collection].values():
         if group.cells == GAIN_CELLS and collection == "paper":
-            reference, = [name for name in group.cells if cell(name).gain == 4]
+            reference, = [name for name in group.cells if cell(name).gain == 1]
             for name in group.cells:
                 yield _request(group, name, reference, "gain", collection)
         if not group.forward:
@@ -149,7 +149,7 @@ def requests(collection="regression"):
                     yield _request(group, name, ref, "fa4" if group.flash_arms else "fla", collection)
         for dense in group.cells[:-1]:
             if dense.startswith("layer-dense-softmax-"):
-                alternating = dense.replace("layer-dense-softmax-", "layer-alt-entmax1.5-", 1)
+                alternating = dense.replace("layer-dense-softmax-", "layer-alt-entmax2-", 1)
                 if alternating not in group.cells:
                     raise ValueError(f"{group.name} lacks the matching alternating cell for {dense}")
                 yield _request(group, alternating, dense, "routing", collection)

@@ -121,7 +121,7 @@ class Sessions(unittest.TestCase):
                                             for scope in groups.SCOPES for tokens in (524288, 1048576)})
         gain = groups.PAPER["prefill-stateless-layer-h2048-t65536-gain"]
         self.assertEqual(gain.cells, groups.GAIN_CELLS)
-        self.assertEqual(len(gain.cells), 4)
+        self.assertEqual(len(gain.cells), 5)
         self.assertEqual(gain.arms, ("layer_prefill_stateless",))
 
     def test_the_baseline_is_named_per_run_and_no_commit_is_pinned_for_it(self):
