@@ -59,7 +59,7 @@ def _observations(output, *, timings=None, skipped=()):
 
 
 def _session(group="decode-populated-layer-h2048-pilot", family="fa4", *, run="a"):
-    collection = "paper" if family == "gain" else "regression"
+    collection = "paper" if family == "gain" else "standard"
     req = next(r for r in requests(collection) if r["group"] == group and r["family"] == family)
     common = {"session": req["target"], "reps": 11, "processes_per_member": 2, "protocol": session.INDEPENDENT, "trace": [],
               "sampling": dict(forward.SAMPLING), "stopping": "stdrel"}
@@ -274,7 +274,7 @@ class Forward(unittest.TestCase):
 
     def test_zero_spread_and_unrelated_timeout(self):
         req, record, output, evidence = _session()
-        output["members"].append({"id": "other", "owner": "@baseline//:other", "status": "ok", "built": {}})
+        output["members"].append({"id": "other", "owner": "//measure:other", "status": "ok", "built": {}})
         _observations(output, timings={("other", 1): (1.0, 8)})
         row = compare(req, record, output, evidence)
         self.assertEqual(row["status"], "ok")

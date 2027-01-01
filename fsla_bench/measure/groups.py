@@ -31,7 +31,7 @@ class Group:
     #: whether its entries JIT-compile: its sessions are handed the graph's compiler and the interpreter's headers
     jit: bool = False
     #: THE GEOMETRY OF ITS FSLA LAYER CELLS as the group states it: each `(hidden width, write heads, read terms)` its layer
-    #: cells may carry. `check` reads the registry's own fields and refuses a cell, or a baseline arm, that differs
+    #: cells may carry. `check` reads the registry's own fields and refuses a cell that differs
     layers: tuple[tuple[int, int, int], ...] = ()
     forward: bool = False  # matched paper comparison, also included in the forward report
 

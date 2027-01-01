@@ -3,32 +3,21 @@
 The bench interpreter runs through `bazel run //:bench_python -- <args>`. Devtools composes it from the
 pinned CPython interpreter, wheels in requirements.lock and source archives in MODULE.bazel.
 It includes the FLA fork, Zoology, FA4 and FSLA's PyTorch build. A measured FSLA commit brings
-its own lock so two builds can be compared without changing their dependencies.
+its own dependency lock.
 
 For the two-layer CPU smoke path and checkpoint replay, see the [training guide](../specs/train/studies.md).
 FSLA training reads the candidate bundle. Native FA4 and FLA use the pinned bench environment.
 
-The measurement suite is Bazel targets (`measure/`, over fsla-devtools' measurement rules): two fsla BUNDLES -- the
-`candidate`, the fsla checkout a run names, and the `baseline`, the fsla commit or checkout it names the same way (`--repo_env=FSLA_BASELINE=<fsla checkout or full commit sha>`), else the head of fsla's `master` -- each built in its own
-workspace by its own pins through the front door, on this machine's config as it is: so the baseline is a commit
-whose own pinned fsla-devtools reads the router's config (fsla-devtools' docs/specs/router/router.md), kept by content in the machine's bundle cache and read here through
-this checkout's pointer (fsla-devtools' `bundle` tag, its docs/specs/measurement/bundles.md), each on an environment composed here from
-the lock and packages its bundle ships (`candidate_env`, `baseline_env`), their timing entries beside fsla-bench's
-attention reference in a session per group. Each entry and cell receives two sequential
-workers. Each memory pass remains a separate measurement. Each session is a
-device session, measured as an action on a platform its needs (`card_b200`, `gpu_exclusive`) route it to, its worker
-holding the card, and stored by its store step, the one action that writes into the store; a diff over a side on the device is a device action too (`needs`), its verdict a build output
-on the platform its needs route it to. See [the measurement suite](../specs/measure/sessions.md). A command naming the candidate builds its bundle first;
-the baseline's is built on its first miss (a master head the machine has none of); the gate reads the bundles the checkout's pointers name:
+Prepare the FSLA checkout once with its own dependency lock. The candidate pointer belongs to
+this Bench checkout. Ordinary host commands reuse that pointer. Refresh it after changing FSLA.
+Passing `--repo_env=FSLA_CANDIDATE=PATH` explicitly rebuilds the candidate before the command.
+The [measurement suite](../specs/measure/sessions.md) measures each entry in two sequential
+workers and measures memory in a separate pass.
 
 ```bash
-bazel build --gpu_work //measure:session.layer-alt-entmax1.5-64x64-T2048-w512-b2-s0.produce --repo_env=FSLA_CANDIDATE=<fsla checkout>
-bazel --bundle candidate <fsla checkout>      # the candidate's bundle alone, and this checkout pointed at it
-bazel --bundle baseline [<checkout or sha>]   # the baseline's, master's head when none is named
+bazel --bundle candidate "$FSLA_CANDIDATE"
+bazel test //tests/measure:test_sessions
 ```
-
-The bundles' wheels are this workspace's: their hubs (`candidate_pypi`, `baseline_pypi`) read the locks the bundles
-ship, so a bundle whose lock moved is a lock update here (`bazel mod deps --lockfile_mode=update`).
 
 Every measurement is made on a rented card through the router, and no session runs on this machine's card.
 
@@ -37,12 +26,11 @@ Every measurement is made on a rented card through the router, and no session ru
 The selection and the resulting table belong with the document that uses them. From a pinned
 fsla-bench checkout, give [the forward reader](../specs/measure/sessions.md#forward-comparisons)
 a Git clone of fsla-results containing the selected objects. It reads the named commit even when
-the checkout has moved. Set the bundle variables as above for the Bazel workspace. Output
+the checkout has moved. Prepare the candidate as above. Output
 files are ordinary JSON.
 
 ```bash
-bazel run --nogpu_work //fsla_bench/report:forward \
-  --repo_env=FSLA_CANDIDATE="${FSLA_CANDIDATE:?}" --repo_env=FSLA_BASELINE="${FSLA_BASELINE:?}" -- \
+bazel run --nogpu_work //fsla_bench/report:forward -- \
   --selection /path/to/selection.json --results /path/to/fsla-results --out /path/to/table.json
 ```
 
@@ -58,17 +46,15 @@ calls. These commands only list labels.
 ### Selection
 
 A `forward-selection/v2` JSON object has a `schema` field with that value, `results_commit`,
-`candidate`, `baseline` and `bench` (the four full commits), and a nonempty `rows` array.
+`candidate` and `bench` (the three full commits), and a nonempty `rows` array.
 The bench revision identifies the measured reference and its validation. Pin the exporter
 checkout independently when recording the command.
 
-The default collection is `regression`. For a baseline-free roster use
-`python3 -m fsla_bench.measure.forward --manifest --collection paper` or select `pilot` for
-the reduced long-prompt experiment. Set the matching top-level `collection` in the selection
-and omit `baseline` throughout, including from row revisions. The report checks each
-declared roster and binds selected members to their respective revisions.
+The default collection is `standard`. Use `--collection paper` for publication groups or
+`--collection pilot` for the shorter long-prompt experiment. Set the matching top-level
+`collection` in the selection. Each selected member must match the declared revision.
 The timing records must declare `independent/v1` in both the output and the stored semantics.
-Both collections use `paper_memory` for an explicitly selected matching memory pass.
+Paper and pilot use `paper_memory` for an explicitly selected matching memory pass.
 The paper manifest includes candidate-only gain sweeps. Each sweep compares gains 0.25, 0.5, 1, 2
 and 4 to native gain 1. Select a single validation owner for the gain 1 self-comparison.
 

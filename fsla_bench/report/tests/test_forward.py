@@ -12,7 +12,7 @@ from fsla_bench.measure import forward
 from fsla_bench.measure.tests.test_forward import _observations, _session
 from fsla_bench.report.forward import SELECTORS, export, main
 
-PINS = {"candidate": "a" * 40, "baseline": "b" * 40, "bench": "c" * 40, "results_commit": "d" * 40}
+PINS = {"candidate": "a" * 40, "bench": "c" * 40, "results_commit": "d" * 40}
 RUN = "20261101T000000Z-time"
 MEMORY = "20261101T000000Z-memory"
 
@@ -24,7 +24,7 @@ def _record(label, run, semantics, checkouts):
 
 @pytest.fixture
 def fixture(monkeypatch, request):
-    kind = getattr(request, "param", "regression")
+    kind = getattr(request, "param", "standard")
     gain = kind == "gain"
     args = ("prefill-stateless-layer-h2048-t65536-gain", "gain") if gain else ()
     req, record, output, evidence = _session(*args, run=RUN)
@@ -81,15 +81,8 @@ def fixture(monkeypatch, request):
         if owner in (req["left"], req["right"]):
             point["records"].append({"owner": owner, "family": family, "run": run, "case": "test", "coverage": "exact"})
 
-    if kind != "regression":
-        selection.pop("baseline")
+    if kind != "standard":
         selection.update(collection="paper")
-    else:
-        base = req["left"].replace("@candidate", "@baseline")
-        stamps[base] = {"git_sha": PINS["baseline"]}
-        baseline = {"digest": "e" * 64, "environment": "other"}
-        entries.append({"owner": base, "cells": [{"name": req["cell"]}], "bundle": baseline})
-        output["bundles"][base] = dict(baseline, stamp=stamps[base])
     memory["bundles"] = deepcopy(output["bundles"])
     timing = _record(record["label"], RUN, dict(record["semantics"], entries=entries, machine=output["machine"]), stamps)
     mem = _record("@fsla_bench" + memory["session"], MEMORY,
@@ -238,18 +231,18 @@ def test_explicit_replacement_keeps_table_pins_and_all_observations(fixture):
     selection, *_ = fixture
     inherited = _row(selection)
     assert "revisions" not in inherited
-    revisions = {k: PINS[k] for k in ("candidate", "baseline", "bench")}
-    selection.update(candidate="1" * 40, baseline="2" * 40, bench="3" * 40)
+    revisions = {k: PINS[k] for k in ("candidate", "bench")}
+    selection.update(candidate="1" * 40, bench="3" * 40)
     selection["rows"][0]["revisions"] = revisions
     table = export(json.dumps(selection).encode(), Path("results"))
     assert all(table[k] == selection[k] for k in PINS)
     assert table["rows"] == [dict(inherited, revisions=revisions)]
 
 
-@pytest.mark.parametrize("role", ["candidate", "baseline", "bench"])
+@pytest.mark.parametrize("role", ["candidate", "bench"])
 def test_replacement_cannot_reuse_default_revision_for_one_role(fixture, role):
     selection, *_ = fixture
-    revisions = {k: PINS[k] for k in ("candidate", "baseline", "bench")}
+    revisions = {k: PINS[k] for k in ("candidate", "bench")}
     selection["rows"][0]["revisions"] = revisions
     revisions[role] = "f" * 40
     with pytest.raises(ValueError, match=f"wrong {role} revision"):
@@ -257,8 +250,8 @@ def test_replacement_cannot_reuse_default_revision_for_one_role(fixture, role):
 
 
 @pytest.mark.parametrize("invalid", [None, {}, {"candidate": "a" * 40}, PINS,
-                                     {"candidate": "ABC", "baseline": "b" * 40, "bench": "c" * 40}])
-def test_replacement_requires_all_three_code_pins_and_no_results_pin(fixture, invalid):
+                                     {"candidate": "ABC", "bench": "c" * 40}])
+def test_replacement_requires_both_code_pins_and_no_results_pin(fixture, invalid):
     selection, *_ = fixture
     selection["rows"][0]["revisions"] = invalid
     with pytest.raises(ValueError, match="revisions"):
@@ -268,7 +261,7 @@ def test_replacement_requires_all_three_code_pins_and_no_results_pin(fixture, in
 def test_replacement_checks_numerical_and_memory_revisions(fixture):
     selection, _, memory, reports = fixture
     point = selection["rows"][0]
-    point["revisions"] = {k: PINS[k] for k in ("candidate", "baseline", "bench")}
+    point["revisions"] = {k: PINS[k] for k in ("candidate", "bench")}
     selection["bench"] = "f" * 40
     stamp, = reports[1][0]["provenance"]["checkouts"].values()
     stamp["git_sha"] = selection["bench"]
@@ -284,7 +277,7 @@ def test_wrong_numerical_commit_and_bundle(fixture):
     selection, _, _, reports = fixture
     record, data = reports[0]
     stamp, = record["provenance"]["checkouts"].values()
-    stamp["git_sha"] = PINS["baseline"]
+    stamp["git_sha"] = "b" * 40
     with pytest.raises(ValueError, match="numerical revision"):
         _row(selection)
     stamp["git_sha"] = PINS["candidate"]
@@ -319,7 +312,7 @@ def test_unverified_member_has_diagnostic_time_but_no_ratio(fixture):
 def test_memory_revision_is_independent_of_session_revision(fixture):
     selection, _, memory, _ = fixture
     owner = selection["rows"][0]["right"]
-    memory["bundles"][owner]["stamp"]["git_sha"] = PINS["baseline"]
+    memory["bundles"][owner]["stamp"]["git_sha"] = "b" * 40
     with pytest.raises(ValueError, match="bundle"):
         _row(selection)
 
@@ -460,21 +453,18 @@ def test_pinned_paper_collection(fixture):
     point, = selection["rows"]
     point["revisions"] = {k: PINS[k] for k in ("candidate", "bench")}
     table = export(json.dumps(selection).encode(), Path("results"))
-    assert table["collection"] == "paper" and "baseline" not in table
+    assert table["collection"] == "paper"
     row, = table["rows"]
     assert row["status"] == "ok" and row["memory_run"] == MEMORY
     assert row["attempts_per_round"] == 11 and len(row["arms"]) == 2
     assert row["request"]["memory_target"] == memory["session"]
-    with pytest.raises(ValueError, match="revision fields"):
-        _row(dict(selection, baseline=PINS["baseline"]))
     output["members"].pop()
     with pytest.raises(ValueError, match="roster"):
         _row(selection)
 
 
-def test_paper_protocol_cannot_be_assigned_to_a_regression_run(fixture):
+def test_paper_protocol_cannot_be_assigned_to_a_standard_run(fixture):
     selection, _, _, _ = fixture
-    selection.pop("baseline")
     selection.update(collection="paper")
     with pytest.raises(ValueError, match="paper_session"):
         _row(selection)

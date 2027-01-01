@@ -64,9 +64,8 @@ filegroup(
 #: stray files (every tracked file is named by a target or listed as an exemption) and THE HERMETIC CHECK: the gate's checks and
 #: the runs read whole -- no machine path, no machine tool but fsla-devtools' default allowlist's -- with the lockfile,
 #: `.bazelrc` and the repository rules' Starlark (`bazel/private/groups.bzl` among them); the measurements by the bench's bundle and the
-#: gate's sessions (their members: the attention reference's entries and the fsla bundles' exported ones), and the CPU test
-#: tiers. Not among them: the diffs (a verdict produces both commits' sides, so each is run on purpose) and the device tier (a
-#: machine that serves its needs alone builds it, and the check would skip)
+#: gate's sessions (their members: the attention reference's entries and the candidate bundle's exported ones), and the CPU test
+#: tiers. Device tests run separately on the requested hardware.
 repo_checks(
     name = "checks",
     venv = VENV,
@@ -96,13 +95,7 @@ repo_checks(
     #: workers: its flags, every opt-out
     hermetic_allowlist = "hermetic.json",
     hermetic_sandbox = True,
-    #: the aggregates the bench keeps (fsla-devtools' `aggregates`): each a test suite a run names, with why
     with_aggregates = True,
-    aggregates = {
-        "measure/sessions.bzl:_diffs_impl": "`//measure:diffs` runs every cross-commit verdict's gate, each `manual` (a verdict builds both " +
-                                      "commits' sides, the fp64 oracle's among them): a pattern never reaches a manual test, so a tag " +
-                                      "cannot select them and the suite names them",
-    },
     targets = [
         ":bench_python",
         "//fsla_bench/measure/tests:test_attention",

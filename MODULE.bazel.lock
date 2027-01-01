@@ -219,10 +219,8 @@
     "@@fsla_devtools+//bazel:extensions.bzl%environment": {
       "general": {
         "bzlTransitiveDigest": "I7HF4VIYv4DYDETYUyczsdSL4VLmq1qCpWJ+OcQboZ8=",
-        "usagesDigest": "92N4jfV9wPPOrx4jBZRObZMaYbJnqyiZp+HD4G3iCGw=",
+        "usagesDigest": "lpNHwiVhdEObesptwkuUF10X7sxGbbjNXLBl2p9q7RY=",
         "recordedInputs": [
-          "REPO_MAPPING:,baseline fsla_devtools++environment+baseline",
-          "REPO_MAPPING:,baseline_pypi rules_python++pip+baseline_pypi",
           "REPO_MAPPING:,candidate fsla_devtools++environment+candidate",
           "REPO_MAPPING:,candidate_pypi rules_python++pip+candidate_pypi",
           "REPO_MAPPING:,fla +http_archive+fla",
@@ -258,20 +256,6 @@
               "devtools": false,
               "packages": [
                 "@@fsla_devtools++environment+candidate//:packages"
-              ],
-              "build": ""
-            }
-          },
-          "baseline_env": {
-            "repoRuleId": "@@fsla_devtools+//bazel/private/repo:python_env.bzl%python_repo",
-            "attributes": {
-              "lock": "@@fsla_devtools++environment+baseline//:requirements.lock",
-              "requirements": "@@rules_python++pip+baseline_pypi//:requirements.bzl",
-              "own_hub": true,
-              "interpreter": "@@rules_python++python+python_3_11_x86_64-unknown-linux-gnu//:python",
-              "devtools": false,
-              "packages": [
-                "@@fsla_devtools++environment+baseline//:packages"
               ],
               "build": ""
             }
@@ -317,20 +301,6 @@
                 "//measure:all"
               ],
               "environment": "candidate_env"
-            }
-          },
-          "baseline": {
-            "repoRuleId": "@@fsla_devtools+//bazel/private/repo:bundle.bzl%_bundle_repo",
-            "attributes": {
-              "python": "@@rules_python++python+python_3_11_host//:python",
-              "commit": "",
-              "remote": "https://github.com/fsla-org/fsla.git",
-              "ref": "master",
-              "worktree_env": "FSLA_BASELINE",
-              "packages": [
-                "//measure:all"
-              ],
-              "environment": "baseline_env"
             }
           }
         }

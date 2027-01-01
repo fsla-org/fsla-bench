@@ -19,7 +19,6 @@ tree_test(
         "//tests/measure:__init__.py",
         "//tests/measure:test_sessions.py",
         "//fsla_bench/measure:groups.py",
-        "//:MODULE.bazel",
     ],
     repos = {
         "//measure:sessions": "SESSIONS",

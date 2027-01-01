@@ -3,13 +3,14 @@ from __future__ import annotations
 
 from fsla_devtools.timing.session import INDEPENDENT
 
-BUNDLES = ("@candidate", "@baseline")
-REFERENCE = "reference"
-
 
 def side_of(owner: str) -> str:
-    """The side of a session a member stands on: its FSLA bundle (`@candidate`, `@baseline`), or the `reference`."""
-    return next((b for b in BUNDLES if owner.startswith(b + "//")), REFERENCE)
+    """Which side of the comparison owns a session member."""
+    if owner.startswith("@candidate//:"):
+        return "@candidate"
+    if owner.startswith("//measure:"):
+        return "reference"
+    raise ValueError(f"unknown measurement owner {owner}")
 
 
 def unmeasured(sample: dict) -> list[str]:
@@ -28,4 +29,4 @@ def comparable(samples: list[dict]) -> list[dict]:
             and any(member["status"] == "ok" for member in sample["summary"]["members"])]
 
 
-__all__ = ["BUNDLES", "REFERENCE", "comparable", "side_of", "unmeasured"]
+__all__ = ["comparable", "side_of", "unmeasured"]

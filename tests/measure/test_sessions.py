@@ -7,7 +7,6 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
-import re
 import sys
 import unittest
 from pathlib import Path
@@ -82,7 +81,6 @@ class Sessions(unittest.TestCase):
                 self.assertEqual(manifest["entries"], [entry])
                 self.assertEqual(manifest["session"], "//measure:" + target)
                 self.assertEqual(manifest["label"], "@fsla_bench//measure:" + target)
-                self.assertNotIn("baseline/", entry)
                 if "_memory." in target:
                     self.assertEqual((manifest["mode"], manifest["calls"]), ("memory", 5))
                 else:
@@ -123,16 +121,6 @@ class Sessions(unittest.TestCase):
         self.assertEqual(gain.cells, groups.GAIN_CELLS)
         self.assertEqual(len(gain.cells), 5)
         self.assertEqual(gain.arms, ("layer_prefill_stateless",))
-
-    def test_the_baseline_is_named_per_run_and_no_commit_is_pinned_for_it(self):
-        """(Blake 2026-12-03) no reference fsla commit is pinned to move; a run names its baseline
-        (`FSLA_BASELINE`: a checkout or a full sha), and none is the head of fsla's master."""
-        module = (Path(__file__).resolve().parents[2] / "MODULE.bazel").read_text()
-        bundles = dict(re.findall(r'environment\.bundle\(\s*name = "(\w+)",(.*?)\n\)', module, re.S))
-        self.assertEqual(sorted(bundles), ["baseline", "candidate"])
-        self.assertIn('worktree_env = "FSLA_BASELINE"', bundles["baseline"])
-        self.assertIn('ref = "master"', bundles["baseline"])
-        self.assertNotIn("commit =", bundles["baseline"])
 
     def test_every_comparison_uses_two_processes_per_member(self):
         manifests = sorted(Path(os.environ["SESSIONS"]).glob("*/measure/session.*.session.json"))

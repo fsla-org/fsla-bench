@@ -12,8 +12,7 @@ from pathlib import Path
 
 from fsla_bench.measure import forward
 
-REVISIONS = ("candidate", "baseline", "bench")
-PAPER_REVISIONS = ("candidate", "bench")
+REVISIONS = ("candidate", "bench")
 SIDES = ("left", "right")
 SELECTORS = ("group", *SIDES)
 METADATA = ("key", "column", "section")
@@ -24,7 +23,12 @@ def _full_commits(pins):
 
 
 def _identity(owner, bundle, pins):
-    role = "candidate" if owner.startswith("@candidate//") else "baseline" if owner.startswith("@baseline//") else "bench"
+    if owner.startswith("@candidate//:"):
+        role = "candidate"
+    elif owner.startswith("//measure:"):
+        role = "bench"
+    else:
+        raise ValueError(f"unknown measurement owner {owner}")
     stamp = bundle["stamp"]
     if not re.fullmatch("[a-f0-9]{64}", bundle["digest"]):
         raise ValueError("invalid bundle digest")
@@ -222,18 +226,17 @@ def _observed(req, point, repository, pins, session):
 def export(selection: bytes, repository: Path | None = None) -> dict:
     """One row per explicit request, including named gaps. Reuse only identical session selectors."""
     spec = json.loads(selection, object_pairs_hook=forward.unique_fields)
-    collection = spec.get("collection", "regression")
+    collection = spec.get("collection", "standard")
     if collection not in forward.COLLECTIONS:
         raise ValueError("unknown collection")
-    roles = REVISIONS if collection == "regression" else PAPER_REVISIONS
-    fields = {"schema", "rows", "results_commit", *roles}
+    fields = {"schema", "rows", "results_commit", *REVISIONS}
     metadata = {"collection": collection} if "collection" in spec else {}
     if set(spec) != fields | metadata.keys() or spec["schema"] != "forward-selection/v2":
         raise ValueError("expected forward-selection/v2 and its exact revision fields")
     points = spec["rows"]
     if not isinstance(points, list) or not points:
         raise ValueError("empty selection")
-    pins = {k: spec[k] for k in ("results_commit", *roles)}
+    pins = {k: spec[k] for k in ("results_commit", *REVISIONS)}
     observed = any("reason" not in p for p in points)
     pinned = observed or any(value is not None for value in pins.values())
     if pinned and not _full_commits(pins):
@@ -266,8 +269,8 @@ def export(selection: bytes, repository: Path | None = None) -> dict:
             selected = pins
             if "revisions" in point:
                 revisions = point["revisions"]
-                if not isinstance(revisions, dict) or set(revisions) != set(roles) or not _full_commits(revisions):
-                    raise ValueError(f"{key}: revisions must supply full {', '.join(roles)} commits")
+                if not isinstance(revisions, dict) or set(revisions) != set(REVISIONS) or not _full_commits(revisions):
+                    raise ValueError(f"{key}: revisions must supply full {', '.join(REVISIONS)} commits")
                 selected = pins | revisions
             try:
                 row = _observed(req, point, repository, selected, session)

@@ -16,7 +16,7 @@ The ownership rule is stated once, in fsla-devtools' page docs/rules/structure/o
 
 ## Good
 
-A benchmark compares two builds' timings against a baseline through the graph's session rules.
+A benchmark compares an FSLA layer with a reference through the graph's session rules.
 
 ## Bad
 

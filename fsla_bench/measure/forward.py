@@ -35,8 +35,8 @@ from fsla_devtools.timing.stopwatch import protocol
 
 from .groups import GAIN_CELLS, PAPER, PILOT, STANDARD
 
-COLLECTIONS = {"regression": STANDARD, "paper": PAPER, "pilot": PILOT}
-TIMING = {"regression": "//measure:session.", "paper": "//measure:paper_session.", "pilot": "//measure:pilot_session."}
+COLLECTIONS = {"standard": STANDARD, "paper": PAPER, "pilot": PILOT}
+TIMING = {"standard": "//measure:session.", "paper": "//measure:paper_session.", "pilot": "//measure:pilot_session."}
 PAPER_MEMORY = "//measure:paper_memory."
 
 
@@ -121,7 +121,7 @@ def _request(group, name, ref, kind, collection):
     right = (f"@candidate//:{subject}_{ref}" if kind in ("routing", "gain") else
              f"//measure:{ref.replace('@', '.')}.{group.cells[-1]}")
     reference = ref if kind in ("routing", "gain") else group.cells[-1]
-    memory = "//measure:memory." if collection == "regression" else PAPER_MEMORY
+    memory = "//measure:memory." if collection == "standard" else PAPER_MEMORY
     return {"target": TIMING[collection] + group.name, "memory_target": memory + group.name, "group": group.name,
             "family": kind, "left": left, "right": right, "cell": name,
             "reference_cell": reference, "reference_seed": cell(reference).seed, "seed": spec.seed,
@@ -131,7 +131,7 @@ def _request(group, name, ref, kind, collection):
             "retained": bool(p or subject.endswith("_retaining"))}
 
 
-def requests(collection="regression"):
+def requests(collection="standard"):
     """The candidate roster and central cells determine the expected pairs independently of successful runs."""
     for group in COLLECTIONS[collection].values():
         if group.cells == GAIN_CELLS and collection == "paper":
@@ -796,7 +796,7 @@ def main():
     parser.add_argument("--manifest", action="store_true")
     parser.add_argument("--members", choices=("candidate", "reference", "all"),
                         help="List deduplicated timing and memory targets, one per configuration")
-    parser.add_argument("--collection", choices=COLLECTIONS, default="regression")
+    parser.add_argument("--collection", choices=COLLECTIONS, default="standard")
     parser.add_argument("--evidence", type=Path)
     parser.add_argument("--results", type=Path, help="fsla-results Git checkout")
     parser.add_argument("--memory", type=Path)

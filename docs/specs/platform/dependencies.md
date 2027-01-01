@@ -26,4 +26,4 @@ pinned environment, device routing and results store supplied by fsla-devtools.
 
 The model controls need the same data and backbone code. Resolving both through the bench environment
 keeps their training dependencies independent of the FSLA candidate. For synthetic comparisons,
-the candidate and baseline each retain the lock of the revision being measured.
+the FSLA candidate retains the dependency lock of its measured revision.

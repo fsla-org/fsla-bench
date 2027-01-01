@@ -1,14 +1,13 @@
 """THE BENCH'S MEASUREMENTS (docs/specs/measure/sessions.md): its groups' sessions and memory passes over the
-fsla bundles and the attention reference, and the diffs across the two commits (`sessions.bzl`).
+FSLA candidate and attention references (`sessions.bzl`).
 
     bazel build --gpu_work //measure:session.<group> --repo_env=FSLA_CANDIDATE=PATH     # measure and store, at its label
     bazel build --gpu_work //measure:memory.<group> --repo_env=FSLA_CANDIDATE=PATH             # each member alone, at its label
-    bazel test --gpu_work //measure:diffs --repo_env=FSLA_CANDIDATE=PATH                     # the verdicts across the commits
 """
 
 load("@bench_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "timing_bundle", "tree_part")
-load(":sessions.bzl", "diff", "diffs", "flash", "gate_sessions", "labels", "linear", "memory", "sessions", "store_diff", "training")
+load(":sessions.bzl", "flash", "gate_sessions", "labels", "linear", "memory", "sessions", "training")
 
 #: the root's hermetic check reads the bundle and the gate groups' sessions
 package(default_visibility = ["//:__pkg__", "//tests/measure:__pkg__"])
@@ -47,7 +46,7 @@ memory(
     workspace = module_name(),
 )
 
-#: Paper collection uses only the candidate and its references. The pilot has a separate timing label.
+#: Paper collection selects the publication groups. The pilot has a separate timing label.
 sessions(
     name = "paper_session",
     workspace = module_name(),
@@ -92,16 +91,6 @@ labels(
     name = "session_labels",
     prefix = "@%s//%s" % (module_name(), package_name()),
 )
-
-diff(name = "diff")
-
-store_diff(
-    name = "store_diff",
-    workspace = module_name(),
-)
-
-#: kept for the verdicts' gates, each `manual` (see the root `aggregates`)
-diffs(name = "diffs")
 
 #: this package's part of the tree the checks read
 tree_part(

@@ -17,7 +17,7 @@ fsla_bench/
   train/                MQAR studies, optimizer, checkpoints and held-out observations
   measure/              the measurement suite's groups and attention reference (docs/specs/measure/sessions.md)
 train/                  independent fits, evaluations and offline reports
-measure/                the measurement suite's targets: sessions, memory passes and diffs over the bundles
+measure/                the measurement suite's targets: timing sessions and memory passes over FSLA and references
 tests/measure/          the tests that cross packages (the comparison sessions over `measure/`); a package's own tests are its `tests/` subfolder's
 ```
 

@@ -15,22 +15,15 @@ reference (`attention.py`); it defines no measurement of fsla's.
 
     bazel build --gpu_work //measure:session.<group> --repo_env=FSLA_CANDIDATE=<fsla checkout> # one session, stored
     bazel build --gpu_work //measure:memory.<group> --repo_env=FSLA_CANDIDATE=<fsla checkout>         # each member alone
-    bazel test --gpu_work //measure:diffs --repo_env=FSLA_CANDIDATE=<fsla checkout>                   # the verdicts across commits
     bazel query //measure:all --repo_env=FSLA_CANDIDATE=<fsla checkout>                    # every target
 
-### The bundles
+### The candidate bundle
 
-A cross-commit comparison uses independently timed configurations. A group schedules
-configurations together for convenience. The reader can also join independent records.
-`MODULE.bazel` names two BUNDLES (fsla-devtools' `bundle` tag): `candidate`, the fsla checkout a run names
-(`--repo_env=FSLA_CANDIDATE=PATH`: a module names no machine path), built in place with the machine's fsla-devtools, and
-`baseline`, a commit of fsla, checked out under the machine's store and built by its own pins, which a run names when it
-runs it: `--repo_env=FSLA_BASELINE=<fsla checkout or full commit sha>`, and, naming none, the head of `master` of fsla's
-remote as it is when the command runs. No commit is pinned in `MODULE.bazel`, so there is none to move at a release. Each fetch builds what the commit's `//measure:all` holds of timing entries and its diff sides,
-and copies it into the repository: `@baseline//:kernel_produce_prefill_<cell>` is fsla's entry of that commit, its bundle (its
-Python, its library, its build record) the commit's own. A record names each member by that label, its bundle's digest
-and its stamped commit. A commit older than fsla-devtools' `timing_entry` rule is no bundle. A cross-commit session's baseline is one commit, so its
-targets must be built with the same `FSLA_BASELINE` (or the same master head): another is a rebuild.
+A session uses one FSLA checkout and the selected reference implementations. The checkout
+supplies its own timing entries, dependency lock and packages. Prepare it with
+`bazel --bundle candidate PATH` or name it with `--repo_env=FSLA_CANDIDATE=PATH`.
+The reader matches each selected owner to its entry, bundle digest and source commit.
+Independent measurements can supply multiple comparisons.
 
 ### Collection targets
 
@@ -42,14 +35,13 @@ prefix from this table. The target prefix is part of the stored session name and
 | --- | --- | --- | --- |
 | `candidate_session.<entry>` | `candidate_memory.<entry>` | One registered FSLA configuration | 8 rounds × 11 attempts |
 | `reference_session.<entry>` | `reference_memory.<entry>` | One registered attention reference | 8 rounds × 11 attempts |
-| `session.<group>` | `memory.<group>` | Engineering comparison with candidate, available baseline entries and requested references | 8 rounds × 11 attempts |
+| `session.<group>` | `memory.<group>` | Candidate and requested references for development | 8 rounds × 11 attempts |
 | `paper_session.<group>` | `paper_memory.<group>` | Candidate and requested references or controls | 8 rounds × 11 attempts |
 | `pilot_session.<group>` | No separate memory target | Same members as the corresponding paper session | 8 rounds × 3 attempts |
 
 The single-member collections use one label per distinct entry across the paper groups. A
 configuration shared by several sweeps can supply all its comparisons. A reference collection
-issues zero FSLA device calls. Neither single-member collection schedules an older FSLA
-baseline. Loading the shared Bazel package still resolves the bundle declarations on the host.
+issues zero FSLA device calls. The shared Bazel package loads the candidate exports on the host.
 An all-failed session can end before storing any result. Record the gap explicitly and keep
 successful peer measurements.
 
@@ -66,12 +58,9 @@ both stateless and retaining. Prefix length and total tokens across a batch do n
 The short-repetition pilot has its own records. A group name ending in `-pilot` selects the
 single-prefix decode group and says nothing about repetitions.
 
-Paper and pilot programs omit baseline entries. Record only the owners that the program actually
-declares. Their entry descriptions, bundle digests and environments are in the stored semantics,
-and each measured owner has its own checkout stamp. No baseline revision is required for these
-observations. Loading the shared build package still resolves the baseline exports for regression
-targets and can build that bundle on the host. This costs no baseline device calls in paper or pilot
-collection. Keep the full runs and reduced pilots separate.
+Record the owners that the program declares. Their entry descriptions, bundle digests and
+environments are in the stored semantics. Each measured owner has its own checkout stamp.
+Keep the full runs and reduced pilots separate.
 
 The single-term stateless layer sweep uses one read per writer and four FA4 query and KV heads.
 It doubles prompt length from 4,096 through 1,048,576, sharing its 65,536-token entry with the
@@ -265,10 +254,7 @@ diagnostics stay outside the forward report. The discovery filter `fsla_bench.re
 retains a record with any successful measurement. Only a validated pair of selected members
 can establish a ratio. A peer failure does not invalidate the successful members.
 
-Each engineering session includes all matching baseline entries. Missing candidate entries fail
-analysis. A baseline that predates an arm or cell contributes only the entries it exports for the
-requested subject and scope. Record a missing baseline entry separately from a member that failed
-during execution. In either collection, a runtime failure drops that member while the others continue.
+A missing candidate entry fails analysis. When a member fails at runtime, its peers continue.
 Every entry and cell runs twice, one fresh process per pass. The second pass reverses
 the first pass's seeded order. A process exits before the next worker starts. The first
 and second process may need different numbers of rounds.
@@ -318,21 +304,10 @@ them (a rented B200 through the router, never this machine's card), its worker h
 session's own label, once. A machine that serves no such platform, or mounts no store,
 refuses it by name.
 
-### The diffs
-
-For each diff surface both bundles export (`side_oracle`, `side_producer`, ...) and this bench holds a rule for
-(`RULES` in `measure/sessions.bzl`: the oracle bit-identical, the producer support-equal; the carry kernel's has none
-until a commit states its reassociation), one verdict across the two commits (`diff.<surface>`), its gate
-(`diff.<surface>.test`, tagged `oracle`, `manual` and `cross-commit`) and its store (`store_diff.<surface>`). They are manual -- a verdict produces both commits'
-sides, the fp64 oracle's included -- and `//measure:diffs` runs every gate. A verdict over a side on the device declares
-its `needs` (`DEVICE_SIDE_NEEDS`: `sm_100a`, the architecture fsla builds for) and is a device action, built where a platform serves them and refused by name
-where none does; the oracle's and the producer's sides are on the host.
-
 ### Records
 
 Each target that stores keeps its samples at its own label (`records/fsla_bench/measure/<target>/<run>.json` in the data
-repository). The collection targets above store their own timing and memory passes, and cross-commit
-verdicts use `store_diff.<surface>`. The store writes through `fsla_devtools.results`. Read the raw
+repository). The collection targets store their own timing and memory passes. The store writes through `fsla_devtools.results`. Read the raw
 samples by worker index and then by round and repetition. Use the reported medians for
 independent comparisons. Both timing envelopes and outputs must declare `independent/v1`.
 
@@ -402,7 +377,7 @@ a timing record. Supply that refusal as the member's reason.
 ### Tests
 
 The groups are checked against the central cells at every fetch of `@bench_groups`; fsla-devtools' own tests check the
-session program, the bundle export and the diff (`test_session`, `test_export`, `test_diff`), and the bench's own
+session program and bundle export (`test_session`, `test_export`), and the bench's own
 `//fsla_bench/measure/tests:test_attention` holds the attention reference's implementations and its `Timed` to devtools' form, and
 `//tests/measure:test_sessions` (`tests.measure.test_sessions`) holds every session the gate builds at two processes per configuration, and every
 session's and memory pass's stored label to the store's form (`//measure:session_labels`). The host test

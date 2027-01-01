@@ -8,8 +8,7 @@ applies-to:
 enforced-by: //fsla_bench/tests:test_records (the records' readers and writers on a temporary store) and //tests/measure:test_sessions (every session's and memory pass's label held to the store's form)
 guide: docs/guides/testing.md
 ---
-A fit is at its own label, a session at `session.<group>`, a memory pass at `memory.<group>`,
-a cross-commit verdict at `store_diff.<surface>`. Nothing is written on a box: a row reaches this machine as a build output
+A fit is at its own label, a session at `session.<group>`, and a memory pass at `memory.<group>`. Nothing is written on a box: a row reaches this machine as a build output
 and the store target's run writes it.
 
 ## Good
