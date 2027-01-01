@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from fsla_bench.measure import forward
-from fsla_bench.report.forward import _memory_peak
+from fsla_bench.report.forward import _application_peak, _memory_peak
 
 from .evidence import check_observation, missing
 
@@ -54,7 +54,8 @@ def session(name, run, record, output):
             or member["graph_status"] not in ("ok", "failed")
         ):
             raise ValueError("invalid learned memory protocol")
-        return dict(row, peak_allocated_bytes=_memory_peak(member, out["calls"]), graph_status=member["graph_status"])
+        peak = _memory_peak(member, out["calls"])
+        return dict(row, peak_allocated_bytes=peak, graph_status=member["graph_status"], **_application_peak(member, peak))
     if not forward._standard(head, out) or any(s["member"] != member["id"] for s in out["samples"]):
         raise ValueError("invalid independent timing")
     return forward._independent(dict(row, id=member["id"]), member, out)

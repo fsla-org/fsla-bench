@@ -686,3 +686,37 @@ def test_independent_entry_must_match_its_registered_parameters(split):
     record["key"] = forward.key(record["semantics"])
     with pytest.raises(ValueError, match="workload declaration"):
         _row(selection)
+
+
+def test_application_peak_preserves_real_storage():
+    from fsla_bench.report.forward import _application_peak
+
+    physical = {"state": 50, "benchmark_only": 50, "workspace": 10}
+    inventory = {"physical_bytes": physical, "total_bytes": 110, "shared": []}
+    sample = {k: {"allocated": 139} for k in ("before", "live", "peak", "after_release")}
+    built = {"inventory": inventory, "retained": True, "context": 65536}
+    memory = {"built": built, "eager": [sample]}
+    assert _application_peak(memory, 139) == {
+        "memory_accounting": "ok", "benchmark_only_bytes": 50, "application_peak_allocated_bytes": 89}
+    sample["after_release"]["allocated"] = 109
+    assert _application_peak(memory, 139)["memory_accounting"] == "inconsistent"
+    sample["after_release"]["allocated"] = 139
+    inventory["shared"] = [{"categories": ["benchmark_only", "state"], "bytes": 50}]
+    assert _application_peak(memory, 139)["application_peak_allocated_bytes"] == 139
+    inventory["shared"] = []
+    physical["benchmark_only"] = -1
+    assert _application_peak(memory, 139)["application_peak_allocated_bytes"] is None
+    physical["benchmark_only"] = 0
+    inventory["total_bytes"] = 60
+    assert _application_peak(memory, 139)["application_peak_allocated_bytes"] == 139
+    del physical["benchmark_only"]
+    assert _application_peak(memory, 139)["memory_accounting"] == "unknown"
+    assert _application_peak(None, None)["memory_accounting"] == "unavailable"
+
+
+def test_stateless_training_saved_outputs_remain_in_peak():
+    from fsla_bench.report.forward import _application_peak
+
+    inventory = {"physical_bytes": {"inputs": 16, "parameters": 32, "outputs": 16}, "total_bytes": 64, "shared": []}
+    memory = {"built": {"inventory": inventory, "workload": "training"}}
+    assert _application_peak(memory, 80)["application_peak_allocated_bytes"] == 80

@@ -79,7 +79,7 @@ def _gap(req, reason):
            "ratio": None, "sampling_limited": False}
     for side in SIDES:
         row[side] = {"owner": req[side], "status": "missing", "reason": reason, "samples": 0, "bundle": None,
-                     "memory": None, "state_bytes": None, "peak_allocated_bytes": None,
+                     "memory": None, "state_bytes": None, "peak_allocated_bytes": None, **_application_peak(None, None),
                      "settled": None, "sampling_limited": False}
     return row
 
@@ -92,6 +92,59 @@ def _memory_peak(memory, calls):
             or max(peaks) != memory["peak_allocated_bytes"]):
         raise ValueError("inconsistent eager peak")
     return max(peaks)
+
+
+def _application_peak(memory, raw):
+    """Deduct only exclusive, persistently resident fixture storage from a verified eager peak."""
+    def result(status, deduction=None):
+        return {"memory_accounting": status, "benchmark_only_bytes": deduction,
+                "application_peak_allocated_bytes": None if deduction is None else raw - deduction}
+
+    if raw is None:
+        return result("unavailable")
+    built = memory.get("built") or {}
+    inventory = built.get("inventory")
+    if not isinstance(inventory, dict) or not {"physical_bytes", "total_bytes", "shared"} <= inventory.keys():
+        return result("unknown")
+    physical = inventory["physical_bytes"]
+    total = inventory["total_bytes"]
+    shared = inventory["shared"]
+    if (not isinstance(physical, dict) or any(type(n) is not int or n < 0 for n in physical.values())
+            or type(total) is not int or total != sum(physical.values()) or total > raw or not isinstance(shared, list)):
+        return result("inconsistent")
+    # Stateless training declares only operands, parameters and saved outputs. It has no reset.
+    training = built.get("workload") == "training"
+    if "benchmark_only" not in physical and not (training and set(physical) == {"inputs", "parameters", "outputs"}):
+        return result("unknown")
+    deduction = physical.get("benchmark_only", 0)
+    if training and deduction:
+        return result("inconsistent")
+    for item in shared:
+        if not isinstance(item, dict) or not isinstance(item.get("categories"), list):
+            return result("inconsistent")
+        names = item["categories"]
+        if (len(names) < 2 or any(not isinstance(k, str) or k not in physical for k in names)
+                or len(set(names)) != len(names) or type(item.get("bytes")) is not int
+                or not 0 <= item["bytes"] <= physical[names[0]]):
+            return result("inconsistent")
+        # The first category owns shared backing. Never deduct another category's storage.
+        if names[0] == "benchmark_only":
+            deduction -= item["bytes"]
+    if deduction < 0:
+        return result("inconsistent")
+    if deduction:
+        # The populated reset snapshot is a clone of the plane and is held by reset between calls.
+        if not built.get("retained") or not built.get("context") or deduction != physical.get("state"):
+            return result("inconsistent")
+        for sample in memory["eager"]:
+            for phase in ("before", "live", "after_release"):
+                point = sample.get(phase)
+                if not isinstance(point, dict) or "allocated" not in point:
+                    return result("unknown")
+                allocated = point["allocated"]
+                if type(allocated) is not int or not total <= allocated <= sample["peak"]["allocated"]:
+                    return result("inconsistent")
+    return result("ok", deduction)
 
 
 def _retained(built):
@@ -206,6 +259,7 @@ def _observed(req, point, repository, pins, session):
         member.update(bundle=identities[side], samples=sum(s["member"] == member.get("id") for s in output["samples"]),
                       throttled=source.get("throttled", 0), reason=None, state_bytes=None,
                       peak_allocated_bytes=_memory_peak(measurement, calls))
+        member.update(_application_peak(measurement, member["peak_allocated_bytes"]))
         if measurement and measurement["status"] == "unmatched" and "built" in member:
             raise ValueError("memory member does not match timing")
         if measurement and measurement["status"] == "ok":

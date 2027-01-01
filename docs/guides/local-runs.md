@@ -126,6 +126,14 @@ read the peak and `state_bytes` even if the timing failed. For a setup refusal, 
 A successful timing also supplies `state_bytes` without a memory run. The count uses physical
 retained storage in the inventory, excluding reset snapshots.
 
+Read `application_peak_allocated_bytes` for the application estimate. The exporter subtracts
+`benchmark_only_bytes` from the raw eager peak. A populated FSLA state has a separate reset
+snapshot that stays live across the calls. The state itself, KV cache, parameters, inputs,
+outputs and workspace remain in the peak. A fresh call without a snapshot has equal peaks.
+`memory_accounting` is `ok`, `unknown`, `inconsistent` or `unavailable`. Only `ok` supplies
+an adjusted peak. Unknown accounting includes learned records without a storage inventory.
+Training memory retains its raw `peak_bytes` and uses the same application field.
+
 ## Training measurements
 
 List the exact labels and 78 comparisons with the [training matrix](../specs/measure/sessions.md#stateless-layer-training).

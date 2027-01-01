@@ -15,7 +15,7 @@ from fsla_devtools.cells.streams import PROTOCOL, Stream
 from fsla_bench.measure import forward
 from fsla_bench.measure.groups import training_matrix
 from fsla_bench.measure.training import plan_for
-from fsla_bench.report.forward import _identity, _memory_peak
+from fsla_bench.report.forward import _application_peak, _identity, _memory_peak
 
 
 def manifest():
@@ -182,7 +182,7 @@ def _source(repo, pins, m, kind, run):
             if len(member["replay"]) != 5:
                 raise ValueError("incomplete replay memory observations")
             src["replay_peak_bytes"] = max(s["peak"]["allocated"] for s in member["replay"])
-        return dict(src, peak_bytes=peak, observation=member), bundle
+        return dict(src, peak_bytes=peak, observation=member, **_application_peak(member, peak)), bundle
     if not forward._standard(record, out) or any(s["member"] != member["id"] for s in out["samples"]):
         raise ValueError("incompatible independent sampling")
     src.update(clock=out["clock"], timer=record["semantics"]["timer"], sampling=out["sampling"], id=member["id"])
@@ -288,6 +288,7 @@ def _compare(pair, members):
     for side, member in (("candidate", a), ("reference", b)):
         row[side + "_ms"] = member.get("timing", {}).get("gpu_ms")
         row[side + "_peak_bytes"] = member.get("memory", {}).get("peak_bytes")
+        row[side + "_application_peak_allocated_bytes"] = member.get("memory", {}).get("application_peak_allocated_bytes")
     if row["reason"] is not None:
         return row
     left, right = a["timing"], b["timing"]

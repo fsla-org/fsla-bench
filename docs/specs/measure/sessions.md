@@ -283,6 +283,13 @@ The forward report requires the same member, cell, bundle digest, GPU model, dri
 and realized workload including strategy and storage layout. Numerical diagnostics
 can differ. A matching memory record never makes an ineligible time eligible.
 
+The application peak is the maximum warmed eager allocated byte count less exclusive
+benchmark storage held throughout every measured call. Use the physical inventory of the
+selected memory observation. Count shared backing once and keep any backing used by the
+application. Verify that the reset snapshot fits alongside the state before and after each
+call. If ownership or residency cannot be established, retain the raw peak and flag the
+adjustment as unavailable. Never adjust graph peaks or reserved bytes.
+
 Each session records the unlocked SM clock. A timed call is one replay of the entry's captured CUDA graph.
 Its GPU time (`gpu_ms`) spans two in-graph device timestamps. The stopwatch flushes L2 and holds the
 stream until the host queues the replay. A blocker timeout rejects the sample. Standard comparison,
