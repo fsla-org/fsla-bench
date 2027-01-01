@@ -49,9 +49,9 @@ environment.python(
 #: Offline training reports take explicit run ids from this immutable data snapshot.
 environment.data(
     name = "training_data",
-    commit = "e92db0445809a749cd7d7a81653c709b9843204b",
+    commit = "3bca0810a1665a67261dc253805248303f03cb9b",
     remote = "https://github.com/fsla-org/fsla-results",
-    sha256 = "15c2f1e3512a679a437482a25efd8729aa0ba9e127110b3fddf56caeb6415342",
+    sha256 = "82eef1ed3800ea7b5ff6917c4efba77ce5a0b68d81c645a70cd9287af0574b95",
 )
 environment.tree(name = "bench_tree")
 environment.docrefs(name = "docrefs")
