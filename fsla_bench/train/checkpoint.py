@@ -5,6 +5,7 @@ import platform
 from pathlib import Path
 
 import torch
+from fsla_devtools.results import artifacts
 from fsla_devtools.results.artifacts import describe
 from fsla_devtools.results.store import run_id
 
@@ -70,7 +71,7 @@ def portable_state(model):
 
 
 def reload_model(path, receipt, spec):
-    weights = load(path, receipt["artifact"])
+    weights = torch.load(artifacts.verify(path, receipt["artifact"]), map_location="cpu", weights_only=True)
     if (
         receipt["fit"] != key(spec)
         or weights["schema"] != "weights/v1"
@@ -129,6 +130,7 @@ def chunk(spec, task, start, end, out, execution, prior=None):
                 "state": portable_state(model),
             },
         )
+        record["artifact"]["url"] = artifacts.url(record["artifact"]["sha256"])
     else:
         record["resume"] = save(out / "resume.pt", state)
     return record

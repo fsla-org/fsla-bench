@@ -22,6 +22,8 @@ LEARNING = {learning}
 
 PINS = {pins}
 
+WEIGHTS = {weights}
+
 DRAW = "{draw}"
 """
 
@@ -37,6 +39,21 @@ def _groups_impl(rctx):
     if pins["schema"] != "training-pins/v1":
         fail("unknown training pins")
     rctx.watch_tree(devtools.get_child("fsla_devtools").get_child("cells"))
+    # Resolve the selection from small pinned records. Weight bytes belong only to the
+    # dependent download repositories and are never an input of selection or reporting.
+    pinned = {}
+    for target, pin in pins["records"].items():
+        if target.startswith("fit.") or target.startswith("validate."):
+            name = "@training_data//:records/fsla_bench/train/" + target + "/" + pin["run"]
+            record = rctx.path(Label(name + ".json"))
+            output = None if pin.get("error") else rctx.path(Label(name + "/output.json"))
+            rctx.watch(record)
+            if output:
+                rctx.watch(output)
+            pinned[target] = dict(run = pin["run"], record = str(record), output = str(output) if output else None)
+    rctx.watch(studies.dirname.get_child("evidence.py"))
+    rctx.watch_tree(devtools.get_child("fsla_devtools").get_child("results"))
+    rctx.file("pins.json", json.encode(pinned))
     found = rctx.execute([str(rctx.path(rctx.attr._python)), "-B", "-S", "-c", "\n".join([
         "import importlib.util, json, sys",
         "sys.path.insert(0, sys.argv[1])",
@@ -47,14 +64,19 @@ def _groups_impl(rctx):
         "sys.path.insert(0, sys.argv[3])",
         "from fsla_bench.train.studies import graph",
         "from fsla_devtools.cells import draw_digest",
-        "print(json.dumps({'draw': draw_digest(), 'learning': repr(graph()), 'groups': repr(d['GROUPS']), 'gate': repr(d['GATE']), 'training': repr(d['TRAINING'])}))",
+        "from fsla_bench.train.evidence import pinned_weights",
+        "learning = graph()",
+        "with open('pins.json') as source: weights = pinned_weights(learning, json.load(source))",
+        "print(json.dumps({'draw': draw_digest(), 'learning': repr(learning), 'assets': list(weights['assets']), 'weights': repr(weights), 'groups': repr(d['GROUPS']), 'gate': repr(d['GATE']), 'training': repr(d['TRAINING'])}))",
     ]), str(devtools), str(groups), str(studies.dirname.dirname.dirname)])
     if found.return_code != 0:
         fail("fsla_bench/measure/groups.py did not describe its groups:\n" + found.stderr)
     described = json.decode(found.stdout)
     rctx.file("groups.bzl", _GROUPS_BZL.format(groups = described["groups"], gate = described["gate"], training = described["training"],
-                                                  learning = described["learning"], pins = repr(pins["records"]), draw = described["draw"]))
-    rctx.file("BUILD.bazel", 'exports_files(["groups.bzl"], visibility = ["//visibility:public"])\n')
+                                                  learning = described["learning"], pins = repr(pins["records"]), weights = described["weights"], draw = described["draw"]))
+    aliases = ['alias(name = "%s", actual = "@%s//:weights.pt", visibility = ["//visibility:public"])' %
+               (target, _repo_name(target)) for target in described["assets"]]
+    rctx.file("BUILD.bazel", 'exports_files(["groups.bzl"], visibility = ["//visibility:public"])\n' + "\n".join(aliases))
 
 _groups_repo = repository_rule(
     implementation = _groups_impl,
@@ -68,8 +90,32 @@ _groups_repo = repository_rule(
     doc = "fsla-bench's groups as Starlark, checked against the central registry.",
 )
 
-def _groups_ext_impl(_mctx):
+def _repo_name(target):
+    return "checkpoint_" + target
+
+def _weights_impl(rctx):
+    row = json.decode(rctx.read(rctx.attr.result))
+    artifact = row["artifact"]
+    sha = artifact["sha256"]
+    if row["stage"] != "fit" or row["status"] != "ok" or not artifact["url"].startswith("https://github.com/fsla-org/fsla-results/releases/download/"):
+        fail("expected a published checkpoint")
+    rctx.download(url = artifact["url"], sha256 = sha, output = "weights.pt")
+    rctx.file("BUILD.bazel", 'exports_files(["weights.pt"], visibility = ["//visibility:public"])\n')
+    return rctx.repo_metadata(reproducible = True)
+
+_weights_repo = repository_rule(
+    implementation = _weights_impl,
+    attrs = {"result": attr.label(mandatory = True)},
+)
+
+def _groups_ext_impl(mctx):
     _groups_repo(name = "bench_groups")
+    for target, pin in json.decode(mctx.read(Label("//train:pins.json")))["records"].items():
+        if target.startswith("fit.") and not pin.get("error"):
+            _weights_repo(
+                name = _repo_name(target),
+                result = Label("@training_data//:records/fsla_bench/train/" + target + "/" + pin["run"] + "/output.json"),
+            )
 
 groups = module_extension(
     implementation = _groups_ext_impl,

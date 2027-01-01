@@ -109,10 +109,10 @@ digest and producing code in the routing observation and check them before repor
    one mixer parameter from the restored checkpoint. A cache hit has the same attempt ID.
 2. Pin the results archive in MODULE.bazel with the training_data tag. In train/pins.json add each
    selected label without the package prefix under records with a run field naming the exact receipt
-   run. An envelope with no output also takes an error flag set to true. The checkout's sibling
-   directory with suffix .artifacts holds final checkpoint files under sha256 followed by the
-   digest. On a new host provision those same verified files at that store. A missing checkpoint
-   fails the import.
+   run. An envelope with no output also takes an error flag set to true. A successful fit
+   points to the public GitHub Release asset in fsla-org/fsla-results. Its output pins the
+   URL, byte count and SHA-256. The record includes the GitHub asset ID. Bazel downloads
+   the needed weights by digest. A missing or mismatched file blocks that input.
 3. Build the corresponding validate targets. Pin those receipts and build `//train:select.smoke`.
    The selector compares query accuracy averaged equally across validation conditions and seeds.
    A tie goes to the lower rate. A missing or failed attempt leaves its configuration incomplete.
@@ -129,6 +129,23 @@ digest and producing code in the routing observation and check them before repor
    and population standard deviation. An empty slice has no accuracy. A cost comparison requires
    matching workload, validation, machine and implementation evidence. No quality threshold or
    speedup claim follows automatically from a fit.
+
+## Publishing and retrieving weights
+
+The final fit label is a publication request. Name it directly with the full Bazel label.
+Use a private step suffix for a trial. The sandbox checks the sample, and the host
+publishes the weights using the authenticated GitHub CLI. The first upload creates
+the checkpoints-v1 release. Asset names use the digest plus .pt. The host downloads
+and verifies the uploaded asset before storing and landing the record. A retry reuses
+a matching asset. A conflict or failed verification stops publication. Rotate to a new
+release before reaching 1,000 assets. Each file must be smaller than 2 GiB.
+
+Readers need no GitHub credentials for public checkpoints. The graph resolves the
+pinned fit for validation and uses the report's validation-only selector to declare
+the winning checkpoint dependency for each test seed. Each weight download has its
+own Bazel repository so reports can read the metadata independently. The local
+repository cache and output base can be discarded. Rebuild against the pinned
+results snapshot to retrieve the weights again.
 
 ## Replaying a learned workload
 

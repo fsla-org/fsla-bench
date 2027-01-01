@@ -43,10 +43,10 @@ def publish(source, out, target, status):
     )
 
 
-def fetch(ref, root, out):
+def fetch(ref, weights, out):
     out.mkdir(exist_ok=True)
     if ref["status"] == "ok":
-        path = artifacts.verified(root, ref["checkpoint"]["artifact"])
+        path = artifacts.verify(Path(weights), ref["checkpoint"]["artifact"])
         shutil.copyfile(path, out / "weights.pt")
     (out / "record.json").write_text(canonical(ref))
 
@@ -65,7 +65,7 @@ def dispatch(action, out):
         else:
             records[target] = read_record(target, **pin)
     if stage == "replay_checkpoint":
-        fetch(read(action["selected"]), Path(action["root"]), out)
+        fetch(read(action["selected"]), action["weights"], out)
         return
     if stage == "workload":
         ref = records.get(action["target"])
@@ -85,7 +85,7 @@ def dispatch(action, out):
         row = records.get(action["target"], missing("fit not pinned"))
         if row["status"] != "ok":
             raise ValueError(row.get("reason", "fit unavailable"))
-        fetch({"status": "ok", "checkpoint": checkpoint(row, action["identity"])}, Path(action["root"]), out)
+        fetch({"status": "ok", "checkpoint": checkpoint(row, action["identity"])}, action["weights"], out)
         return
     if stage == "test_input":
         selection = read(action["selected"])
@@ -93,7 +93,7 @@ def dispatch(action, out):
         if result["status"] != "ok":
             raise ValueError("selection incomplete")
         chosen = result["winners"][str(action["seed"])]
-        fetch({"status": "ok", "checkpoint": chosen, "selection": key(selection)}, Path(action["root"]), out)
+        fetch({"status": "ok", "checkpoint": chosen, "selection": key(selection)}, action["weights"], out)
         return
     if stage == "select":
         result = select(action["study"], records)

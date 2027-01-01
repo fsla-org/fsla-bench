@@ -203,9 +203,11 @@
   "moduleExtensions": {
     "//bazel:private/groups.bzl%groups": {
       "general": {
-        "bzlTransitiveDigest": "ary6n9gn5Q7xpUe9qUqJD7N/T9tZxJoephmGw39rPaU=",
+        "bzlTransitiveDigest": "n8ropJ44OSME/cS4Ya8ACq4TEpASAH24myuNMQ/PQZQ=",
         "usagesDigest": "tUSgEhmRc0ScAuCHWAaeXqlYjkVeOeWv+vQaNnhkcIw=",
-        "recordedInputs": [],
+        "recordedInputs": [
+          "FILE:@@//train/pins.json 83ac23da9f0bb7a9c5384f79cec19ff7b1b97f15aa8990389de5c7c047568ec0"
+        ],
         "generatedRepoSpecs": {
           "bench_groups": {
             "repoRuleId": "@@//bazel:private/groups.bzl%_groups_repo",

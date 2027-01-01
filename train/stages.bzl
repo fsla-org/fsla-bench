@@ -1,8 +1,8 @@
 """One label per fit, held-out observation, selection and table. Pinned readers have no edges to producers."""
 load("@bench_env//:flags.bzl", "VENV")
-load("@bench_groups//:groups.bzl", "DRAW", "LEARNING", "PINS")
-load("@fsla_devtools//bazel:defs.bzl", "cell", "device_routing", "device_session", "store_routing", "store_samples", "timing_entry")
-load("//bazel:defs.bzl", "artifact_import", "descriptor", "device_step", "evidence", "host_step", "timing_bundle", "training_data")
+load("@bench_groups//:groups.bzl", "DRAW", "LEARNING", "PINS", "WEIGHTS")
+load("@fsla_devtools//bazel:defs.bzl", "cell", "device_routing", "device_session", "store_samples", "timing_entry")
+load("//bazel:defs.bzl", "descriptor", "device_step", "evidence", "host_step", "timing_bundle", "training_data")
 
 load("//measure:policy.bzl", "ACTIONS", "PROCESSES", "REPS", "ROUNDS", "TIMING_NEEDS")
 
@@ -88,7 +88,14 @@ def _publish(name, source, visibility):
         tags = _MANUAL,
         **_HOST
     )
-    store_samples(name = name, samples = [":" + name + ".sample"], venv = VENV, tags = ["training"], visibility = visibility)
+    store_samples(
+        name = name,
+        samples = [":" + name + ".sample"],
+        release = name.startswith("fit."),
+        venv = VENV,
+        tags = ["training"],
+        visibility = visibility,
+    )
 
 def _fit_impl(name, visibility, chunk_epochs, timeout_s):
     if chunk_epochs < 1 or timeout_s < 1:
@@ -110,16 +117,25 @@ fit = macro(implementation = _fit_impl, attrs = {
     "timeout_s": attr.int(mandatory = True, configurable = False),
 })
 
+def _weights(target):
+    return "@bench_groups//:" + target if target in WEIGHTS["assets"] else None
+
+def _winner(study, fields):
+    key = study + "." + fields["config"] + "." + str(fields["seed"])
+    return _weights(WEIGHTS["selected"].get(key))
+
 def _validate_impl(name, visibility):
     for case, desc in LEARNING["validations"].items():
         label = name + "." + case
         spec = _RUNS[desc["run"]]
         target = "fit." + desc["run"]
-        artifact_import(
+        evidence(
             name = label + ".input",
             spec = json.encode(dict(stage = "validation_input", target = target, identity = desc["identity"])),
             records = _records([target]),
-            **(store_routing({"tags": ["training"]}) | _HOST)
+            weights = _weights(target),
+            tags = _MANUAL,
+            **_HOST
         )
         _worker(label + ".observation", dict(stage = "validate", spec = spec, split = desc["split"], window = desc["window"]),
                 spec, ":" + label + ".input")
@@ -162,11 +178,13 @@ def _observe_impl(name, visibility):
     for study, desc in _STUDIES.items():
         for case, fields in desc["cases"].items():
             label = name + "." + study + "." + case
-            artifact_import(
+            evidence(
                 name = label + ".input",
                 spec = json.encode(dict(stage = "test_input", config = fields["config"], seed = fields["seed"])),
                 selected = ":select." + study,
-                **(store_routing({"tags": ["training"]}) | _HOST)
+                weights = _winner(study, fields),
+                tags = _MANUAL,
+                **_HOST
             )
             spec = fields["options"].values()[0]
             _worker(label + ".observation", dict(fields, stage = name), spec, ":" + label + ".input")
@@ -192,11 +210,13 @@ def _learned_impl(name, visibility):
                 tags = _MANUAL,
                 **_HOST
             )
-            artifact_import(
+            evidence(
                 name = label + ".checkpoint",
                 selected = ":" + label + ".reference",
                 spec = json.encode(dict(stage = "replay_checkpoint")),
-                **(store_routing({"tags": ["training"]}) | _HOST)
+                weights = _winner(study, fields),
+                tags = _MANUAL,
+                **_HOST
             )
             _worker(label + ".operand", dict(fields, stage = "replay"), spec, ":" + label + ".checkpoint")
             modules = ["learned", "loop", "checkpoint", "model"]

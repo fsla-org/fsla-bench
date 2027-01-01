@@ -6,6 +6,7 @@ from fractions import Fraction
 from pathlib import Path
 from statistics import mean, pstdev
 
+from fsla_devtools.results import artifacts
 from fsla_devtools.results.store import FORMAT
 from fsla_devtools.results.store import key as store_key
 
@@ -65,6 +66,10 @@ def read_record(name, run, record, output):
             or not re.fullmatch("[0-9a-f]{64}", native["digest"])
         ):
             raise ValueError("invalid candidate identity")
+    if row["stage"] == "fit" and row["status"] == "ok":
+        remote = head["artifacts"]["weights.pt"]
+        if not isinstance(remote["asset_id"], int) or remote != dict(row["artifact"], asset_id=remote["asset_id"]):
+            raise ValueError("wrong release asset")
     stamp = head["provenance"]["checkouts"]["bench"]
     if stamp["diff_sha256"] or not re.fullmatch("[a-f0-9]{40}", stamp["git_sha"]):
         raise ValueError("uncommitted evidence")
@@ -88,7 +93,7 @@ def checkpoint(receipt, identity):
         or key(spec) != identity
         or not complete(spec["recipe"], receipt["step"], receipt["epochs"])
         or not re.fullmatch("[a-f0-9]{64}", a["sha256"])
-        or a["locator"] != "sha256/" + a["sha256"]
+        or a["url"] != artifacts.url(a["sha256"])
         or a["bytes"] <= 0
     ):
         raise ValueError("wrong fit or checkpoint")
@@ -223,3 +228,17 @@ def report(study, selection, records, name):
         "groups": groups,
         "comparisons": comparisons,
     }
+
+
+def pinned_weights(learning, pins):
+    """Resolve Bazel file dependencies using exactly the same validation decision as the report."""
+    records = {name: read_record(name, **pin) for name, pin in pins.items()}
+    fits = {row["fit"]: name for name, row in records.items() if row["status"] == "ok" and row["stage"] == "fit"}
+    assets = {name: records[name]["artifact"] for name in fits.values()}
+    selected = {}
+    for study, spec in learning["studies"].items():
+        for config, decision in select(spec, records)["configs"].items():
+            if decision["status"] == "ok":
+                for seed, winner in decision["winners"].items():
+                    selected[f"{study}.{config}.{seed}"] = fits[winner["fit"]]
+    return {"assets": assets, "selected": selected}

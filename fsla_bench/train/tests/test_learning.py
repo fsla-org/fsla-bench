@@ -110,25 +110,34 @@ def test_end_to_end(tmp_path):
     run = next(iter(study["roster"].values()))["run"]
     stamp = tmp_path / "stamp"
     stamp.write_text("STABLE_GIT_COMMIT " + "a" * 40 + "\nSTABLE_GIT_DIFF_SHA256 \n")
-    records = {}
+    records, pins, remote = {}, {}, {}
     store = tmp_path / "records"
+
+    def publish(path, descriptor):
+        remote[descriptor["url"]] = path.read_bytes()
+        return dict(descriptor, asset_id=123)
+
     import shutil
 
     def record(target, path):
         sample = tmp_path / (target + ".sample")
         host.publish(path, sample, target, stamp)
-        receipt = store_step.store(sample, store, "unused")
+        receipt = store_step.store(sample, store, "unused", publisher=publish)
         shutil.rmtree(sample)
         shutil.rmtree(path)
         root = store / label_path(receipt["label"])
         uid = receipt["run"]
-        records[target] = evidence.read_record(target, uid, root / (uid + ".json"), root / uid / "output.json")
+        pins[target] = {"run": uid, "record": root / (uid + ".json"), "output": root / uid / "output.json"}
+        records[target] = evidence.read_record(target, **pins[target])
 
     ck.measure(spec, "fit", mqar, {"start": 0, "end": 4}, {}, tmp_path / "first")
     ck.measure(spec, "fit", mqar, {"start": 4, "end": 8}, {}, tmp_path / "last", tmp_path / "first")
     record("fit." + run, tmp_path / "last")
     ref = evidence.checkpoint(records["fit." + run], key(spec))
-    host.fetch({"status": "ok", "checkpoint": ref}, tmp_path / "artifacts", tmp_path / "validate")
+    weights = tmp_path / "download.pt"
+    weights.write_bytes(remote[ref["artifact"]["url"]])
+    assert not list(store.rglob("*.pt"))
+    host.fetch({"status": "ok", "checkpoint": ref}, weights, tmp_path / "validate")
     ck.measure(
         spec,
         "validate",
@@ -142,8 +151,11 @@ def test_end_to_end(tmp_path):
     frozen = evidence.select(study, records)
     winner = frozen["configs"]["cpu-reference"]["winners"]["7"]
     assert winner == ref
+    resolved = evidence.pinned_weights({"studies": {"smoke": study}}, pins)
+    assert resolved["selected"] == {"smoke.cpu-reference.7": "fit." + run}
+    assert resolved["assets"]["fit." + run] == winner["artifact"]
     host.fetch(
-        {"status": "ok", "checkpoint": winner, "selection": key(frozen)}, tmp_path / "artifacts", tmp_path / "evaluate"
+        {"status": "ok", "checkpoint": winner, "selection": key(frozen)}, weights, tmp_path / "evaluate"
     )
     extra = Split("test", 517, 5, 2, 24, 3, 32)
     expanded = matrix(additional_tests={"smoke": {"long": extra}})
@@ -155,7 +167,7 @@ def test_end_to_end(tmp_path):
         ck.measure(spec, "evaluate", mqar, action, {}, tmp_path / "held", tmp_path / "evaluate")
         record("evaluate.smoke.cpu-reference.7." + name, tmp_path / "held")
     assert frozen == evidence.select(study, records)
-    shutil.rmtree(tmp_path / "artifacts")
+    weights.unlink()
     table = evidence.report(study, frozen, records, "smoke")
     assert len(table["groups"]) == 2
     assert all(g["scores"]["all"] is not None for g in table["groups"])
@@ -173,7 +185,9 @@ def test_selection_requires_every_seed_and_every_rate():
     study = matrix_["studies"]["capacity"]
     records = {}
 
-    descriptor = {"sha256": "a" * 64, "locator": "sha256/" + "a" * 64, "bytes": 1234}
+    from fsla_devtools.results import artifacts
+
+    descriptor = {"sha256": "a" * 64, "url": artifacts.url("a" * 64), "bytes": 1234}
     for identity, slot in study["roster"].items():
         spec = matrix_["runs"][slot["run"]]
         fit = {
@@ -236,7 +250,7 @@ def test_selection_requires_every_seed_and_every_rate():
 def test_learned_layer_replay(tmp_path):
     import json
 
-    from fsla_devtools.results import artifacts, store_step
+    from fsla_devtools.results import store_step
 
     from fsla_bench.train import checkpoint, host, learned
     from fsla_bench.train.identity import key
@@ -262,10 +276,9 @@ def test_learned_layer_replay(tmp_path):
     host.publish(observation, sample, "routing.smoke.cpu-reference.7.standard", stamp)
     assert not store_step.read(sample).get("artifacts")
     assert "operand" not in json.loads((sample / "result.json").read_bytes())
-    root = tmp_path / "artifacts"
-    artifacts.publish(root, weights, ref["artifact"])
     imported = tmp_path / "import"
-    host.dispatch({"stage": "replay_checkpoint", "root": str(root), "selected": str(sample / "result.json")}, imported)
+    inputs = {"stage": "replay_checkpoint", "weights": str(weights), "selected": str(sample / "result.json")}
+    host.dispatch(inputs, imported)
     weights.unlink()
     weights = imported / "weights.pt"
     record = host.read(imported / "record.json")

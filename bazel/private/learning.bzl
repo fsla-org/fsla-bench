@@ -1,5 +1,5 @@
 """A sequential update or observation, a pinned host transformation, and a local digest import."""
-load("@fsla_devtools//bazel:defs.bzl", "DEVICE", "DEVICE_EXEC_GROUPS", "STORE_ATTRS", "STORE_EXEC_GROUPS", "VENV_ATTR", "device_backend", "environment")
+load("@fsla_devtools//bazel:defs.bzl", "DEVICE", "DEVICE_EXEC_GROUPS", "VENV_ATTR", "device_backend", "environment")
 
 Product = provider(doc = "A verified input or measured product.", fields = {"directory": "the stage's directory"})
 Selection = provider(doc = "A frozen decision derived on the host.", fields = {"file": "selection JSON"})
@@ -139,10 +139,9 @@ def _host(ctx):
         files.append(f)
         pins.setdefault(name, {"run": run, "output": None})[kind] = f.path
     spec["pins"] = pins
-    local = stage in ("validation_input", "test_input", "replay_checkpoint")
-    if local:
-        spec["root"] = "/var/tmp/fsla-results/artifacts"
-        files += ctx.files._results_store
+    if ctx.file.weights:
+        files.append(ctx.file.weights)
+        spec["weights"] = ctx.file.weights.path
     request = _request(ctx, spec)
     ctx.actions.run(
         executable = env.tool,
@@ -150,8 +149,7 @@ def _host(ctx):
         arguments = ["-m", ctx.attr.worker, request.path, out.path],
         outputs = [out],
         env = {"PYTHONPATH": ".", "PYTHONDONTWRITEBYTECODE": "1", "CUDA_VISIBLE_DEVICES": ""},
-        exec_group = "store" if local else None,
-        mnemonic = "ResultsStore" if local else "TrainingEvidence",
+        mnemonic = "TrainingEvidence",
         progress_message = "Resolving %{label}",
     )
     providers = [DefaultInfo(files = depset([out]))]
@@ -166,13 +164,13 @@ _HOST = {
     "worker": attr.string(mandatory = True),
     "spec": attr.string(mandatory = True),
     "before": attr.label(providers = [Product]),
+    "weights": attr.label(allow_single_file = True),
     "selected": attr.label(providers = [Selection]),
     "records": attr.label_keyed_string_dict(allow_files = True),
     "sources": attr.label_list(allow_files = True),
 }
 
 evidence = rule(implementation = _host, attrs = _HOST)
-artifact_import = rule(implementation = _host, attrs = _HOST | STORE_ATTRS, exec_groups = STORE_EXEC_GROUPS)
 
 def _descriptor(ctx):
     out = ctx.actions.declare_file(ctx.label.name + ".json")
