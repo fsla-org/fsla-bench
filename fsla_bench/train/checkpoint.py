@@ -87,7 +87,6 @@ def chunk(spec, task, start, end, out, execution, prior=None):
             return metadata
         previous = load(prior / "resume.pt", metadata["resume"])
         attempt = metadata["attempt"]
-    before = {n: p.detach().clone() for n, p in model.mixer.named_parameters()}
     record = {
         "schema": "training-result/v1",
         "stage": "fit",
@@ -97,8 +96,10 @@ def chunk(spec, task, start, end, out, execution, prior=None):
         "execution": execution,
         "inventory": model.inventory,
     }
-    state = loop.fit(model, task, spec, device, start, end, previous, provenance=execution)
-    changed = [n for n, p in model.mixer.named_parameters() if not torch.equal(before[n], p)]
+    state = loop.fit(
+        model, task, spec, device, start, end, previous, provenance=execution, tracked=model.mixer.named_parameters()
+    )
+    changed = state.pop("changed")
     if not changed or not all(torch.isfinite(p).all() for p in model.parameters()):
         raise FloatingPointError("mixer unchanged or nonfinite model")
     record.update(status="ok", step=end, history=state["history"], changed=changed)

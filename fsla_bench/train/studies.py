@@ -95,45 +95,30 @@ def model(method, width, heads, dv, route=None):
     if (
         any(type(v) is not int for v in (width, heads, dv))
         or min(width, heads, dv) < 1
-        or method not in ("attention", "linear", "fsla")
+        or method not in ("cpu-reference", "fa4", "fla", "fsla")
     ):
         raise ValueError("invalid projection geometry or method")
     mixer = {"method": method, "heads": heads, "dv": dv, "dtype": "bf16"}
     if method == "fsla":
         if not route or route["type"] != "Routing" or not route["read"] or not route["widths"]:
             raise ValueError("missing routing")
-        widths = route["widths"]
-        if (
-            any(type(w) is not int or w < 2 for w in widths)
-            or type(route["bias"]) is not bool
-            or any(
-                t["type"] != "RoutingTerm" or len(t["levels"]) != len(widths) or type(t["gain"]) is not bool
-                for t in [route["write"], *route["read"]]
-            )
-        ):
-            raise ValueError("invalid routing dimensions or gain")
-        for side, term in enumerate([route["write"], *route["read"]]):
-            for op in term["levels"]:
-                if (
-                    op["type"] == "SoftmaxActivation"
-                    or (side and op["type"] == "tied")
-                    or (op["type"] == "EntmaxActivation" and 1 < op["alpha"] <= 2)
-                ):
-                    continue
-                raise ValueError("invalid activation")
-        mixer.update(routing=route, slots=math.prod(widths))
+        mixer.update(routing=route, slots=math.prod(route["widths"]), implementation="fsla.FSLA")
     elif route is not None:
         raise ValueError("routing belongs to FSLA")
     else:
         mixer.update(
             dk=dv,
             bias=False,
-            implementation="torch-sdpa" if method == "attention" else "elu-prefix",
+            implementation={
+                "cpu-reference": "cpu-causal-softmax",
+                "fa4": "flash_attn.cute.interface.flash_attn_func",
+                "fla": "fla.layers.LinearAttention",
+            }[method],
             causal=True,
             dropout=0.0,
         )
-        if method == "linear":
-            mixer.update(normalize=True, epsilon=1e-6, chunk=128)
+        if method == "fla":
+            mixer.update(normalize=True, feature_map="elu+1", mode="chunk")
     return {
         "width": width,
         "backbone": "zoology-prenorm/v1",
@@ -196,8 +181,8 @@ def matrix():
         }
 
     smoke = Split("train", 101, 4, 2, 16, 2, 32)
-    study("smoke", {"attention": model("attention", 16, 2, 8)}, smoke, [7], [0.01], 8, 8, "cpu")
-    controls = {m: model(m, 128, 4, 64) for m in ("attention", "linear")}
+    study("smoke", {"cpu-reference": model("cpu-reference", 16, 2, 8)}, smoke, [7], [0.01], 8, 8, "cpu")
+    controls = {m: model(m, 128, 4, 64) for m in ("fa4", "fla")}
     variants = {
         f"{'dense' if dense else 'alt'}-{w}-g{g}": model("fsla", 128, 4, 64, routing([w] * 4, g, dense))
         for w, g, dense in product((8, 16), (1, 4), (True, False))

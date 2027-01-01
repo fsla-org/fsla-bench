@@ -6,13 +6,13 @@ from dataclasses import asdict
 from pathlib import Path
 
 import torch
-from torch.nn import functional as F
 
 from fsla_bench.measure.tests.linear_reference import errors, screen
 
 from .checkpoint import load, save
 from .identity import key
-from .model import sequence
+from .loop import restore
+from .model import output, sequence
 
 
 def digest(x):
@@ -35,13 +35,12 @@ def histogram(rows, side, terms, level, offset=0):
     ]
 
 
-def native_reference(mixer, x, rows, shape):
+def native_reference(layer, x, rows, shape):
     from fsla.execution.prefill import block_weights
     from fsla.ops.constants import READOUT_EPS
     from fsla.ops.produce import produce_prefill
     from fsla.routing.composition import compose
 
-    layer = mixer.layer
     r = layer.routing
     weights = layer._weights(x)
     wide = x.double()
@@ -72,22 +71,19 @@ def native_reference(mixer, x, rows, shape):
     return result, {"structural_fp64": structural, "encoded": encoded, "executed_work": None}
 
 
-def reference(mixer, x, rows):
-    p = mixer.spec
-    q, k, v = (
-        F
-        .linear(x.double(), mixer.qkv.weight.double())
-        .unflatten(-1, (p["heads"], -1))
-        .transpose(1, 2)
-        .split((p["dk"], p["dk"], p["dv"]), -1)
-    )
-    future = torch.arange(x.size(1), device=x.device) > rows[:, None]
-    if p["method"] == "attention":
-        weights = (q[:, :, rows] @ k.transpose(-1, -2) / p["dk"] ** 0.5).masked_fill(future, -torch.inf).softmax(-1)
+def reference(mixer, spec, x, rows):
+    from fsla_bench.measure.tests.layer_reference import equations
+
+    h, k, v = spec["heads"], spec["dk"], spec["dv"]
+    method = spec["method"]
+    if method == "cpu-reference":
+        packed = mixer.qkv.weight.unflatten(0, (h, 3, v)).transpose(0, 1).flatten(0, 2).T
+        weights = {"qkv": packed, "out": mixer.out.weight}
+        method = "fa4"
     else:
-        weights = ((F.elu(q[:, :, rows]) + 1) @ (F.elu(k) + 1).transpose(-1, -2)).masked_fill(future, 0)
-        weights = weights / weights.sum(-1, keepdim=True).clamp_min(p["epsilon"])
-    return (weights @ v).transpose(1, 2).flatten(2) @ mixer.out.weight.double().T
+        weights = dict(mixer.named_parameters())
+    plan = {"heads": h, "kv_heads": h, "d_v": v, "d_k": k, "method": method}
+    return equations(plan, x.double(), {n: w.double() for n, w in weights.items()}, rows.tolist())
 
 
 @torch.no_grad()
@@ -97,10 +93,10 @@ def observe(model, task, split, device, out, checkpoint):
     captured = []
 
     def capture(module, args, result):
-        captured.append((args[0].clone(), result.clone()))
+        captured.append((args[0].clone(), output(result).clone()))
 
     hook = model.mixer.register_forward_hook(capture)
-    native = hasattr(model.mixer, "layer")
+    native = model.spec["method"] == "fsla"
     if native:
         from fsla.execution.prefill import _observe_execution
     try:
@@ -109,20 +105,21 @@ def observe(model, task, split, device, out, checkpoint):
     finally:
         hook.remove()
     ((hidden, expected),) = captured
-    torch.testing.assert_close(model.mixer(hidden), expected, rtol=0, atol=0)
+    torch.testing.assert_close(output(model.mixer(hidden)), expected, rtol=0, atol=0)
     rows = torch.where((y != -100).any(0))[0]
     if native:
         ((_, strategy, shape),) = plans
         plan = {"strategy": type(strategy).__name__, "parameters": asdict(strategy), "shape": asdict(shape)}
         wide, support = native_reference(model.mixer, hidden, rows, shape)
     else:
-        plan = model.mixer.spec
-        wide = reference(model.mixer, hidden, rows)
+        plan = model.spec
+        wide = reference(model.mixer, model.spec, hidden, rows)
         support = None
     validation = screen({"output": errors(expected[:, rows], wide)})
     validation.update(rows=rows.tolist(), boundary="isolated layer", oracle="fp64")
     identity = {
         "layer": 1,
+        "mixer": model.spec,
         "examples": list(range(len(x))),
         "shape": list(hidden.shape),
         "precision": str(hidden.dtype),
@@ -157,6 +154,8 @@ def prepare(path, record, model, device):
         or payload["identity"] != identity
         or identity["weights"] != record["checkpoint"]["artifact"]["sha256"]
         or identity["split"] != key(record["split"])
+        or identity["code"] != record["checkpoint"]["execution"]["code"]
+        or identity["mixer"] != model["blocks"][1]
         or identity["layer"] != 1
         or record["validation"]["status"] != "passed"
     ):
@@ -171,11 +170,11 @@ def prepare(path, record, model, device):
     ):
         raise ValueError("operand bytes differ")
     mixer = sequence(model["width"], model["blocks"][1]).eval().to(device)
-    mixer.load_state_dict(payload["state"], strict=True)
+    restore(mixer, payload["state"])
 
     @torch.no_grad()
     def launch():
-        return mixer(hidden)
+        return output(mixer(hidden))
 
     torch.testing.assert_close(launch(), expected, rtol=0, atol=0)
     return launch
@@ -190,8 +189,15 @@ def timed(cell, params):
     record = json.loads(Path("observation.json").read_text())
     if cell["case"] != record["source"]["target"] or params["run"] != record["attempt"]:
         raise ValueError("timing cell differs from the pinned observation")
-    if params["native"]:
-        sys.path.insert(0, str(Path(params["native"]).absolute()))
+    native = record["model"]["blocks"][1]["method"] == "fsla"
+    if native != bool(params["native"]):
+        raise ValueError("learned layer and candidate binding differ")
+    if native:
+        root = Path(params["native"]).absolute()
+        manifest = json.loads((root / "measure/bundle.bundle.json").read_bytes())
+        if manifest["digest"] != record["execution"]["candidate"]["digest"]:
+            raise ValueError("learned layer and observed candidate differ")
+        sys.path.insert(0, str(root))
     launch = prepare(Path("input.pt"), record, record["model"], "cuda")
     return Timed(
         launch=launch,
@@ -201,6 +207,7 @@ def timed(cell, params):
             "checkpoint": record["checkpoint"]["artifact"],
             "source": record["source"],
             "method": record["model"]["blocks"][1],
+            "plan": record["plan"],
             "validation": record["validation"],
             "boundary": "isolated layer",
         },

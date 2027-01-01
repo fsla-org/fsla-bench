@@ -14,7 +14,7 @@ checkpoint and scores two held-out lengths. It reproduces the report after remov
 
 ```bash
 bazel test --nogpu_work //fsla_bench/train/tests:test_learning
-bazel build --nogpu_work //train:fit.attention-97ad2a3fa826f4b2.step8
+bazel build --nogpu_work //train:fit.cpu-reference-93378f1f5a003555.step8
 bazel build --nogpu_work //train:report.smoke
 ```
 
@@ -24,11 +24,29 @@ in `fsla_bench/train/studies.py`. The shared groups extension expands them on th
 List exact labels with `bazel query '//train:all'`. Only a concrete measurement label stores evidence.
 A GPU run requires explicit device enablement and a candidate checkout for FSLA.
 
+## Layer ownership
+
+The CPU fixture runs a small causal softmax reference. Only the smoke study selects it.
+On device, the same trainable modules run inside the MQAR backbone and at the synthetic
+layer boundaries. FSLA uses the candidate's `fsla.FSLA` and its `Routing.from_dict()`.
+The stored declaration must equal `Routing.to_dict()` including all resolved gains.
+The standard-library graph generator declares the values. The candidate owns their validation.
+
+`fsla_bench/layers.py` supplies packed causal FA4 through CuTe and normalized FLA
+through `LinearAttention` with ELU+1 features, identity output normalization and four
+projections. Each workload supplies the initial weights. A fit owns its optimizer, a
+synthetic run supplies named random draws and a learned run loads the selected weights.
+Learned timing reuses the full layer on the captured BF16 hidden states. It excludes
+the surrounding residual path, token readout and optimizer. FA4 and FLA share the
+synthetic FP64 equations on labeled rows. Record the implementation, plan, checkpoint
+digest and producing code with the operand and check them before reporting costs.
+
 ## Collection
 
-1. Build the chosen fit labels, for example `//train:fit.attention-97ad2a3fa826f4b2`. The final step
+1. Build the chosen fit labels, for example `//train:fit.cpu-reference-93378f1f5a003555`. The final step
    exports portable weights. Earlier outputs include private optimizer, FP32 master, sampler and
-   RNG state. All chunks stop at update boundaries. A cache hit has the same attempt ID.
+   RNG state. All chunks stop at update boundaries. A resumed chunk must change at least
+   one mixer parameter from the restored checkpoint. A cache hit has the same attempt ID.
 2. Pin the results archive in MODULE.bazel with the training_data tag. In train/pins.json add each
    selected label without the package prefix under records with a run field naming the exact receipt
    run. An envelope with no output also takes an error flag set to true. The checkout's sibling
@@ -45,8 +63,7 @@ A GPU run requires explicit device enablement and a candidate checkout for FSLA.
    same routing observation. The isolated layer includes output projection. Its input and expected
    output are the tensors seen inside the original model. The numerical screen covers labeled rows.
    Structural support in FP64 and encoded routing support are separate diagnostics. Neither counts
-   GPU instructions. The softmax control uses PyTorch SDPA and the linear control uses a normalized
-   causal ELU feature map. These labels measure the actual small model.
+   GPU instructions. These labels measure the actual small model.
 6. Pin cost sessions and rebuild the report. Report outputs preserve each seed, query counts, mean
    and population standard deviation. An empty slice has no accuracy. A cost comparison requires
    matching workload, validation, machine and implementation evidence. No quality threshold or

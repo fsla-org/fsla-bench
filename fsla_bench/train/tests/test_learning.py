@@ -1,4 +1,4 @@
-"""Exercise fit, interruption and independent held-out scoring with real attention."""
+"""Exercise fit, interruption and independent held-out scoring with the CPU reference."""
 
 import copy
 
@@ -61,12 +61,8 @@ def test_other_task():
     assert end["history"][-1]["labels"] == 4
 
 
-@pytest.mark.parametrize("method", ["attention", "linear"])
-def test_label_projection_and_causality(method):
-    from fsla_bench.train.studies import model
-
-    spec, _, _ = small()
-    layer = Backbone(model(method, 16, 2, 8), 32)
+def test_label_projection_and_causality():
+    spec, _, layer = small()
     inputs, labels = mqar.data(spec["train"])
     mask = labels != -100
     full = layer(inputs)
@@ -137,7 +133,7 @@ def test_end_to_end(tmp_path):
     )
     record("validate." + run + ".standard", tmp_path / "counts")
     frozen = evidence.select(study, records)
-    winner = frozen["configs"]["attention"]["winners"]["7"]
+    winner = frozen["configs"]["cpu-reference"]["winners"]["7"]
     assert winner == ref
     host.fetch(
         {"status": "ok", "checkpoint": winner, "selection": key(frozen)}, tmp_path / "artifacts", tmp_path / "evaluate"
@@ -146,14 +142,14 @@ def test_end_to_end(tmp_path):
         split = dict(study["tests"]["standard"], length=length, seed=1000 + length)
         study["tests"][name] = split
         ck.measure(spec, "evaluate", mqar, {"split": split, "window": 8}, {}, tmp_path / "held", tmp_path / "evaluate")
-        record("evaluate.smoke.attention.7." + name, tmp_path / "held")
+        record("evaluate.smoke.cpu-reference.7." + name, tmp_path / "held")
     assert frozen == evidence.select(study, records)
     shutil.rmtree(tmp_path / "artifacts")
     table = evidence.report(study, frozen, records, "smoke")
     assert len(table["groups"]) == 2
     assert all(g["scores"]["all"] is not None for g in table["groups"])
     assert table == evidence.report(study, frozen, records, "smoke")
-    records["evaluate.smoke.attention.7.standard"]["checkpoint"]["artifact"]["sha256"] = "0" * 64
+    records["evaluate.smoke.cpu-reference.7.standard"]["checkpoint"]["artifact"]["sha256"] = "0" * 64
     with pytest.raises(ValueError, match="checkpoint"):
         evidence.report(study, frozen, records, "smoke")
 
@@ -208,16 +204,16 @@ def test_selection_requires_every_seed_and_every_rate():
         }
     selected = evidence.select(study, records)["configs"]
     assert all(r["rate"] == min(study["rates"]) and len(r["winners"]) == 3 for r in selected.values())
-    case = next(k for k in records if k.startswith("validate.attention-"))
+    case = next(k for k in records if k.startswith("validate.fa4-"))
     previous = records.pop(case)
-    assert evidence.select(study, records)["configs"]["attention"]["status"] == "incomplete"
+    assert evidence.select(study, records)["configs"]["fa4"]["status"] == "incomplete"
     records[case] = {"status": "failed", "attempt": "second", "reason": "nonfinite gradient"}
     incomplete = evidence.select(study, records)
     table = evidence.report(study, incomplete, records, "capacity")
     assert table["comparisons"] and all(pair["reason"] for pair in table["comparisons"])
     partial = incomplete["configs"]
-    assert partial["attention"]["status"] == "incomplete" and partial["linear"]["status"] == "ok"
-    assert any(x["reason"] == "nonfinite gradient" for x in partial["attention"]["attempts"])
+    assert partial["fa4"]["status"] == "incomplete" and partial["fla"]["status"] == "ok"
+    assert any(x["reason"] == "nonfinite gradient" for x in partial["fa4"]["attempts"])
     records[case] = previous
     previous["counts"]["cross"]["total"] = 1
     with pytest.raises(ValueError, match="joint"):
@@ -238,6 +234,10 @@ def test_learned_layer_replay(tmp_path):
     launch = learned.prepare(tmp_path / "input.pt", record, spec["model"], "cpu")
     assert learned.digest(launch()) == result["workload"]["output_digest"]
     assert result["workload"]["split"] == key(split)
+    other = copy.deepcopy(spec["model"])
+    other["blocks"][1]["implementation"] = "other"
+    with pytest.raises(ValueError, match="artifact"):
+        learned.prepare(tmp_path / "input.pt", record, other, "cpu")
     record["workload"]["input_digest"] = "c" * 64
     with pytest.raises(ValueError):
         learned.prepare(tmp_path / "input.pt", record, spec["model"], "cpu")
@@ -255,3 +255,51 @@ def test_fit_identity_is_independent_of_names_and_rejects_collisions():
         register({label: {"train": "other"}}, {}, "first", spec)
     with pytest.raises(ValueError):
         Split("test", 1, 4, 2, 17, 2, 32)
+
+
+def test_resumed_chunk_must_change_restored_mixer(tmp_path, monkeypatch):
+    from fsla_bench.train.checkpoint import measure
+
+    spec, _, _ = small()
+    prior = tmp_path / "first"
+    first = measure(spec, "fit", mqar, {"start": 0, "end": 4}, {}, prior)
+    assert first["status"] == "ok"
+    monkeypatch.setattr(torch.optim.AdamW, "step", lambda self: None)
+    final = tmp_path / "final"
+    result = measure(spec, "fit", mqar, {"start": 4, "end": spec["recipe"]["updates"]}, {}, final, prior)
+    assert result["status"] == "failed" and "unchanged" in result["reason"]
+    assert not (final / "weights.pt").exists()
+
+
+def test_learned_cost_matches_the_selected_layer_and_observed_plan():
+    from fsla_bench.train.cost import joined
+    from fsla_bench.train.identity import key
+
+    spec, study, model = small()
+    split, window = study["tests"]["standard"], study["window"]
+    winner = {"fit": key(spec), "artifact": {"sha256": "a" * 64}, "inventory": model.inventory}
+    route = {
+        "status": "ok",
+        "stage": "routing",
+        "split": split,
+        "window": window,
+        "fit": winner["fit"],
+        "attempt": "observation",
+        "checkpoint": winner,
+        "selection": "decision",
+        "source": {"run": "observation"},
+        "execution": {},
+        "observation": key(["routing", winner["artifact"], {}, split, window]),
+        "validation": {"status": "passed"},
+        "workload": {"mixer": model.spec},
+        "plan": model.spec,
+    }
+    built = {k: route[k] for k in ("selection", "source", "validation", "workload", "plan")}
+    built.update(method=model.spec, checkpoint=winner["artifact"], boundary="isolated layer")
+    timing = {"status": "ok", "built": built, "observation": route["attempt"]}
+    records = {"routing.example": route, "learned_session.example": timing}
+    assert joined(records, "example", winner, split, window, "decision")["timing"] == timing
+    for field in ("plan", "method", "checkpoint", "workload"):
+        records["learned_session.example"] = dict(timing, built=dict(built, **{field: {}}))
+        with pytest.raises(ValueError, match="unmatched"):
+            joined(records, "example", winner, split, window, "decision")

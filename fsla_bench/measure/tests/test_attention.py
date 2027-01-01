@@ -159,7 +159,7 @@ def test_projection_weights_and_inputs_are_independent_of_cache_size(monkeypatch
 
 
 def test_packed_projection_writes_only_the_new_slot_for_each_batch():
-    from fsla_bench.measure.attention import _project_packed
+    from fsla_bench.layers import project_packed
 
     generator = torch.Generator().manual_seed(31)
     b, heads, kv_heads, dv = 3, 8, 2, 16
@@ -167,7 +167,7 @@ def test_packed_projection_writes_only_the_new_slot_for_each_batch():
     prefix = cache[:, :, :, :-1].clone()
     x = torch.randn(b, 1, 64, generator=generator)
     w = torch.randn(64, (heads + 2 * kv_heads) * dv, generator=generator)
-    q = _project_packed(x, w, cache[:, :, :, -1:], heads, kv_heads, dv)
+    q = project_packed(x, w, cache[:, :, :, -1:], heads, kv_heads, dv)
     query, key, value = (x @ w).split((heads * dv, kv_heads * dv, kv_heads * dv), -1)
     assert torch.equal(q, query.reshape(b, heads, 1, dv))
     assert torch.equal(cache[0, :, :, -1], key.reshape(b, kv_heads, dv))
@@ -183,7 +183,7 @@ def test_projected_native_decode_compiles_only_the_packed_producer(monkeypatch):
     calls = []
 
     def compile_producer(fn, **options):
-        assert fn is attention._project_packed
+        assert fn is attention.project_packed
         assert options == {"fullgraph": True, "dynamic": False, "mode": "max-autotune-no-cudagraphs"}
         calls.append("compile")
 
@@ -220,14 +220,15 @@ def test_projected_native_decode_compiles_only_the_packed_producer(monkeypatch):
 
 
 def test_rounding_differences_remain_visible_after_checking_the_cache():
-    from fsla_bench.measure.attention import _check_decode, _project_packed
+    from fsla_bench.layers import project_packed
+    from fsla_bench.measure.attention import _check_decode
 
     cache = torch.zeros(2, 1, 1, 3, 2, dtype=torch.bfloat16)
     x = torch.ones(1, 1, 2, dtype=torch.bfloat16)
     w = torch.ones(2, 6, dtype=torch.bfloat16)
 
     def produce():
-        return _project_packed(x, w, cache[:, :, :, -1:], 1, 1, 2) + 0.015625
+        return project_packed(x, w, cache[:, :, :, -1:], 1, 1, 2) + 0.015625
 
     checks = _check_decode(produce, lambda q: q - 2, cache, x, w, 1, 1, 2)
     assert not checks["output_close"]

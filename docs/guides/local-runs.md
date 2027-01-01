@@ -6,7 +6,7 @@ It includes the FLA fork, Zoology, FA4 and FSLA's PyTorch build. A measured FSLA
 its own lock so two builds can be compared without changing their dependencies.
 
 For the two-layer CPU smoke path and checkpoint replay, see the [training guide](../specs/train/studies.md).
-Native training reads the candidate bundle. The attention and linear controls need only the bench environment.
+FSLA training reads the candidate bundle. Native FA4 and FLA use the pinned bench environment.
 
 The measurement suite is Bazel targets (`measure/`, over fsla-devtools' measurement rules): two fsla BUNDLES -- the
 `candidate`, the fsla checkout a run names, and the `baseline`, the fsla commit or checkout it names the same way (`--repo_env=FSLA_BASELINE=<fsla checkout or full commit sha>`), else the head of fsla's `master` -- each built in its own

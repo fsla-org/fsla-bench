@@ -85,20 +85,6 @@ def capacity_check(plan, capacity):
         )
 
 
-def _flash(x, weights, p):
-    from flash_attn.cute.interface import flash_attn_func
-    from torch.nn.functional import linear as project
-
-    h, kv, dv = p["heads"], p["kv_heads"], p["d_v"]
-    packed = x @ weights["qkv"]
-    q, k, v = (block.unflatten(-1, (-1, dv)) for block in packed.split((h * dv, kv * dv, kv * dv), dim=-1))
-    out = flash_attn_func(q, k, v, causal=True, softmax_scale=dv**-0.5, num_splits=0)
-    y = out[0] if isinstance(out, tuple) else out
-    if y.grad_fn is None:
-        raise RuntimeError("unsupported_derivative: detached native FA4 output")
-    return project(y.flatten(2), weights["out"])
-
-
 def _packed(plan, device):
     import torch
 
@@ -118,7 +104,7 @@ def _packed(plan, device):
     for w, stream in zip(packed.split((h * dv, kv * dv, kv * dv), dim=-1), roles, strict=True):
         w.copy_(draw(stream, *w.shape, scale=d**-0.5))
     out = draw(Stream.OUTPUT_WEIGHT, d, h * dv, scale=(h * dv) ** -0.5)
-    return x, {"qkv": packed.requires_grad_(), "out": out.requires_grad_()}
+    return x, (packed, out)
 
 
 @dataclass
@@ -127,12 +113,12 @@ class Call:
     x: object
     weights: dict
     dy: object
-    layer: object = None
+    layer: object
     saved: object = None
 
     def forward(self):
-        if self.layer is None:
-            return _flash(self.x, self.weights, self.plan)
+        if self.plan["method"] == "fa4":
+            return self.layer(self.x)
         return self.layer(self.x, use_cache=False)[0]
 
     def targets(self):
@@ -157,15 +143,16 @@ def prepare(cell, params, device="cuda"):
 
     plan = plan_for(cell, params)
     capacity_check(plan, torch.cuda.get_device_properties(device).total_memory)
-    layer = None
+    from fsla_bench.layers import FlashAttention, normalized_linear
+
+    d, h, dv = plan["hidden"], plan["heads"], plan["d_v"]
     if plan["method"] == "fa4":
-        x, weights = _packed(plan, device)
+        x, initial = _packed(plan, device)
+        layer = FlashAttention(d, h, plan["kv_heads"], dv, weights=initial)
     else:
         x, initial = linear._inputs(plan, device)
-        layer = linear._layer(plan, initial, trainable=True)
-        weights = dict(layer.named_parameters())
-        if layer.mode != "chunk" or len(weights) != 4:
-            raise RuntimeError("unexpected FLA training path")
+        layer = normalized_linear(d, h, plan["d_k"], dv, weights=initial)
+    weights = dict(layer.named_parameters())
     dy = None
     if plan["phase"] != "forward":
         dy = torch.randn(x.shape, dtype=x.dtype, device=device, generator=Stream.QUERY.generator(cell.seed, device))

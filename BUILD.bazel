@@ -47,6 +47,7 @@ filegroup(
     srcs = [
         "//fsla_bench:__init__.py",
         "//fsla_bench/measure:__init__.py",
+        "//fsla_bench:layers.py",
         "//fsla_bench/measure:attention.py",
         "//fsla_bench/measure:linear.py",
         "//fsla_bench/measure:training.py",

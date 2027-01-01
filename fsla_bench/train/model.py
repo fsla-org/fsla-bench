@@ -10,13 +10,34 @@ from zoology.model import TransformerBlock
 
 
 def sequence(width, spec):
-    if spec["method"] == "fsla":
-        from .native import Native
+    method, h, dv = spec["method"], spec["heads"], spec["dv"]
+    if method == "fsla":
+        import fsla
 
-        return Native(width, spec)
-    from .controls import Control
+        routing = fsla.Routing.from_dict(spec["routing"])
+        if routing.to_dict() != spec["routing"]:
+            raise ValueError("unresolved or mismatched routing")
+        layer = fsla.FSLA(routing, hidden_size=width, num_heads=h, d_v=dv)
+        if layer.route_W.shape != (h, routing.columns(), width):
+            raise ValueError("different producer geometry")
+        return layer
+    if method == "fa4":
+        from fsla_bench.layers import FlashAttention
 
-    return Control(width, spec)
+        return FlashAttention(width, h, h, dv)
+    if method == "fla":
+        from fsla_bench.layers import normalized_linear
+
+        return normalized_linear(width, h, spec["dk"], dv)
+    if method == "cpu-reference":
+        from .reference import CPUReference
+
+        return CPUReference(width, h, dv)
+    raise ValueError(f"unknown sequence mixer {method}")
+
+
+def output(result):
+    return result[0] if isinstance(result, tuple) else result
 
 
 class Boundary(nn.Module):
@@ -25,7 +46,7 @@ class Boundary(nn.Module):
         self.mixer = mixer
 
     def forward(self, x):
-        return self.mixer(x.bfloat16()).float()
+        return output(self.mixer(x.bfloat16())).float()
 
 
 def block(i, width, mixer):
@@ -47,6 +68,7 @@ class Backbone(nn.Module):
         self.embedding = nn.Embedding(vocab, w)
         local, mixer = spec["blocks"]
         self.first = block(0, w, BaseConv(d_model=w, l_max=1, kernel_size=local["kernel"]))
+        self.spec = mixer
         self.second = block(1, w, Boundary(sequence(w, mixer)))
         self.norm = nn.LayerNorm(w)
         self.inventory = self.inspect(spec, vocab)
@@ -91,10 +113,11 @@ class Backbone(nn.Module):
                 raise TypeError(f"precision mismatch for {name}")
         return {
             "parameters": params,
+            "implementation": p["implementation"],
             "sequence": [type(self.first.sequence_mixer).__name__, type(self.mixer).__name__],
             "layout": {n: [list(t.shape), str(t.dtype)] for n, t in self.named_parameters()},
             "logical_state_elements": h * (v + 1) * (p["slots"] if native else p.get("dk", 0))
-            if p["method"] != "attention"
+            if p["method"] in ("fsla", "fla")
             else None,
         }
 

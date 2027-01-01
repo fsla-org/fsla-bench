@@ -8,9 +8,9 @@ def test_native_serialization():
     route = routing([8, 16, 8, 16], 4, False, bias=True)
     route["read"][0]["levels"][0] = {"type": "tied"}
     layer = Backbone(model("fsla", 32, 2, 13, route), 128)
-    assert layer.mixer.layer.routing.widths == (8, 16, 8, 16)
-    assert layer.mixer.layer.route_bias is not None
-    assert layer.mixer.layer.read_terms == 4
+    assert layer.mixer.routing.widths == (8, 16, 8, 16)
+    assert layer.mixer.route_bias is not None
+    assert layer.mixer.read_terms == 4
     assert layer.inventory["logical_state_elements"] == 2 * 14 * 8 * 16 * 8 * 16
 
 
@@ -20,3 +20,72 @@ def test_capacity():
         spec = m["runs"][name]
         layer = Backbone(spec["model"], spec["train"]["vocab"])
         assert layer.inventory["parameters"] > 0
+
+
+def test_same_weight_training_paths(monkeypatch):
+    """Exercise both callers through the actual vendor entry points, substituting only the device operations."""
+    from types import SimpleNamespace
+
+    import fla.layers.linear_attn as linear
+    import torch
+    from fsla_devtools.cells.form import Cell
+    from torch.nn.attention import _fa4
+
+    from fsla_bench.measure import training
+    from fsla_bench.train.model import output
+
+    calls = []
+
+    def flash(q, k, v, *, causal, softmax_scale, num_splits):
+        assert causal and softmax_scale == 8**-0.5 and num_splits == 0
+        calls.append("fa4")
+        return q * k + v, None
+
+    def chunk(q, k, v, *, normalize, initial_state, output_final_state):
+        assert normalize and initial_state is None and not output_final_state
+        calls.append("fla")
+        return q * k + v, None
+
+    monkeypatch.setattr(_fa4._fa4_import_module("flash_attn.cute.interface"), "flash_attn_func", flash)
+    monkeypatch.setattr(linear, "chunk_linear_attn", chunk)
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda _: SimpleNamespace(total_memory=2**30))
+    cell = Cell(kind="qkv", tokens=128, H=2, dv=8, seed=7)
+    for method in ("fa4", "fla"):
+        params = {"method": method, "phase": "step", "hidden": 16, "kv_heads": 2}
+        if method == "fla":
+            params["dk"] = 8
+        call = training.prepare(cell, params, "cpu")
+        layer = Backbone(model(method, 16, 2, 8), 32).mixer
+        assert type(layer) is type(call.layer)
+        layer.load_state_dict(call.layer.state_dict(), strict=True)
+        x = call.x.detach().clone().requires_grad_()
+        y = output(layer(x))
+        actual = (y, *torch.autograd.grad(y, (x, *layer.parameters()), call.dy))
+        torch.testing.assert_close(actual, call.launch(), rtol=0, atol=0)
+        assert calls == [method] * 3
+        calls.clear()
+
+
+def test_fsla_learned_inputs_across_writer_blocks():
+    import fsla
+    import torch
+    from fsla.execution.geometry import _StepShape
+
+    from fsla_bench.train import learned, loop
+
+    declaration = routing([8, 16], 2, False, bias=True)
+    declaration["read"][0]["levels"][0] = {"type": "tied"}
+    spec = model("fsla", 32, 2, 13, declaration)
+    original = Backbone(spec, 128).mixer
+    assert type(original) is fsla.FSLA
+    restored = Backbone(spec, 128).mixer
+    loop.restore(restored, original.state_dict())
+    x = torch.randn(2, 9, 32, dtype=torch.bfloat16)
+    rows = torch.tensor([0, 7, 8])
+    with torch.no_grad():
+        expected, _ = learned.native_reference(original, x, rows, _StepShape(1, 9, 2, 2))
+        actual, support = learned.native_reference(restored, x, rows, _StepShape(2, 8, 1, 1))
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    assert actual.shape == (2, 3, 32)
+    for side in ("structural_fp64", "encoded"):
+        assert sum(r["samples"] for r in support[side]) == 2 * 9 * 2 * 2 * 3

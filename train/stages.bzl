@@ -24,11 +24,16 @@ def _records(names):
                 refs[base + "/output.json"] = name + "|" + run + "|output"
     return refs
 
-_SCREEN = ["//fsla_bench/measure:__init__.py", "//fsla_bench/measure/tests:__init__.py", "//fsla_bench/measure/tests:linear_reference.py"]
+_SCREEN = ["//fsla_bench/measure/tests:layer_reference.py", "//fsla_bench/measure:__init__.py", "//fsla_bench/measure/tests:__init__.py", "//fsla_bench/measure/tests:linear_reference.py"]
+
+def _layer_files(spec):
+    if spec["device"] == "cpu":
+        return ["//fsla_bench/train:reference.py"]
+    return [] if spec["model"]["blocks"][1]["method"] == "fsla" else ["//fsla_bench:layers.py"]
 
 def _worker(name, request, spec, before):
     native = spec["model"]["blocks"][1]["method"] == "fsla"
-    modules = ["loop", "mqar", "model", "checkpoint", "native" if native else "controls"]
+    modules = ["loop", "mqar", "model", "checkpoint"]
     if request["stage"] == "routing":
         modules.append("learned")
     gpu = spec["device"] == "cuda"
@@ -39,7 +44,7 @@ def _worker(name, request, spec, before):
         worker = "fsla_bench.train.checkpoint",
         spec = json.encode(request),
         before = before,
-        sources = _ROOT + ["//fsla_bench/train:" + m + ".py" for m in modules] + (_SCREEN if request["stage"] == "routing" else []),
+        sources = _ROOT + _layer_files(spec) + ["//fsla_bench/train:" + m + ".py" for m in modules] + (_SCREEN if request["stage"] == "routing" else []),
         native = ["@candidate//:tree"] if native else [],
         tags = _MANUAL + (["gpu"] if gpu else []),
         **(device_routing(name, TIMING_NEEDS, 360) if gpu else {})
@@ -157,11 +162,11 @@ def _learned_impl(name, visibility):
                 spec = json.encode(dict(stage = "workload_input")),
                 **(store_routing({"tags": ["training"]}) | _HOST)
             )
-            modules = ["learned", "loop", "checkpoint", "model", "native" if is_native else "controls"]
+            modules = ["learned", "loop", "checkpoint", "model"]
             timing_bundle(
                 name = label + ".bundle",
                 layout = {":" + label + ".operand": "input.pt", ":" + label + ".reference": "observation.json"},
-                data = _ROOT + _SCREEN + ["//fsla_bench/train:" + m + ".py" for m in modules] + (["@candidate//:tree"] if is_native else []),
+                data = _ROOT + _SCREEN + _layer_files(spec) + ["//fsla_bench/train:" + m + ".py" for m in modules] + (["@candidate//:tree"] if is_native else []),
                 binds = ["fsla_bench.train.learned"],
                 tags = _MANUAL,
             )

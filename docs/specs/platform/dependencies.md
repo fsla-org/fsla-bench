@@ -3,7 +3,8 @@ id: platform/dependencies
 spec: fsla-bench is a library consumer: its native layer comes from a declared candidate bundle.
 applies-to:
   - "MODULE.bazel"
-  - "fsla_bench/train/native.py"
+  - "fsla_bench/train/model.py"
+  - "fsla_bench/layers.py"
   - "fsla_bench/results.py"
 ---
 ## What
@@ -13,8 +14,10 @@ checkpoint for validation, held-out evaluation and independent layer timing. The
 also compares synthetic workloads across builds. Each observation has an explicit record in the
 fsla-devtools store.
 
-The FLA fork serializes FSLA routing. Native models use FSLA's layer from the candidate bundle.
-The two controls use PyTorch. Zoology supplies the fixed generator, the causal local convolution
+Standalone FSLA owns its layer and routing serialization. The FLA adapter and the training
+workers consume that interface. The device controls use FA4 CuTe and normalized FLA from
+the bench environment. The softmax reference runs only on the CPU smoke fixture.
+Zoology supplies the fixed generator, the causal local convolution
 and the pre-normalized transformer blocks. The trainer owns the BF16 boundary and optimizer.
 Benchmark code, the synthetic measurement suite and the learned workload reader share the
 pinned environment, device routing and results store supplied by fsla-devtools.

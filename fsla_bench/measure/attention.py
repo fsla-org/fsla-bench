@@ -10,17 +10,11 @@ from __future__ import annotations
 from fsla_devtools.cells.streams import PROTOCOL as DRAW_PROTOCOL
 from fsla_devtools.cells.streams import Stream
 
+from fsla_bench.layers import FlashAttention, native_heads, project_packed, projected
+
 PARAMS = ("context", "hidden", "heads", "impl", "kv_heads", "native", "scope", "retain", "segment", "query_view")
 DEVICE = "cuda"
 COMPILE_MODE = "max-autotune-no-cudagraphs"
-
-
-def _project_packed(x, w, slot, heads, kv_heads, dv):
-    """K and V already occupy adjacent column blocks in the projection."""
-    b = x.shape[0]
-    q, kv = (x @ w).split((heads * dv, 2 * kv_heads * dv), dim=-1)
-    slot.copy_(kv.view(b, 1, 2, kv_heads, dv).permute(2, 0, 3, 1, 4))
-    return q.view(b, 1, heads, dv).transpose(1, 2).contiguous()
 
 
 def _decode_reference(x, w, prefix_k, prefix_v, heads):
@@ -63,7 +57,7 @@ def _check_decode(produce, attend, cache, x, w, heads, kv_heads, dv):
 
     prefix = cache[:, :, :, :-1].clone()
     slot = cache[:, :, :, -1:]
-    query = _project_packed(x, w, slot, heads, kv_heads, dv)
+    query = project_packed(x, w, slot, heads, kv_heads, dv)
     expected = attend(query)
     eager_slot = slot.clone()
     slot.zero_()
@@ -100,7 +94,6 @@ def flash(cell, params, *, validate=None):
     A validation callback can inspect the real callable and its operands outside timing, in a separate test.
     """
     import torch
-    import torch.nn.functional as F
     from fsla_devtools.cells.form import DTYPES
     from fsla_devtools.cells.qkv import realize
     from fsla_devtools.timing import Timed
@@ -125,6 +118,7 @@ def flash(cell, params, *, validate=None):
         raise ValueError(f"`native` is 0 or 1 and calls FA4's own interface, so it takes `impl` FA4: got native {native}, "
                          f"impl {params.get('impl')!r}")
     if not native:
+        import torch.nn.functional as F
         from torch.nn.attention import (
             SDPBackend,
             activate_flash_attention_impl,
@@ -219,12 +213,7 @@ def flash(cell, params, *, validate=None):
     #: allocates an uninitialized c x (T + c) host tensor (36 GB at T = 1M, c = 16K)
     def attend(query, keys=cache_k, values=cache_v):
         if native:
-            from flash_attn.cute.interface import flash_attn_func
-
-            with torch.no_grad():
-                out = flash_attn_func(query.transpose(1, 2), keys.transpose(1, 2), values.transpose(1, 2),
-                                      softmax_scale=dv ** -0.5, causal=cell.causal, num_splits=0)
-            return (out[0] if isinstance(out, tuple) else out).transpose(1, 2)
+            return native_heads(query, keys, values, causal=cell.causal)
         with torch.no_grad(), sdpa_kernel(SDPBackend.FLASH_ATTENTION):
             if not (context or hidden or grouped):
                 return F.scaled_dot_product_attention(query, cache_k, cache_v, is_causal=cell.causal)
@@ -233,7 +222,7 @@ def flash(cell, params, *, validate=None):
                                                                       scale=dv ** -0.5)[0]
 
     if projected_decode:
-        project = torch.compile(_project_packed, fullgraph=True, mode=COMPILE_MODE, dynamic=False)
+        project = torch.compile(project_packed, fullgraph=True, mode=COMPILE_MODE, dynamic=False)
         slot = cache[:, :, :, -1:]
 
         def produce():
@@ -244,17 +233,9 @@ def flash(cell, params, *, validate=None):
                 return query.view(b, heads, 1, dv)
             return query.view(b, 1, heads, dv).transpose(1, 2)
 
-    def projected(start, end):
-        qkv = torch.matmul(x[:, start:end], w)
-        new_q, new_k, new_v = (part.view(b, end - start, n, dv).transpose(1, 2) for part, n in
-                              zip(qkv.split((heads * dv, kv_heads * dv, kv_heads * dv), dim=-1),
-                                  (heads, kv_heads, kv_heads), strict=True))
-        if direct:
-            return attend(new_q, new_k, new_v)
-        stop = context + end
-        cache_k[:, :, context + start:stop] = new_k
-        cache_v[:, :, context + start:stop] = new_v
-        return attend(new_q if query_view else new_q.contiguous(), cache_k[:, :, :stop], cache_v[:, :, :stop])
+    buffers = None if direct else (cache_k, cache_v)
+    layer = (FlashAttention(hidden, heads, kv_heads, dv, weights=(w, out_weight), trainable=False).eval()
+             if out_weight is not None else None)
 
     def launch():
         with torch.no_grad():
@@ -263,16 +244,13 @@ def flash(cell, params, *, validate=None):
                     cache_k[:, :, context:].copy_(tail_k)
                     cache_v[:, :, context:].copy_(tail_v)
                 return attend(q)
+            if layer is not None:
+                return layer(x, cache=buffers, context=context, segment=segment, query_view=query_view,
+                             produce=produce if projected_decode else None)
             if projected_decode:
-                vectors = attend(produce())
-            elif segment:
-                vectors = torch.cat([projected(i, min(i + segment, c)) for i in range(0, c, segment)], dim=2)
-            else:
-                vectors = projected(0, c)
-            if out_weight is None:
-                return vectors
-            joined = vectors.transpose(1, 2).reshape(b, c, heads * dv)
-            return F.linear(joined, out_weight)
+                return attend(produce())
+            return projected(x, w, heads, kv_heads, dv, attend, cache=buffers, context=context,
+                             segment=segment, query_view=query_view)
 
     if not native:
         use()

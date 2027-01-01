@@ -5,11 +5,11 @@ from pathlib import Path
 import pytest
 import torch
 
-from fsla_bench.train import checkpoint, evidence, mqar
+from fsla_bench.train import checkpoint, evidence, learned, mqar
 from fsla_bench.train.studies import matrix
 
 
-@pytest.mark.parametrize("method", ["attention", "linear", "alt-16-g4"])
+@pytest.mark.parametrize("method", ["fa4", "fla", "alt-16-g4"])
 def test_device(method, tmp_path):
     m = matrix()
     study = m["studies"]["device"]
@@ -31,3 +31,9 @@ def test_device(method, tmp_path):
     split = study["tests"]["standard"]
     scores = mqar.score(model, split, study["window"], device)
     assert evidence.checked(split, study["window"], scores) is not None
+    assert result["inventory"]["implementation"] == spec["model"]["blocks"][1]["implementation"]
+    observation = learned.observe(model, mqar, split, device, tmp_path, result)
+    record = dict(observation, checkpoint=result, split=split)
+    assert observation["validation"]["status"] == "passed"
+    launch = learned.prepare(tmp_path / "input.pt", record, spec["model"], device)
+    assert learned.digest(launch()) == record["workload"]["output_digest"]

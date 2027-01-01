@@ -32,7 +32,7 @@ def restore(model, state):
     model.load_state_dict(state, strict=True)
 
 
-def fit(model, task, spec, device, start, end, previous=None, *, provenance=None):
+def fit(model, task, spec, device, start, end, previous=None, *, provenance=None, tracked=()):
     """The task owns batching semantics and loss. Data generation uses a split-local generator."""
     recipe = spec["recipe"]
     if not 0 <= start < end <= recipe["updates"] or bool(start) != (previous is not None):
@@ -95,6 +95,7 @@ def fit(model, task, spec, device, start, end, previous=None, *, provenance=None
         torch.set_rng_state(previous["rng"]["torch"])
         if device.type == "cuda":
             torch.cuda.set_rng_state(previous["rng"]["cuda"], device)
+    before = {name: (p, p.detach().clone()) for name, p in tracked}
     for step in range(start, end):
         model.zero_grad(set_to_none=True)
         queries = tokens = 0
@@ -137,6 +138,7 @@ def fit(model, task, spec, device, start, end, previous=None, *, provenance=None
             "lr": recipe["lr"],
         })
     return {
+        "changed": [name for name, (p, original) in before.items() if not torch.equal(p, original)],
         "schema": "resume/v1",
         "fit": key(spec),
         "provenance": provenance,

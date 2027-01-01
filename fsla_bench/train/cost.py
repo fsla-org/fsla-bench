@@ -75,6 +75,9 @@ def joined(records, case, winner, split, window, frozen):
             or route["validation"]["status"] != "passed"
             or obs["observation"] != route["attempt"]
             or built["source"] != route["source"]
+            or built["method"] != route["workload"]["mixer"]
+            or built["method"]["implementation"] != winner["inventory"]["implementation"]
+            or built["plan"] != route["plan"]
             or built["selection"] != frozen
             or built["workload"] != route["workload"]
             or built["checkpoint"] != winner["artifact"]

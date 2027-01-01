@@ -105,27 +105,6 @@ def _project(x, weights, heads):
     return F.elu(q, inplace=True).add_(1), F.elu(k, inplace=True).add_(1), v
 
 
-def _layer(plan, weights, *, trainable=False):
-    import torch
-    from fla.layers import LinearAttention
-
-    d, h, dk, dv = plan["hidden"], plan["heads"], plan["d_k"], plan["d_v"]
-    # Do not materialize another set of initialized weights before binding the seeded draws.
-    with torch.device("meta"):
-        layer = LinearAttention(mode="chunk", hidden_size=d, num_heads=h, num_kv_heads=h,
-                                expand_k=h * dk / d, expand_v=h * dv / d, feature_map="elu",
-                                do_feature_map_norm=True, output_norm="identity", norm_q=False, norm_k=False,
-                                layer_idx=0)
-    if (layer.head_k_dim, layer.head_v_dim) != (dk, dv) or not layer.do_feature_map_norm:
-        raise ValueError("FLA layer changed the requested dimensions or normalization")
-    projections = layer.q_proj, layer.k_proj, layer.v_proj, layer.o_proj
-    for proj, w in zip(projections, weights, strict=True):
-        if proj.weight.shape != w.shape or not w.is_contiguous():
-            raise ValueError("FLA projection weight layout mismatch")
-        proj.weight = torch.nn.Parameter(w, requires_grad=trainable)
-    return layer.train(trainable)
-
-
 def _state_sizes(state):
     if state is None:
         return 0, 0
@@ -155,7 +134,9 @@ class _Prefill:
         else:
             self.x = x
             if plan["scope"] == "layer":
-                self.layer = _layer(plan, weights)
+                from fsla_bench.layers import normalized_linear
+
+                self.layer = normalized_linear(plan["hidden"], h, dk, dv, weights=weights, trainable=False)
             else:
                 self.weights = weights
         if plan["retained"]:

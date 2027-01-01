@@ -4,16 +4,22 @@ load("//bazel:defs.bzl", "pytest_tier", "tree_part")
 
 exports_files(glob(["*.py"]), visibility = ["//:__subpackages__"])
 
+_ORACLE = [
+    "//fsla_bench/measure:__init__.py",
+    "//fsla_bench/measure/tests:__init__.py",
+    "//fsla_bench/measure/tests:layer_reference.py",
+    "//fsla_bench/measure/tests:linear_reference.py",
+]
+
 pytest_tier(
     name = "test_learning",
     visibility = ["//:__pkg__"],
     size = "medium",
     tier = "integration",
     candidate = False,
-    data = ["//:pyproject.toml", "//fsla_bench:__init__.py", "//fsla_bench/train:files", ":__init__.py", ":test_learning.py",
+    data = _ORACLE + ["//:pyproject.toml", "//fsla_bench:__init__.py", "//fsla_bench/train:files", "//fsla_bench:layers.py", ":__init__.py", ":test_learning.py",
             "//fsla_bench/report:__init__.py", "//fsla_bench/report:forward.py",
-            "//fsla_bench/measure:__init__.py", "//fsla_bench/measure:forward.py", "//fsla_bench/measure:groups.py",
-            "//fsla_bench/measure/tests:__init__.py", "//fsla_bench/measure/tests:linear_reference.py"],
+            "//fsla_bench/measure:forward.py", "//fsla_bench/measure:groups.py"],
     tests = ["fsla_bench/train/tests/test_learning.py"],
 )
 
@@ -24,7 +30,8 @@ pytest_tier(
     visibility = ["//:__pkg__"],
     size = "medium",
     tier = "integration",
-    data = ["//:pyproject.toml", "//fsla_bench:__init__.py", "//fsla_bench/train:files", ":__init__.py", ":test_geometry.py"],
+    data = _ORACLE + ["//:pyproject.toml", "//fsla_bench:__init__.py", "//fsla_bench/train:files", "//fsla_bench:layers.py", ":__init__.py", ":test_geometry.py",
+            "//fsla_bench/measure:training.py", "//fsla_bench/measure:linear.py"],
     tests = ["fsla_bench/train/tests/test_geometry.py"],
 )
 
@@ -34,6 +41,6 @@ pytest_tier(
     size = "medium",
     tier = "integration",
     needs = ["card_b200", "gpu_exclusive"],
-    data = ["//:pyproject.toml", "//fsla_bench:__init__.py", "//fsla_bench/train:files", ":__init__.py", ":test_device.py"],
+    data = _ORACLE + ["//:pyproject.toml", "//fsla_bench:__init__.py", "//fsla_bench/train:files", "//fsla_bench:layers.py", ":__init__.py", ":test_device.py"],
     tests = ["fsla_bench/train/tests/test_device.py"],
 )

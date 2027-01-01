@@ -6,7 +6,8 @@ from fsla_devtools.cells import cell
 
 from fsla_bench.measure import training
 from fsla_bench.measure.groups import training_matrix
-from fsla_bench.measure.tests.training_checks import equations, rows_for
+from fsla_bench.measure.tests.layer_reference import equations
+from fsla_bench.measure.tests.training_checks import rows_for
 
 
 def test_geometry_and_streams():
@@ -74,7 +75,7 @@ def test_autograd_phase(phase):
         return (z @ weight,)
 
     call = training.Call(
-        {"phase": phase, "retained_graph": phase == "backward"},
+        {"method": "fla", "phase": phase, "retained_graph": phase == "backward"},
         x,
         {"weight": weight},
         None if phase == "forward" else torch.ones_like(x),
