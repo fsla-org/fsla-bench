@@ -178,7 +178,7 @@ def test_batch_order_and_partial_validation(monkeypatch):
     assert seen == [(2, 16), (2, 16), (2, 24), (1, 24)] * 2
 
 
-@pytest.mark.parametrize("vocab", [32, 32768, 65536])
+@pytest.mark.parametrize("vocab", [32, 32768, 65536, 131072])
 def test_staged_split_identity_and_parity(tmp_path, vocab):
     from dataclasses import asdict
 
@@ -194,7 +194,10 @@ def test_staged_split_identity_and_parity(tmp_path, vocab):
     actual = task.data(split)
     for got, source in zip(actual, expected, strict=True):
         assert torch.equal(got.long(), source)
-    assert actual[0].dtype == torch.uint16
+    assert actual[0].dtype == (torch.uint16 if vocab <= 65536 else torch.int32)
+    stored = torch.load(path, weights_only=True)
+    assert stored["queries"].shape == (5, 3, 2)
+    assert stored["queries"].dtype == actual[0].dtype
     assert actual is task.data(dict(split))
     assert (actual[1] == -100).any()
     torch.testing.assert_close(task.supervision(*actual), mqar.supervision(*expected))
@@ -205,6 +208,11 @@ def test_staged_split_identity_and_parity(tmp_path, vocab):
     again = tmp_path / "again.pt"
     build(split, again)
     assert again.read_bytes() == path.read_bytes()
+    bad = stored["queries"].int()
+    bad[0, 0, 0] = bad[0, 1, 0]
+    torch.save(dict(stored, queries=bad.to(actual[0].dtype)), path)
+    with pytest.raises(ValueError, match="invalid staged queries"):
+        staged([path])
     with pytest.raises(ValueError, match="identity"):
         staged([again])
 

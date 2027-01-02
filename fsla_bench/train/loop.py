@@ -142,7 +142,9 @@ def fit(model, task, spec, device, start, end, previous=None, *, provenance=None
         "provenance": provenance,
         "step": len(history),
         "model": model.state_dict(),
-        "masters": [m.detach() for m in masters],
+        # The last update copied each master into its parameter. For FP32 the bytes
+        # are identical, so share the state dict storage in the serialized snapshot.
+        "masters": [p.detach() if p.dtype == torch.float32 else m.detach() for p, m in zip(params, masters, strict=True)],
         "optimizer": optimizer.state_dict(),
         "scheduler": scheduler.state_dict(),
         "history": history,

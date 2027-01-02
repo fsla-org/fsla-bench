@@ -15,12 +15,20 @@ def staged(paths):
         identity = key(split)
         if identity in files or path.name != f"data.{identity}.pt":
             raise ValueError("unexpected or duplicate dataset identity")
-        pair = payload["inputs"], payload["labels"]
+        inputs, queries = payload["inputs"], payload["queries"]
         dtype = torch.uint16 if split["vocab"] <= 65536 else torch.int32
-        if any(t.shape != (split["examples"], split["length"]) or t.dtype != dtype for t in pair):
-            raise ValueError("invalid stored split")
-        labels = pair[1].int()
-        files[identity] = pair[0], labels.masked_fill_(labels == 0, -100)
+        n, length, pairs = split["examples"], split["length"], split["pairs"]
+        if inputs.dtype != dtype or queries.dtype != dtype or inputs.shape != (n, length) or queries.shape != (n, pairs, 2):
+            raise ValueError("wrong staged split storage")
+        positions, targets = queries.int().unbind(-1)
+        if (
+            not torch.all((positions >= 2 * pairs) & (positions < length))
+            or not torch.all(positions[:, 1:] > positions[:, :-1])
+            or not torch.all((targets >= split["vocab"] // 2) & (targets < split["vocab"]))
+        ):
+            raise ValueError("invalid staged queries")
+        labels = torch.full((n, length), -100, dtype=torch.int32)
+        files[identity] = inputs, labels.scatter_(1, positions.long(), targets)
 
     def load(split):
         identity = key(split)

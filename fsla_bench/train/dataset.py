@@ -33,10 +33,14 @@ def build(split, path):
     dtype = torch.uint16 if split["vocab"] <= 65536 else torch.int32
     if split["vocab"] > 2**31:
         raise ValueError("vocabulary exceeds signed 32-bit storage")
-    # Values come from the upper half of the vocabulary. Zero is free for ignored positions.
-    labels.masked_fill_(labels == -100, 0)
+    # Positions fit the token type because every split has length < vocab.
+    live = labels != -100
+    if not torch.all(live.sum(1) == split["pairs"]):
+        raise ValueError("wrong designated query count")
+    columns = live.nonzero(as_tuple=True)[1]
+    queries = torch.stack((columns, labels[live]), dim=-1).view(split["examples"], split["pairs"], 2)
     with path.open("wb") as stream:
-        torch.save({"split": split, "inputs": inputs.to(dtype), "labels": labels.to(dtype)}, stream)
+        torch.save({"split": split, "inputs": inputs.to(dtype), "queries": queries.to(dtype)}, stream)
 
 
 if __name__ == "__main__":

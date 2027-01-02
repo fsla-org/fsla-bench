@@ -36,6 +36,10 @@ def test_fit(tmp_path):
     torch.save(first, tmp_path / "state")
     resumed = small()[-1]
     previous = torch.load(tmp_path / "state", weights_only=True)
+    for (name, param), master in zip(original.named_parameters(), previous["masters"], strict=True):
+        assert master.dtype == torch.float32
+        shared = master.untyped_storage().data_ptr() == previous["model"][name].untyped_storage().data_ptr()
+        assert shared == (param.dtype == torch.float32)
     result = loop.fit(resumed, mqar, spec, device, 3, end, previous)
     assert result["history"] == state["history"]
     for x, y in zip(model.parameters(), resumed.parameters(), strict=True):

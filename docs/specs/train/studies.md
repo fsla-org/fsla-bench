@@ -248,21 +248,28 @@ budgets and omit early stopping. Neither is scientific evidence.
 ## Staging, timeouts and first runs
 
 Each declared split has one content-addressed host generation target. The generator
-draws the entire segment in its original order. Current splits store two unsigned
-16-bit planes. Value IDs are in the upper half of the vocabulary, so zero represents
-an ignored label on disk. The worker restores the ignore index once and memory maps
-the token plane. Only batches move to the accelerator. Bazel stages just the distinct draws required by a
+draws the entire segment in its original order. Each stored example contains the token sequence and
+one position and target per designated query. All three use unsigned 16-bit integers
+through vocabulary size 65,536 and signed 32-bit integers above it. Positions fit
+because sequence length is strictly less than vocabulary size. The worker verifies
+ordered unique query positions and valid targets, restores ignored labels once and
+memory maps the token plane. Only batches move to the accelerator. Bazel stages just the distinct draws required by a
 chunk and its validation inputs. At resume the worker restores the absolute update
 and model RNG, checks any repeated file against its saved digest and extends the
 dataset inventory with the newly staged draws. No fit consumes its held-out cases.
 
-The largest plane pair occupies 64 MiB before file headers. At the default settings,
-train and validation together need about 106 MB per reference action and 602 MB per
-two-epoch capacity action on a cold worker. All scientific data occupies about 5.16 GB in total.
-These estimates exclude interpreter inputs, checkpoint transfers, container metadata
-and cache replication. A resumed action also reads its previous optimizer checkpoint.
-The host resolves its output to a continuation or final weights. Allow for transfer of
-both checkpoints when the host cache is cold.
+The largest staged split occupies 49.15 MB before file headers. At the default
+settings, training and validation together need about 66 MB per reference action
+and 332 MB per two-epoch capacity action on a cold worker. All scientific data
+occupies about 2.86 GB. These payload sizes exclude interpreter inputs, checkpoint
+transfers, container metadata and cache replication.
+
+A resumed action also reads its previous optimizer checkpoint. The snapshot shares
+storage between each FP32 parameter and its identical master, retaining independent
+FP32 masters for lower-precision parameters. This saves 32 MiB for the capacity
+embedding alone. Restore checks the parameter and master values before continuing.
+The host resolves each output to a continuation or final weights. Allow for transfer
+of both checkpoints when the host cache is cold.
 
 The 12 reference and nine capacity fits select 15 checkpoints across the two studies.
 At two epochs per chunk, the schedules require at most 192 reference and 72
