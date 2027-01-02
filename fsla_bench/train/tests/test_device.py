@@ -10,7 +10,7 @@ from fsla_bench.train.mqar import staged
 from fsla_bench.train.studies import matrix
 
 
-@pytest.mark.parametrize("method", ["fa4", "fla", "alt-16-g1"])
+@pytest.mark.parametrize("method", ["fa4", "alt-16-g1"])
 def test_device(method, tmp_path, monkeypatch):
     files = list(Path("train").glob("data.*.pt"))
     mqar = staged(files)

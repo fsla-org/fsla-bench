@@ -1,7 +1,6 @@
 """Host checks and explicit device integration tests."""
 load("@bench_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "pytest_tier", "tree_part")
-load("//measure:policy.bzl", "PYTHON_HEADERS")
 
 exports_files(glob(["*.py"]), visibility = ["//:__subpackages__"])
 
@@ -43,7 +42,6 @@ pytest_tier(
     size = "medium",
     tier = "integration",
     needs = ["card_b200", "gpu_exclusive"],
-    python_headers = PYTHON_HEADERS,
     data = _ORACLE + ["//:pyproject.toml", "//fsla_bench:__init__.py", "//fsla_bench/train:files", "//fsla_bench:layers.py", ":__init__.py", ":test_device.py", "//train:data.qualification"],
     tests = ["fsla_bench/train/tests/test_device.py"],
 )

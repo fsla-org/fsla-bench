@@ -4,7 +4,7 @@ load("@bench_groups//:groups.bzl", "DRAW", "LEARNING", "PINS", "WEIGHTS")
 load("@fsla_devtools//bazel:defs.bzl", "cell", "device_routing", "device_session", "store_samples", "timing_entry")
 load("//bazel:defs.bzl", "descriptor", "device_step", "evidence", "host_step", "timing_bundle", "training_data")
 
-load("//measure:policy.bzl", "ACTIONS", "PROCESSES", "PYTHON_HEADERS", "REPS", "ROUNDS", "TIMING_NEEDS")
+load("//measure:policy.bzl", "ACTIONS", "PROCESSES", "REPS", "ROUNDS", "TIMING_NEEDS")
 
 _ROOT = ["//fsla_bench:__init__.py", "//fsla_bench/train:__init__.py", "//fsla_bench/train:identity.py"]
 _HOST = dict(venv = VENV, worker = "fsla_bench.train.host", sources = _ROOT + ["//fsla_bench/train:host.py", "//fsla_bench/train:evidence.py"])
@@ -60,9 +60,6 @@ def _layer_files(spec):
         return ["//fsla_bench/train:reference.py"]
     return [] if spec["model"]["blocks"][1]["method"] == "fsla" else ["//fsla_bench:layers.py"]
 
-def _jit_headers(spec):
-    return PYTHON_HEADERS if spec["model"]["blocks"][1]["method"] == "fla" else None
-
 def _worker(name, request, spec, before, timeout_s = 360):
     native = spec["model"]["blocks"][1]["method"] == "fsla"
     modules = ["loop", "mqar", "model", "checkpoint"]
@@ -80,7 +77,7 @@ def _worker(name, request, spec, before, timeout_s = 360):
         datasets = [_DATA[json.encode(x)] for x in _inputs(request, spec)],
         native = ["@candidate//:tree"] if native else [],
         tags = _MANUAL + (["gpu"] if gpu else []),
-        **(device_routing(name, TIMING_NEEDS, timeout_s) | {"python_headers": _jit_headers(spec)} if gpu else {})
+        **(device_routing(name, TIMING_NEEDS, timeout_s) if gpu else {})
     )
 
 def _publish(name, source, visibility):
@@ -262,7 +259,6 @@ def _cost_impl(name, visibility):
                     needs = TIMING_NEEDS,
                     timeout_s = 360,
                     memory = name == "learned_memory",
-                    python_headers = _jit_headers(spec),
                     processes_per_member = PROCESSES,
                     rounds = ROUNDS,
                     reps = REPS,

@@ -29,10 +29,9 @@ def test_study_layers_construct_with_native_defaults():
 
 
 def test_same_weight_training_paths(monkeypatch):
-    """Exercise both callers through the actual vendor entry points, substituting only the device operations."""
+    """Exercise both callers through the actual FA4 entry point, substituting only the device operations."""
     from types import SimpleNamespace
 
-    import fla.layers.linear_attn as linear
     import torch
     from fsla_devtools.cells.form import Cell
     from torch.nn.attention import _fa4
@@ -47,29 +46,19 @@ def test_same_weight_training_paths(monkeypatch):
         calls.append("fa4")
         return q * k + v, None
 
-    def chunk(q, k, v, *, normalize, initial_state, output_final_state):
-        assert normalize and initial_state is None and not output_final_state
-        calls.append("fla")
-        return q * k + v, None
-
     monkeypatch.setattr(_fa4._fa4_import_module("flash_attn.cute.interface"), "flash_attn_func", flash)
-    monkeypatch.setattr(linear, "chunk_linear_attn", chunk)
     monkeypatch.setattr(torch.cuda, "get_device_properties", lambda _: SimpleNamespace(total_memory=2**30))
     cell = Cell(kind="qkv", tokens=128, H=2, dv=8, seed=7)
-    for method in ("fa4", "fla"):
-        params = {"method": method, "phase": "step", "hidden": 16, "kv_heads": 2}
-        if method == "fla":
-            params["dk"] = 8
-        call = training.prepare(cell, params, "cpu")
-        layer = Backbone(model(method, 16, 2, 8), 32).mixer
-        assert type(layer) is type(call.layer)
-        layer.load_state_dict(call.layer.state_dict(), strict=True)
-        x = call.x.detach().clone().requires_grad_()
-        y = output(layer(x))
-        actual = (y, *torch.autograd.grad(y, (x, *layer.parameters()), call.dy))
-        torch.testing.assert_close(actual, call.launch(), rtol=0, atol=0)
-        assert calls == [method] * 3
-        calls.clear()
+    params = {"method": "fa4", "phase": "step", "hidden": 16, "kv_heads": 2}
+    call = training.prepare(cell, params, "cpu")
+    layer = Backbone(model("fa4", 16, 2, 8), 32).mixer
+    assert type(layer) is type(call.layer)
+    layer.load_state_dict(call.layer.state_dict(), strict=True)
+    x = call.x.detach().clone().requires_grad_()
+    y = output(layer(x))
+    actual = (y, *torch.autograd.grad(y, (x, *layer.parameters()), call.dy))
+    torch.testing.assert_close(actual, call.launch(), rtol=0, atol=0)
+    assert calls == ["fa4"] * 3
 
 
 def test_fsla_learned_inputs_across_writer_blocks(monkeypatch):

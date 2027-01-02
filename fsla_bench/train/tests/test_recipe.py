@@ -53,7 +53,7 @@ def test_reference_resolves_zoology_declarations():
     width = 128
     expected = next(c.model for c in configs if c.model.d_model == width)
     conv, mha = expected.sequence_mixer.kwargs["configs"]
-    for method in ("fsla", "fa4", "fla"):
+    for method in ("fsla", "fa4"):
         key = f"{method}-w{width}"
         run = next(s["run"] for s in ref["roster"].values() if s["config"] == key)
         model = resolved["runs"][run]["model"]
@@ -88,8 +88,8 @@ def test_new_condition_reuses_fit_selection_and_weights():
     prior = original_graph["studies"]["capacity"]
     current = expanded["studies"]["capacity"]
     assert evidence.select(prior, {}) == evidence.select(current, {})
-    case = current["cases"]["fa4.123.different-load"]
-    assert case["options"] == prior["cases"]["fa4.123.t8192-kv32"]["options"]
+    case = current["cases"]["alt-4-g1.123.different-load"]
+    assert case["options"] == prior["cases"]["alt-4-g1.123.t8192-kv32"]["options"]
     assert case["split"]["length"] == 96 and case["split"]["pairs"] == 11
     for bad in (replace(split, vocab=8192), replace(split, split="train"), replace(split, seed=4000)):
         with pytest.raises(ValueError, match="incompatible"):
@@ -106,10 +106,10 @@ def test_long_context_inherits_recipe(monkeypatch):
     recipes = []
     for name in ("reference", "capacity"):
         study = resolved["studies"][name]
-        assert study["rates"] == [0.002]
+        assert study["rates"] == ([0.002] if name == "reference" else [0.001])
         run = next(iter(study["roster"].values()))["run"]
         recipe = deepcopy(resolved["runs"][run]["recipe"])
-        for k in ("steps_per_epoch", "updates"):
+        for k in ("steps_per_epoch", "updates", "epochs", "lr"):
             del recipe[k]
         del recipe["stop"]["validation"]
         recipes.append(recipe)
@@ -256,10 +256,10 @@ def test_paper_matrix_and_workload_controls():
 
     g = studies.graph()
     ref, capacity = (g["studies"][s] for s in ("reference", "capacity"))
-    assert len(ref["roster"]) == 36 and len(capacity["roster"]) == 60
-    assert len(ref["cases"]) == 63 and len(capacity["cases"]) == 285
+    assert len(ref["roster"]) == 24 and len(capacity["roster"]) == 9
+    assert len(ref["cases"]) == 42 and len(capacity["cases"]) == 171
     selected = {(slot["config"], slot["seed"]) for study in (ref, capacity) for slot in study["roster"].values()}
-    assert len(selected) == 24
+    assert len(selected) == 15
     conditions = {(s["length"], s["pairs"]) for s in capacity["tests"].values()}
     usual = set(product((4096, 8192, 16384, 32768), (32, 128, 512, 1024)))
     assert conditions == usual | {(32768, k) for k in (2048, 4096, 8192)}
@@ -268,12 +268,13 @@ def test_paper_matrix_and_workload_controls():
         (8192, k) for k in (32, 128, 512, 1024)
     }
     assert all(s["split"] == "test" for s in capacity["tests"].values())
-    assert sum(c["split"]["pairs"] > 1024 for c in capacity["cases"].values()) == 45
+    assert sum(c["split"]["pairs"] > 1024 for c in capacity["cases"].values()) == 27
     assert all(s["examples"] == 500 for s in (*capacity["tests"].values(), *capacity["validation"].values()))
     members = set()
     for slot in capacity["roster"].values():
         run = g["runs"][slot["run"]]
-        assert run["recipe"]["steps_per_epoch"] == 1024 and run["recipe"]["epochs"] == 32
+        assert run["recipe"]["steps_per_epoch"] == 1024 and run["recipe"]["epochs"] == 16
+        assert run["recipe"]["lr"] == 0.001 and run["recipe"]["updates"] == 16384
         assert run["train"]["vocab"] == 65536
         assert [(s["length"], s["pairs"], s["examples"], s["batch"]) for s in run["train"]["segments"]] == [
             (8192, load, 2048, 8) for load in (32, 128, 512, 1024)
@@ -285,13 +286,13 @@ def test_paper_matrix_and_workload_controls():
             members.add((tuple(route["widths"]), len(route["read"])))
     assert members == {((w,) * 4, 1) for w in (4, 8, 16)}
     assert {slot["config"] for slot in capacity["roster"].values()} == {
-        "fa4", "fla", "alt-4-g1", "alt-8-g1", "alt-16-g1",
+        "alt-4-g1", "alt-8-g1", "alt-16-g1",
     }
     adjusted = studies.graph(capacity_batch=16, capacity_examples=64)
     alt = adjusted["studies"]["capacity"]
-    assert len(alt["roster"]) == 60 and len(alt["cases"]) == 285
+    assert len(alt["roster"]) == 9 and len(alt["cases"]) == 171
     assert all(s["examples"] == 64 for s in (*alt["tests"].values(), *alt["validation"].values()))
-    assert all(adjusted["runs"][s["run"]]["recipe"]["updates"] == 512 * 32 for s in alt["roster"].values())
+    assert all(adjusted["runs"][s["run"]]["recipe"]["updates"] == 512 * 16 for s in alt["roster"].values())
     assert adjusted["studies"]["reference"] == ref
     assert evidence.accuracy({"correct": 0, "total": 0}) is None
 

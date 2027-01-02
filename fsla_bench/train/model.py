@@ -22,10 +22,6 @@ def sequence(width, spec):
         from fsla_bench.layers import FlashAttention
 
         return FlashAttention(width, h, h, dv)
-    if method == "fla":
-        from fsla_bench.layers import normalized_linear
-
-        return normalized_linear(width, h, spec["dk"], dv)
     if method == "cpu-reference":
         from .reference import CPUReference
 
@@ -137,9 +133,7 @@ class Backbone(LanguageModel):
             "implementation": p["implementation"],
             "sequence": [type(conv).__name__, type(self.mixer).__name__],
             "layout": {n: [list(t.shape), str(t.dtype)] for n, t in self.named_parameters()},
-            "logical_state_elements": h * (v + 1) * (p["slots"] if native else p.get("dk", 0))
-            if p["method"] in ("fsla", "fla")
-            else None,
+            "logical_state_elements": h * (v + 1) * p["slots"] if native else None,
         }
 
     def forward(self, tokens, mask=None):

@@ -28,7 +28,7 @@ A GPU run requires explicit device enablement and a candidate checkout for FSLA.
 
 The reference study follows the [original Zoology sweep](https://github.com/HazyResearch/zoology/blob/1ad20d193b6113cae1e8f3c655c300d7b4b3f4bb/zoology/experiments/mqar_example_configs/original_mqar_configs.py)
 as resolved by the pinned Zoology fork. Use its width-128 setting with two heads and
-64 value channels per head. Compare native FA4, normalized FLA and FSLA with four
+64 value channels per head. Compare native FA4 and FSLA with four
 levels of width 16 and four terms. All MQAR FSLA models alternate entmax with
 alpha 2.0 and softmax. Writers use entmax at levels 1 and 3, readers at 2 and 4.
 All other levels use softmax. Reference mixers use native initialization.
@@ -53,8 +53,8 @@ decay 0.1, PyTorch's default betas and epsilon, and no clipping. Sweep initial r
 on validation and stop at the first mean per-example accuracy strictly above 0.99.
 Otherwise advance CosineAnnealingLR once per epoch with a 32-epoch horizon and zero
 minimum. The stopping checkpoint is final. The final receipt records the actual step,
-learning rates and validation history. The 36 fits yield nine selected checkpoints and
-63 held-out cases.
+learning rates and validation history. The 24 fits yield six selected checkpoints and
+42 held-out cases.
 
 Validation and held-out scoring each use 1,000 examples in batches of 32 for every
 (tokens, pairs) condition below. Each segment ends with eight examples.
@@ -95,12 +95,10 @@ layer boundaries. FSLA uses the candidate's `fsla.FSLA` and its `Routing.from_di
 The stored declaration must equal `Routing.to_dict()` including all resolved gains.
 The standard-library graph generator declares the values. The candidate owns their validation.
 
-`fsla_bench/layers.py` supplies packed causal FA4 through CuTe and normalized FLA
-through `LinearAttention` with ELU+1 features, identity output normalization and four
-projections. Each workload supplies the initial weights. A fit owns its optimizer, a
+`fsla_bench/layers.py` supplies packed causal FA4 through CuTe. Each workload supplies the initial weights. A fit owns its optimizer, a
 synthetic run supplies named random draws and a learned run loads the selected weights.
 Learned timing reuses the full layer on the captured BF16 hidden states. It excludes
-the surrounding residual path, token readout and optimizer. FA4 and FLA share the
+the surrounding residual path, token readout and optimizer. FA4 uses the
 synthetic FP64 equations on labeled rows. Record the implementation, plan, checkpoint
 digest and producing code in the routing observation and check them before reporting costs.
 
@@ -182,8 +180,8 @@ condition. The report reads each condition separately.
 
 ## Capacity MQAR
 
-Hold width at 128 with two heads, 64 value channels and a vocabulary of 65,536. Use
-FA4 and normalized FLA with their native defaults. The three alternating FSLA
+Hold width at 128 with two heads, 64 value channels and a vocabulary of 65,536. The
+three alternating FSLA
 models have four levels of width 4, 8 or 16 and one read term per head.
 
 A capacity FSLA fit records `copy_write_to_read_v1` in
@@ -207,10 +205,12 @@ Report the three high-load conditions separately as generalization beyond the
 training loads. Their independent test draws use seeds 6000, 6001 and 6002.
 They never enter validation, stopping or checkpoint selection.
 
-All methods, model seeds and rates reuse the same 8,192 distinct training sequences
-each epoch. The reference optimizer, stopping rule, rate grid and model seeds give
-60 capacity fits. All 19 held-out conditions reuse each of the 15 selected checkpoints,
-yielding 240 cases at the training loads and 45 high-load cases. Report joint same-window and cross-window counts. The 4,096-token
+All three widths and model seeds reuse the same 8,192 distinct training sequences
+each epoch. Use the reference optimizer and stopping rule with one initial rate of
+0.001 and a 16-epoch cosine horizon. Seeds 123, 124 and 125 give nine fits. Validation
+checks every seed at that rate. All 19 held-out conditions reuse each of the nine
+checkpoints, yielding 144 cases at the training loads and 27 high-load cases.
+Report joint same-window and cross-window counts. The 4,096-token
 condition is intra-only. A slice with no queries has unavailable accuracy.
 
 Set CAPACITY_BATCH to 8 or 16 in the study declarations. The default of 8 gives 1,024
@@ -237,14 +237,13 @@ and cache replication. A resumed action also reads its previous optimizer checkp
 The host resolves its output to a continuation or final weights. Allow for transfer of
 both checkpoints when the host cache is cold.
 
-The 36 reference and 60 capacity fits select 24 checkpoints across the two studies.
-At two epochs per chunk, the full 32 epochs require at most 576 reference and 960
-capacity chunks. Count the 492 validation observations separately. Each of the 348
+The 24 reference and nine capacity fits select 15 checkpoints across the two studies.
+At two epochs per chunk, the schedules require at most 384 reference and 72
+capacity chunks. Count the 204 validation observations separately. Each of the 213
 held-out cases has a score, routing observation, learned timing and memory pass.
-The CPU and device fixtures are excluded. Final checkpoints total about 2.2 GB of
-tensor data before serialization. Keeping all 15 intermediate optimizer checkpoints
-for every fit would require about 132 GB before cache eviction. These are estimates
-for the default matrix. Record observed chunk times before pricing a campaign.
+The CPU and device fixtures are excluded. Each reference fit can retain up to 15
+intermediate optimizer checkpoints and each capacity fit up to seven. Account for
+cache eviction and measure checkpoint size and chunk time before pricing a campaign.
 
 Use the fit macro's chunk_epochs setting to choose how many epochs to attempt under
 the 360-second timeout. The default is two. Time the first chunk of each method on
@@ -258,19 +257,18 @@ through without scheduling another accelerator action.
 For a first run use a private prefix of a real fit. The following targets select seed
 123 and initial rate 0.001 with the default batch and chunk sizes.
 
-| Method | Reference prefix | Capacity prefix |
+| Study | Method | First prefix |
 | --- | --- | --- |
-| FA4 | `//train:fit.fa4-w128-52fba04b9ab8d9b1.step1414` | `//train:fit.fa4-f185b3ffe35d902c.step2048` |
-| FLA | `//train:fit.fla-w128-d3fb09f0963223a4.step1414` | `//train:fit.fla-b5d0fbd343bc0521.step2048` |
-| Alternating FSLA 16⁴, four reference terms and one capacity term | `//train:fit.fsla-w128-0504e644eee868cd.step1414` | `//train:fit.alt-16-g1-f9ab46b7905e18b7.step2048` |
-
-The other two capacity prefixes are `//train:fit.alt-4-g1-6b1b55d2c8ad262e.step2048`
-and `//train:fit.alt-8-g1-bc1393bd63876180.step2048`.
+| Reference | FA4 | `//train:fit.fa4-w128-52fba04b9ab8d9b1.step1414` |
+| Reference | FSLA 16⁴ G4 | `//train:fit.fsla-w128-0504e644eee868cd.step1414` |
+| Capacity | FSLA 4⁴ G1 | `//train:fit.alt-4-g1-349ffd551103c672.step2048` |
+| Capacity | FSLA 8⁴ G1 | `//train:fit.alt-8-g1-3ddacce338705bed.step2048` |
+| Capacity | FSLA 16⁴ G1 | `//train:fit.alt-16-g1-30ff28329ca161ad.step2048` |
 
 Build the next prefix of the same fit to continue. For example,
-`//train:fit.alt-16-g1-f9ab46b7905e18b7.step4096` depends on the completed step 2,048
+`//train:fit.alt-16-g1-30ff28329ca161ad.step4096` depends on the completed step 2,048
 prefix. The full fit label without the step suffix stores the final result. For this
-fit the 1,024-pair validation label is `//train:validate.alt-16-g1-f9ab46b7905e18b7.kv1024`.
+fit the 1,024-pair validation label is `//train:validate.alt-16-g1-30ff28329ca161ad.kv1024`.
 After selection the 32,768-token held-out labels end in
 `capacity.alt-16-g1.123.t32768-kv1024`.
 

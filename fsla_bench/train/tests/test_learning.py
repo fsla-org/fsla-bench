@@ -89,7 +89,7 @@ def test_sources_and_coverage():
     _, s, q = positions(x, y, 1)
     assert int(s) == 1 and int(q) == 4
     studies = graph()
-    assert len(studies["studies"]["reference"]["roster"]) == 3 * 4 * 3
+    assert len(studies["studies"]["reference"]["roster"]) == 2 * 4 * 3
     capacity = studies["studies"]["capacity"]
     for condition in capacity["tests"].values():
         short = dict(condition, examples=2)
@@ -182,7 +182,7 @@ def test_selection_requires_every_seed_and_every_rate():
     from fsla_bench.train.identity import key
 
     matrix_ = matrix()
-    study = matrix_["studies"]["capacity"]
+    study = matrix_["studies"]["reference"]
     records = {}
 
     from fsla_devtools.results import artifacts
@@ -233,14 +233,14 @@ def test_selection_requires_every_seed_and_every_rate():
     assert all(r["rate"] == min(study["rates"]) and len(r["winners"]) == 3 for r in selected.values())
     case = next(k for k in records if k.startswith("validate.fa4-"))
     previous = records.pop(case)
-    assert evidence.select(study, records)["configs"]["fa4"]["status"] == "incomplete"
+    assert evidence.select(study, records)["configs"]["fa4-w128"]["status"] == "incomplete"
     records[case] = {"status": "failed", "attempt": "second", "reason": "nonfinite gradient"}
     incomplete = evidence.select(study, records)
-    table = evidence.report(study, incomplete, records, "capacity")
+    table = evidence.report(study, incomplete, records, "reference")
     assert table["comparisons"] and all(pair["reason"] for pair in table["comparisons"])
     partial = incomplete["configs"]
-    assert partial["fa4"]["status"] == "incomplete" and partial["fla"]["status"] == "ok"
-    assert any(x["reason"] == "nonfinite gradient" for x in partial["fa4"]["attempts"])
+    assert partial["fa4-w128"]["status"] == "incomplete" and partial["fsla-w128"]["status"] == "ok"
+    assert any(x["reason"] == "nonfinite gradient" for x in partial["fa4-w128"]["attempts"])
     records[case] = previous
     previous["counts"]["cross"]["total"] = 1
     with pytest.raises(ValueError, match="joint"):

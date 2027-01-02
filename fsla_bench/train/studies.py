@@ -87,7 +87,7 @@ def model(method, width, heads, dv, route=None, *, length=1024, copy_write_to_re
     if (
         any(type(v) is not int for v in (width, heads, dv))
         or min(width, heads, dv) < 1
-        or method not in ("cpu-reference", "fa4", "fla", "fsla")
+        or method not in ("cpu-reference", "fa4", "fsla")
     ):
         raise ValueError("invalid projection geometry or method")
     mixer = {"method": method, "heads": heads, "dv": dv, "dtype": "bf16"}
@@ -104,13 +104,10 @@ def model(method, width, heads, dv, route=None, *, length=1024, copy_write_to_re
             implementation={
                 "cpu-reference": "cpu-causal-softmax",
                 "fa4": "flash_attn.cute.interface.flash_attn_func",
-                "fla": "fla.layers.LinearAttention",
             }[method],
             causal=True,
             dropout=0.0,
         )
-        if method == "fla":
-            mixer.update(normalize=True, feature_map="elu+1", mode="chunk")
     if copy_write_to_read:
         if method != "fsla" or len(route["read"]) != 1:
             raise ValueError("write-to-read initialization requires a single FSLA read term")
@@ -221,8 +218,8 @@ def matrix(*, additional_tests=None, capacity_batch=CAPACITY_BATCH, capacity_exa
         tests = {"standard": replace(data, split="test", seed=data.seed + 2)}
         study(name, models, [data], validation, tests, [7], [rate], epochs, device)
 
-    def experiment(name, models, train, validation, tests):
-        study(name, models, train, validation, tests, [123, 124, 125], RATES, 32, "cuda", early=True)
+    def experiment(name, models, train, validation, tests, *, rates, epochs):
+        study(name, models, train, validation, tests, [123, 124, 125], rates, epochs, "cuda", early=True)
 
     smoke = Split("train", 101, 4, 2, 16, 2, 32)
     fixture("smoke", {"cpu-reference": model("cpu-reference", 16, 2, 8, length=16)}, smoke, 0.01, 4, "cpu")
@@ -232,15 +229,14 @@ def matrix(*, additional_tests=None, capacity_batch=CAPACITY_BATCH, capacity_exa
     reference = {
         f"{method}-w128": model(method, 128, 2, 64,
                                   routing([16] * 4, 4) if method == "fsla" else None)
-        for method in ("fa4", "fla", "fsla")
+        for method in ("fa4", "fsla")
     }
-    experiment("reference", reference, train, validation, held)
-    controls = {m: model(m, 128, 2, 64, length=max(LENGTHS)) for m in ("fa4", "fla")}
+    experiment("reference", reference, train, validation, held, rates=RATES, epochs=32)
     variants = {
         f"alt-{w}-g1": model("fsla", 128, 2, 64, routing([w] * 4, 1), length=max(LENGTHS), copy_write_to_read=True)
         for w in (4, 8, 16)
     }
-    small = controls | {"alt-16-g1": variants["alt-16-g1"]}
+    small = {"fa4": reference["fa4-w128"], "alt-16-g1": variants["alt-16-g1"]}
     fixture("device", small, Split("train", 201, 4, 1, 128, 8, 256), 0.003, 1, "cuda")
     long_train = [
         Split("train", 3000 + i, 2048, capacity_batch, 8192, load, 65536)
@@ -256,7 +252,7 @@ def matrix(*, additional_tests=None, capacity_batch=CAPACITY_BATCH, capacity_exa
     }
     for i, load in enumerate(HIGH_LOADS):
         long_tests[f"t32768-kv{load}"] = Split("test", 6000 + i, capacity_examples, capacity_batch, 32768, load, 65536)
-    experiment("capacity", controls | variants, long_train, long_validation, long_tests)
+    experiment("capacity", variants, long_train, long_validation, long_tests, rates=[0.001], epochs=16)
     if (additional_tests or {}).keys() - studies.keys():
         raise ValueError("unknown study")
     splits = [segment for run in runs.values() for segment in run["train"]["segments"]]
