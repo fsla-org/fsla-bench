@@ -65,6 +65,7 @@ def test_fsla_learned_inputs_across_writer_blocks(monkeypatch):
     import fsla
     import torch
     from fsla.execution.geometry import _StepShape
+    from measure.forward_facts import _layer_support
 
     from fsla_bench.train import learned, loop
 
@@ -78,7 +79,9 @@ def test_fsla_learned_inputs_across_writer_blocks(monkeypatch):
     x = torch.randn(2, 9, 32, dtype=torch.bfloat16)
     rows = torch.tensor([0, 7, 8])
     with torch.no_grad():
-        expected, _ = learned.native_reference(original, x, rows, _StepShape(1, 9, 2, 2))
+        full = _StepShape(1, 9, 2, 2)
+        expected, direct = learned.native_reference(original, x, rows, full)
+        synthetic = _layer_support(original, x, full, decode=False).report(2)
         actual, support = learned.native_reference(restored, x, rows, _StepShape(2, 8, 1, 1))
         monkeypatch.setattr(learned, "_query_blocks", lambda x, h, g, rows: rows.split(1))
         blocked, _ = learned.native_reference(original, x, rows, _StepShape(1, 9, 2, 2))
@@ -86,6 +89,9 @@ def test_fsla_learned_inputs_across_writer_blocks(monkeypatch):
     torch.testing.assert_close(blocked, expected, atol=32 * torch.finfo(torch.float64).eps, rtol=0)
     torch.testing.assert_close(actual, expected, rtol=0, atol=0)
     assert actual.shape == (2, 3, 32)
+    products = [row for row in synthetic if row["level"] == "product"]
+    assert direct["products"] == support["products"] == products
+    assert len(products) == 6 and all(row["samples"] == 18 for row in products)
     for side in ("structural_fp64", "encoded"):
         assert sum(r["samples"] for r in support[side]) == 2 * 9 * 2 * 2 * 3
 

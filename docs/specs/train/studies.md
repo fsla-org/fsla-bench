@@ -154,6 +154,19 @@ The permanent result contains the checkpoint reference, selected split, tensor d
 plan, routing support and numerical validation. Only completed fits publish tensor files.
 A report can be rebuilt from the records alone.
 
+For FSLA, `support.structural_fp64` and `support.encoded` retain per-level
+factor counts. The candidate bundle supplies the synthetic counter in
+`measure.forward_facts.Support`. For each token and head it multiplies counts of
+nonzero stored U8 digits across levels, separately for the write and each read
+term. This includes empty rows and excludes padding. It merges integer histograms
+across segments and batches. Each `support.products` row contains the head, side,
+read term (null for writes), level `product`, sample count, mean and nearest-rank
+p50, p90 and p99. These are slot counts. They do not measure executed instructions.
+
+The CPU report validates sample coverage and quantiles, then computes
+`routing.product_support` with the synthetic report's sample-weighted head
+pooling. Each read term remains separate. Quantiles remain per head.
+
 Timing and memory share a single cacheable Bazel operand action for the case. After
 the host verifies selection and validation, it imports the selected weights by digest.
 A cache miss runs the backbone in evaluation mode on the first held-out batch. The

@@ -46,6 +46,7 @@ def native_reference(layer, x, rows, shape):
     from fsla.ops.constants import READOUT_EPS
     from fsla.ops.produce import produce_prefill
     from fsla.routing.composition import compose
+    from measure.forward_facts import Support
 
     r = layer.routing
     weights = layer._weights(x)
@@ -71,11 +72,13 @@ def native_reference(layer, x, rows, shape):
     pieces = [selected(block) for block in _query_blocks(x, layer.num_heads, terms, rows)]
     result = torch.cat(pieces, dim=1) @ layer.state_dict()["o_proj.weight"].double().T
     encoded = []
+    support = Support()
     for block in shape.blocks(x.size(0), layer.num_heads):
         projection = block_weights(weights, block, layer.op_d_v)
         for start, end in shape.bounds(x.size(1)):
             part = x[slice(*block.batch), start:end]
             routes, _, _, _ = produce_prefill(part, r, projection, whole_tiles=True)
+            support.add(routes, end - start, block.heads[0])
             for side, g in (("read", terms), ("write", 1)):
                 for i in range(len(writes)):
                     values = routes.rows(i, side)[:, : end - start]
@@ -83,7 +86,10 @@ def native_reference(layer, x, rows, shape):
                         dict(row, start=start, end=end, batch=list(block.batch))
                         for row in histogram(values, side, g, i, block.heads[0])
                     )
-    return result, {"structural_fp64": structural, "encoded": encoded, "executed_work": None}
+    products = [row for row in support.report(len(writes)) if row["level"] == "product"]
+    return result, {
+        "structural_fp64": structural, "encoded": encoded, "products": products, "executed_work": None,
+    }
 
 
 def reference(mixer, spec, x, rows):

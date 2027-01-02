@@ -375,3 +375,26 @@ def test_learned_cost_matches_the_selected_layer_and_observed_plan():
         records["learned_session.example"] = dict(timing, built=dict(built, **{field: {}}))
         with pytest.raises(ValueError, match="unmatched"):
             joined(records, "example", winner, split, window, "decision")
+
+
+def test_learned_slot_support_pools_heads_and_keeps_terms_distinct():
+    from fsla_bench.train.cost import _product_support
+
+    mixer = {"heads": 2, "routing": {"widths": [4, 8], "read": [{}, {}]}}
+    rows = [
+        {
+            "side": side, "term": term, "head": h, "level": "product", "samples": 12,
+            "mean": m + h, "p50": m, "p90": m + 2, "p99": m + 3,
+        }
+        for side, term, m in (("write", None, 1), ("read", 0, 5), ("read", 1, 10))
+        for h in range(2)
+    ]
+    route = {"workload": {"shape": [3, 4, 128], "mixer": mixer}, "support": {"products": rows}}
+    assert _product_support(route) == {
+        "write": {"samples": 24, "mean": 1.5},
+        "read": {"0": {"samples": 24, "mean": 5.5}, "1": {"samples": 24, "mean": 10.5}},
+    }
+    for change in ({"samples": 11}, {"p90": 30}, {"head": 1}, {"term": 0}):
+        bad = [dict(rows[0], **change), *rows[1:]]
+        with pytest.raises(ValueError, match="support"):
+            _product_support(dict(route, support={"products": bad}))
