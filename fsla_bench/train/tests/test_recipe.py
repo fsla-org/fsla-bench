@@ -162,7 +162,7 @@ def test_batch_order_and_partial_validation(monkeypatch):
     spec = resolved["runs"][next(iter(smoke["roster"].values()))["run"]]
     split = dict(smoke["validation"]["standard"], examples=3)
     model, device = checkpoint.construct(spec)
-    counts = mqar.score(model, split, 4096, device)["all"]
+    counts = mqar.score(model, split, device)["all"]
     assert mqar.validation(model, {"standard": split}, device) == counts["correct"] / counts["total"]
     seen = []
     spec["train"]["segments"].append(dict(spec["train"]["segments"][0], length=24, examples=3))
@@ -254,7 +254,7 @@ def test_staged_multiepoch_resume_preserves_every_update(tmp_path, monkeypatch, 
     model, device = checkpoint.construct(spec)
     loop.restore(model, resumed["model"])
     split = smoke["tests"]["standard"]
-    assert staged(paths).score(model, split, smoke["window"], device) == mqar.score(model, split, smoke["window"], device)
+    assert staged(paths).score(model, split, device) == mqar.score(model, split, device)
 
 
 def test_split_reuse_across_configurations():

@@ -8,7 +8,7 @@ import torch
 from fsla_bench.train import loop
 from fsla_bench.train.dataset import generate
 from fsla_bench.train.model import Backbone
-from fsla_bench.train.mqar import Task, positions
+from fsla_bench.train.mqar import Task
 from fsla_bench.train.studies import Split, matrix
 
 mqar = Task(generate)
@@ -40,7 +40,7 @@ def test_fit(tmp_path):
     assert result["history"] == state["history"]
     for x, y in zip(model.parameters(), resumed.parameters(), strict=True):
         assert torch.equal(x, y)
-    assert mqar.score(resumed, study["tests"]["standard"], study["window"], device)["all"]["total"] == 8
+    assert mqar.score(resumed, study["tests"]["standard"], device)["all"]["total"] == 8
     with pytest.raises(ValueError, match="predecessor"):
         loop.fit(resumed, mqar, spec, device, 2, end, previous)
 
@@ -81,21 +81,28 @@ def test_label_projection_and_causality():
     torch.testing.assert_close(layer(inputs)[:, :8], full[:, :8])
 
 
-def test_sources_and_coverage():
-    from fsla_bench.train.studies import graph
+def test_designated_queries_only():
+    # Repeated filler keys outside the labels must contribute nothing.
+    x = torch.tensor([[1, 6, 2, 7, 1, 2, 1, 2], [2, 7, 1, 6, 2, 1, 1, 2]])
+    y = torch.tensor([[-100, -100, -100, -100, 6, -100, -100, 7],
+                      [-100, -100, -100, -100, 7, -100, 6, -100]])
 
-    x = torch.tensor([[1, 6, 1, 6, 1, 1]])
-    y = torch.tensor([[-100, -100, -100, -100, 6, -100]])
-    _, s, q = positions(x, y, 1)
-    assert int(s) == 1 and int(q) == 4
-    studies = graph()
-    assert len(studies["studies"]["reference"]["roster"]) == 2 * 2 * 3
-    capacity = studies["studies"]["capacity"]
-    for condition in capacity["tests"].values():
-        short = dict(condition, examples=2)
-        _, source, query = positions(*mqar.data(short), short["pairs"])
-        if short["length"] == 4096:
-            assert not ((source // 4096) != (query // 4096)).any()
+    class Predict(torch.nn.Module):
+        def forward(self, inputs, mask):
+            return torch.nn.functional.one_hot(inputs[mask] + 5, 8).float()
+
+    task = Task(lambda _: (x, y))
+    split = {"length": 8, "pairs": 2, "batch": 1, "examples": 2, "vocab": 8}
+    assert task.score(Predict(), split, "cpu")["all"] == {"correct": 4, "total": 4}
+    y[0, 4] = 5
+    assert task.score(Predict(), split, "cpu")["all"] == {"correct": 3, "total": 4}
+    for bad in (-100, 2, 8):
+        y[0, 4] = bad
+        with pytest.raises(ValueError, match="designated"):
+            task.score(Predict(), split, "cpu")
+    y[0, 4], y[0, 2] = -100, 6
+    with pytest.raises(ValueError, match="designated"):
+        task.score(Predict(), split, "cpu")
 
 
 def test_end_to_end(tmp_path):
@@ -223,10 +230,7 @@ def test_selection_requires_every_seed_and_every_rate():
                 "counts": {
                     "length": split["length"],
                     "pairs": split["pairs"],
-                    "window": 4096,
                     "all": counts,
-                    "same": counts,
-                    "cross": {"correct": 0, "total": 0},
                 },
             }
     selected = evidence.select(study, records)["configs"]
@@ -242,8 +246,8 @@ def test_selection_requires_every_seed_and_every_rate():
     assert partial["fa4-w128"]["status"] == "incomplete" and partial["fsla-w128"]["status"] == "ok"
     assert any(x["reason"] == "nonfinite gradient" for x in partial["fa4-w128"]["attempts"])
     records[case] = previous
-    previous["counts"]["cross"]["total"] = 1
-    with pytest.raises(ValueError, match="joint"):
+    previous["counts"]["all"]["total"] -= 1
+    with pytest.raises(ValueError, match="coverage"):
         evidence.select(study, records)
 
 

@@ -193,7 +193,7 @@ def measure(spec, stage, task, action, execution, out, prior=None):
                 else:
                     if split["split"] != ("validation" if stage == "validate" else "test"):
                         raise ValueError("wrong split")
-                    row["counts"] = task.score(model, split, window, device)
+                    row["counts"] = task.score(model, split, device)
     except unsupported as exc:
         row.update(status="unsupported", reason=str(exc))
     except FloatingPointError as exc:

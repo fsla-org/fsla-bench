@@ -53,8 +53,8 @@ def test_device(method, tmp_path, monkeypatch):
         monkeypatch.setattr(checkpoint, "construct", construct)
     model, _ = checkpoint.reload_model(tmp_path / "4" / "weights.pt", result, spec)
     split = study["tests"]["standard"]
-    scores = mqar.score(model, split, study["window"], device)
-    assert evidence.checked(split, study["window"], scores) is not None
+    scores = mqar.score(model, split, device)
+    assert evidence.checked(split, scores) is not None
     assert result["inventory"]["implementation"] == spec["model"]["blocks"][1]["implementation"]
     observation = learned.observe(model, mqar, split, device, result)
     execution = dict(result["execution"], datasets={p.name: checkpoint.describe(p) for p in files})

@@ -40,21 +40,6 @@ def loss(logits, targets):
     return F.cross_entropy(logits.float(), targets)
 
 
-def positions(inputs, labels, pairs):
-    row, query = torch.where(labels != -100)
-    prefix = inputs[row, : 2 * pairs : 2]
-    match = prefix == inputs[row, query, None]
-    source = match.long().argmax(-1) * 2 + 1
-    if (
-        not torch.all(match.sum(-1) == 1)
-        or not torch.all((labels != -100).sum(-1) == pairs)
-        or not torch.all(inputs[row, source] == labels[row, query])
-        or not torch.all(query >= 2 * pairs)
-    ):
-        raise ValueError("the designated MQAR source or scored query is inconsistent")
-    return row, source, query
-
-
 class Task:
     supervision = staticmethod(supervision)
     loss = staticmethod(loss)
@@ -63,21 +48,32 @@ class Task:
         self.data = data
 
     @torch.no_grad()
-    def score(self, model, split, window, device):
+    def score(self, model, split, device):
         inputs, labels = self.data(split)
-        counts = {name: {"correct": 0, "total": 0} for name in ("all", "same", "cross")}
+        length, pairs, vocab = split["length"], split["pairs"], split["vocab"]
+        if inputs.shape != labels.shape or inputs.shape != (split["examples"], length):
+            raise ValueError("invalid scoring data shape")
+        correct = total = 0
         model.eval()
-        for x, y in zip(inputs.split(split["batch"]), labels.split(split["batch"]), strict=False):
-            row, source, query = positions(x.long(), y, split["pairs"])
-            cross = (query // window) != (source // window)
-            output = model(x.to(device, dtype=torch.long), (y != -100).to(device))
-            if not torch.isfinite(output).all():
+        for x, y in zip(inputs.split(split["batch"]), labels.split(split["batch"]), strict=True):
+            tokens = x.long()
+            mask = y != -100
+            targets = y[mask]
+            if (
+                not torch.all(mask.sum(-1) == pairs)
+                or mask[:, :2 * pairs].any()
+                or not torch.all((tokens >= 0) & (tokens < vocab))
+                or not torch.all((targets >= vocab // 2) & (targets < vocab))
+            ):
+                raise ValueError("invalid MQAR inputs or designated labels")
+            logits = model(tokens.to(device), mask.to(device))
+            if logits.shape != (targets.numel(), vocab):
+                raise ValueError("wrong number of query predictions or vocabulary size")
+            if not torch.isfinite(logits).all():
                 raise FloatingPointError("nonfinite logits")
-            correct = output.argmax(-1).cpu() == y[row, query]
-            for name, mask in (("all", torch.ones_like(cross)), ("same", ~cross), ("cross", cross)):
-                counts[name]["correct"] += int(correct[mask].sum())
-                counts[name]["total"] += int(mask.sum())
-        return dict(length=split["length"], pairs=split["pairs"], window=window, **counts)
+            correct += int((logits.argmax(-1).cpu() == targets).sum())
+            total += targets.numel()
+        return {"length": length, "pairs": pairs, "all": {"correct": correct, "total": total}}
 
     @torch.no_grad()
     def validation(self, model, splits, device):

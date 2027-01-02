@@ -120,7 +120,11 @@ digest and producing code in the routing observation and check them before repor
 4. With that validation set frozen, build the evaluate and routing labels for each selected
    configuration, seed and test condition. Every test length uses the identical checkpoint.
    The standard generator labels only designated queries. The source is the corresponding value
-   in the key/value prefix. Joint counts separate same-window from cross-window queries.
+   in the key/value prefix. Compare the prediction at each designated label directly
+   with its target. Verify the input and target ranges, shape, query placement and
+   exact count per example. Report overall correct and total counts under `counts.all`
+   and the mean and population standard deviation across seeds under `scores.all`.
+   The observation window identifies the native plan. It does not partition accuracy.
 5. Pin the held-out observations. For a device case, learned_session and learned_memory take the
    same routing observation. The isolated layer includes output projection. The observation
    records input and output digests from the original backbone. The numerical screen covers labeled rows.
@@ -224,8 +228,7 @@ Use the reference optimizer and stopping rule with one initial rate of
 0.001 and a 16-epoch cosine horizon. Seeds 123, 124 and 125 give nine fits. Validation
 checks every seed at that rate. All 19 held-out conditions reuse each of the nine
 checkpoints, yielding 144 cases at the training loads and 27 high-load cases.
-Report joint same-window and cross-window counts. The 4,096-token
-condition is intra-only. A slice with no queries has unavailable accuracy.
+
 
 Set CAPACITY_BATCH to 8 or 16 in the study declarations. The default of 8 gives 1,024
 updates per epoch. A batch of 16 gives 512. CAPACITY_EXAMPLES controls the validation

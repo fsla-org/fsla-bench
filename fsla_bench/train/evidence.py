@@ -13,17 +13,13 @@ from fsla_devtools.results.store import key as store_key
 from .identity import complete, key
 
 
-def checked(condition, window, counts):
-    if (counts["length"], counts["pairs"], counts["window"]) != (condition["length"], condition["pairs"], window):
+def checked(condition, counts):
+    if (counts["length"], counts["pairs"]) != (condition["length"], condition["pairs"]):
         raise ValueError("wrong condition")
-    for side in ("all", "same", "cross"):
-        a, n = counts[side]["correct"], counts[side]["total"]
-        if type(a) is not int or type(n) is not int or not 0 <= a <= n:
-            raise ValueError("invalid query counts")
-    for field in ("correct", "total"):
-        if counts["same"][field] + counts["cross"][field] != counts["all"][field]:
-            raise ValueError("joint slices do not sum to overall counts")
-    if counts["all"]["total"] != condition["examples"] * condition["pairs"]:
+    a, n = counts["all"]["correct"], counts["all"]["total"]
+    if type(a) is not int or type(n) is not int or not 0 <= a <= n:
+        raise ValueError("invalid query counts")
+    if n != condition["examples"] * condition["pairs"]:
         raise ValueError("incomplete query coverage")
     return accuracy(counts["all"])
 
@@ -150,7 +146,7 @@ def select(study, records):
                     if row["status"] != "ok":
                         continue
                     check_observation(row, ref, "validate", split, study["window"])
-                    value = checked(split, study["window"], row["counts"])
+                    value = checked(split, row["counts"])
                     attempt.update(source=row["source"], counts=row["counts"])
                     values.append(value)
             if len(values) == len(study["seeds"]) * len(study["validation"]):
@@ -184,7 +180,8 @@ def report(study, selection, records, name):
                 if row["status"] == "ok":
                     ref = result["winners"][str(seed)]
                     check_observation(row, ref, "evaluate", split, study["window"], key(selection))
-                    checked(split, study["window"], row["counts"])
+                    checked(split, row["counts"])
+                    row = dict(row, counts={k: row["counts"][k] for k in ("length", "pairs", "all")})
                 entry = {"seed": seed, "result": row}
                 if result["status"] == "ok":
                     from .cost import joined
@@ -198,15 +195,11 @@ def report(study, selection, records, name):
                         key(selection),
                     )
                 seeds.append(entry)
-            stats = {}
-            for side in ("all", "same", "cross"):
-                scores = [accuracy(r["result"]["counts"][side]) for r in seeds if r["result"]["status"] == "ok"]
-                if len(scores) == len(seeds) and None not in scores:
-                    scores = list(map(float, scores))
-                    stats[side] = {"mean": mean(scores), "population_sd": pstdev(scores)}
-                else:
-                    stats[side] = None
-            groups.append({"config": config, "case": case, "seeds": seeds, "scores": stats})
+            scores = [float(accuracy(r["result"]["counts"]["all"])) for r in seeds if r["result"]["status"] == "ok"]
+            stats = None
+            if len(scores) == len(seeds):
+                stats = {"mean": mean(scores), "population_sd": pstdev(scores)}
+            groups.append({"config": config, "case": case, "seeds": seeds, "scores": {"all": stats}})
     # Pair the same held-out condition and roster. No cost claim follows from a quality delta.
     lookup = {(g["config"], g["case"]): g["scores"] for g in groups}
     comparisons = []
