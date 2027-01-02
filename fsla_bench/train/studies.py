@@ -83,7 +83,7 @@ def routing(widths, terms, *, bias=False):
     }
 
 
-def model(method, width, heads, dv, route=None, *, length=1024):
+def model(method, width, heads, dv, route=None, *, length=1024, copy_write_to_read=False):
     if (
         any(type(v) is not int for v in (width, heads, dv))
         or min(width, heads, dv) < 1
@@ -111,6 +111,10 @@ def model(method, width, heads, dv, route=None, *, length=1024):
         )
         if method == "fla":
             mixer.update(normalize=True, feature_map="elu+1", mode="chunk")
+    if copy_write_to_read:
+        if method != "fsla" or len(route["read"]) != 1:
+            raise ValueError("write-to-read initialization requires a single FSLA read term")
+        mixer["initialization"] = "copy_write_to_read_v1"
     return {
         "width": width,
         "backbone": "zoology.LanguageModel",
@@ -233,10 +237,10 @@ def matrix(*, additional_tests=None, capacity_batch=CAPACITY_BATCH, capacity_exa
     experiment("reference", reference, train, validation, held)
     controls = {m: model(m, 128, 2, 64, length=max(LENGTHS)) for m in ("fa4", "fla")}
     variants = {
-        f"alt-{w}-g{g}": model("fsla", 128, 2, 64, routing([w] * 4, g), length=max(LENGTHS))
-        for w, g in product((4, 8, 16), (1, 4))
+        f"alt-{w}-g1": model("fsla", 128, 2, 64, routing([w] * 4, 1), length=max(LENGTHS), copy_write_to_read=True)
+        for w in (4, 8, 16)
     }
-    small = controls | {"alt-16-g4": variants["alt-16-g4"]}
+    small = controls | {"alt-16-g1": variants["alt-16-g1"]}
     fixture("device", small, Split("train", 201, 4, 1, 128, 8, 256), 0.003, 1, "cuda")
     long_train = [
         Split("train", 3000 + i, 2048, capacity_batch, 8192, load, 65536)

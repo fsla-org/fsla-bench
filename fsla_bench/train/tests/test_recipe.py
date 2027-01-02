@@ -256,8 +256,10 @@ def test_paper_matrix_and_workload_controls():
 
     g = studies.graph()
     ref, capacity = (g["studies"][s] for s in ("reference", "capacity"))
-    assert len(ref["roster"]) == 36 and len(capacity["roster"]) == 96
-    assert len(ref["cases"]) == 63 and len(capacity["cases"]) == 456
+    assert len(ref["roster"]) == 36 and len(capacity["roster"]) == 60
+    assert len(ref["cases"]) == 63 and len(capacity["cases"]) == 285
+    selected = {(slot["config"], slot["seed"]) for study in (ref, capacity) for slot in study["roster"].values()}
+    assert len(selected) == 24
     conditions = {(s["length"], s["pairs"]) for s in capacity["tests"].values()}
     usual = set(product((4096, 8192, 16384, 32768), (32, 128, 512, 1024)))
     assert conditions == usual | {(32768, k) for k in (2048, 4096, 8192)}
@@ -266,7 +268,7 @@ def test_paper_matrix_and_workload_controls():
         (8192, k) for k in (32, 128, 512, 1024)
     }
     assert all(s["split"] == "test" for s in capacity["tests"].values())
-    assert sum(c["split"]["pairs"] > 1024 for c in capacity["cases"].values()) == 72
+    assert sum(c["split"]["pairs"] > 1024 for c in capacity["cases"].values()) == 45
     assert all(s["examples"] == 500 for s in (*capacity["tests"].values(), *capacity["validation"].values()))
     members = set()
     for slot in capacity["roster"].values():
@@ -281,13 +283,13 @@ def test_paper_matrix_and_workload_controls():
         if mixer["method"] == "fsla":
             route = mixer["routing"]
             members.add((tuple(route["widths"]), len(route["read"])))
-    assert members == set(product(((4,) * 4, (8,) * 4, (16,) * 4), (1, 4)))
+    assert members == {((w,) * 4, 1) for w in (4, 8, 16)}
     assert {slot["config"] for slot in capacity["roster"].values()} == {
-        "fa4", "fla", "alt-4-g1", "alt-4-g4", "alt-8-g1", "alt-8-g4", "alt-16-g1", "alt-16-g4",
+        "fa4", "fla", "alt-4-g1", "alt-8-g1", "alt-16-g1",
     }
     adjusted = studies.graph(capacity_batch=16, capacity_examples=64)
     alt = adjusted["studies"]["capacity"]
-    assert len(alt["roster"]) == 96 and len(alt["cases"]) == 456
+    assert len(alt["roster"]) == 60 and len(alt["cases"]) == 285
     assert all(s["examples"] == 64 for s in (*alt["tests"].values(), *alt["validation"].values()))
     assert all(adjusted["runs"][s["run"]]["recipe"]["updates"] == 512 * 32 for s in alt["roster"].values())
     assert adjusted["studies"]["reference"] == ref
@@ -303,13 +305,17 @@ def test_all_mqar_fsla_factors_alternate_entmax_two_and_softmax():
         for slot in g["studies"][name]["roster"].values():
             mixer = g["runs"][slot["run"]]["model"]["blocks"][1]
             if mixer["method"] != "fsla":
+                assert "initialization" not in mixer
                 continue
             seen = True
             route = mixer["routing"]
             assert route["write"]["levels"] == [sparse, dense, sparse, dense]
             assert all(term["levels"] == [dense, sparse, dense, sparse] for term in route["read"])
-            if name != "capacity":
+            if name == "reference":
                 assert route["widths"] == [16] * 4 and len(route["read"]) == 4
+                assert "initialization" not in mixer
+            else:
+                assert len(route["read"]) == 1 and mixer["initialization"] == "copy_write_to_read_v1"
         assert seen
 
 

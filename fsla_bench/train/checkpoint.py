@@ -99,6 +99,8 @@ def chunk(spec, task, start, end, out, execution, prior=None):
         previous = load(prior / "resume.pt", metadata["resume"])
         attempt = metadata["attempt"]
     model, device = construct(spec)
+    if previous is None:
+        model.initialize_fit()
     record = {
         "schema": "training-result/v1",
         "stage": "fit",

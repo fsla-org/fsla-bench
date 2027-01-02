@@ -10,8 +10,8 @@ from fsla_bench.train.mqar import staged
 from fsla_bench.train.studies import matrix
 
 
-@pytest.mark.parametrize("method", ["fa4", "fla", "alt-16-g4"])
-def test_device(method, tmp_path):
+@pytest.mark.parametrize("method", ["fa4", "fla", "alt-16-g1"])
+def test_device(method, tmp_path, monkeypatch):
     files = list(Path("train").glob("data.*.pt"))
     mqar = staged(files)
     m = matrix()
@@ -19,6 +19,16 @@ def test_device(method, tmp_path):
     (slot,) = [s for s in study["roster"].values() if s["config"] == method]
     spec = m["runs"][slot["run"]]
     device = torch.device("cuda")
+    snapshots = []
+    if method == "alt-16-g1":
+        construct = checkpoint.construct
+
+        def watch(spec):
+            model, dev = construct(spec)
+            model.register_forward_pre_hook(lambda module, _: snapshots.append(module.mixer.route_W.detach().clone()))
+            return model, dev
+
+        monkeypatch.setattr(checkpoint, "construct", watch)
     for start in (0, 2):
         result = checkpoint.measure(
             spec,
@@ -30,6 +40,17 @@ def test_device(method, tmp_path):
             tmp_path / "2" if start else None,
         )
         assert result["status"] == "ok", result.get("reason")
+        if snapshots and start == 0:
+            saved = checkpoint.load(tmp_path / "2" / "resume.pt", result["resume"])
+            resumed = next(v for k, v in saved["model"].items() if k.endswith(".route_W"))
+    if method == "alt-16-g1":
+        first, updated, restored, _ = snapshots
+        n = (first.shape[1] - 2) // 2
+        assert torch.equal(first[:, :n], first[:, n:2 * n])
+        assert torch.equal(first[:, -2], first[:, -1])
+        assert not torch.equal(updated[:, :n], updated[:, n:2 * n])
+        assert torch.equal(restored.cpu(), resumed)
+        monkeypatch.setattr(checkpoint, "construct", construct)
     model, _ = checkpoint.reload_model(tmp_path / "4" / "weights.pt", result, spec)
     split = study["tests"]["standard"]
     scores = mqar.score(model, split, study["window"], device)

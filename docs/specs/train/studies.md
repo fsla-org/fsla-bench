@@ -31,8 +31,9 @@ as resolved by the pinned Zoology fork. Use its width-128 setting with two heads
 64 value channels per head. Compare native FA4, normalized FLA and FSLA with four
 levels of width 16 and four terms. All MQAR FSLA models alternate entmax with
 alpha 2.0 and softmax. Writers use entmax at levels 1 and 3, readers at 2 and 4.
-All other levels use softmax. The device fixture uses the same routing. Route gains
-use the native initialization. Synthetic timing gain settings have no effect on these fits.
+All other levels use softmax. Reference mixers use native initialization.
+Synthetic timing gain settings have no effect on these fits. The device fixture
+exercises the capacity model's one-term initialization.
 
 Train on the following segments in order. Never shuffle, pack lengths together or drop a
 partial batch. Both inputs and query targets come from the pinned single-pass generator
@@ -182,9 +183,18 @@ condition. The report reads each condition separately.
 ## Capacity MQAR
 
 Hold width at 128 with two heads, 64 value channels and a vocabulary of 65,536. Use
-FA4, normalized FLA and six alternating FSLA variants. Cross four levels of width
-4, 8 or 16 with one or four read terms. The relative quality and cost of one
-and four terms are open questions.
+FA4 and normalized FLA with their native defaults. The three alternating FSLA
+models have four levels of width 4, 8 or 16 and one read term per head.
+
+A capacity FSLA fit records `copy_write_to_read_v1` in
+`model.blocks[1].initialization`. After constructing the full model and before
+creating the FP32 master weights, copy each head's write projection to the
+corresponding read projection at every level. Also copy the head's write gain
+projection and gain bias to the read gain. The two sides have separate parameter
+rows and retain their alternating sparsemax and softmax activations from the first
+update. The copy consumes no extra random draw. A resumed fit restores both sides
+from its checkpoint. The initialization is part of fit identity, while the data
+splits, optimizer and validation rule remain shared with the controls.
 
 | Split | Lengths | Pairs at each length | Examples per condition |
 | --- | --- | --- | ---: |
@@ -199,8 +209,8 @@ They never enter validation, stopping or checkpoint selection.
 
 All methods, model seeds and rates reuse the same 8,192 distinct training sequences
 each epoch. The reference optimizer, stopping rule, rate grid and model seeds give
-96 capacity fits. All 19 held-out conditions reuse each of the 24 selected checkpoints,
-yielding 384 cases at the training loads and 72 high-load cases. Report joint same-window and cross-window counts. The 4,096-token
+60 capacity fits. All 19 held-out conditions reuse each of the 15 selected checkpoints,
+yielding 240 cases at the training loads and 45 high-load cases. Report joint same-window and cross-window counts. The 4,096-token
 condition is intra-only. A slice with no queries has unavailable accuracy.
 
 Set CAPACITY_BATCH to 8 or 16 in the study declarations. The default of 8 gives 1,024
@@ -227,13 +237,13 @@ and cache replication. A resumed action also reads its previous optimizer checkp
 The host resolves its output to a continuation or final weights. Allow for transfer of
 both checkpoints when the host cache is cold.
 
-The 36 reference and 96 capacity fits select 33 checkpoints across the two studies.
-At two epochs per chunk, the full 32 epochs require at most 576 reference and 1,536
-capacity chunks. Count the 636 validation observations separately. Each of the 519
+The 36 reference and 60 capacity fits select 24 checkpoints across the two studies.
+At two epochs per chunk, the full 32 epochs require at most 576 reference and 960
+capacity chunks. Count the 492 validation observations separately. Each of the 348
 held-out cases has a score, routing observation, learned timing and memory pass.
-The CPU and device fixtures are excluded. Final checkpoints total about 3.4 GB of
+The CPU and device fixtures are excluded. Final checkpoints total about 2.2 GB of
 tensor data before serialization. Keeping all 15 intermediate optimizer checkpoints
-for every fit would require about 205 GB before cache eviction. These are estimates
+for every fit would require about 132 GB before cache eviction. These are estimates
 for the default matrix. Record observed chunk times before pricing a campaign.
 
 Use the fit macro's chunk_epochs setting to choose how many epochs to attempt under
@@ -252,14 +262,17 @@ For a first run use a private prefix of a real fit. The following targets select
 | --- | --- | --- |
 | FA4 | `//train:fit.fa4-w128-52fba04b9ab8d9b1.step1414` | `//train:fit.fa4-f185b3ffe35d902c.step2048` |
 | FLA | `//train:fit.fla-w128-d3fb09f0963223a4.step1414` | `//train:fit.fla-b5d0fbd343bc0521.step2048` |
-| Alternating FSLA, width 16 per level, four terms | `//train:fit.fsla-w128-0504e644eee868cd.step1414` | `//train:fit.alt-16-g4-4526d2ddc892e123.step2048` |
+| Alternating FSLA 16⁴, four reference terms and one capacity term | `//train:fit.fsla-w128-0504e644eee868cd.step1414` | `//train:fit.alt-16-g1-f9ab46b7905e18b7.step2048` |
+
+The other two capacity prefixes are `//train:fit.alt-4-g1-6b1b55d2c8ad262e.step2048`
+and `//train:fit.alt-8-g1-bc1393bd63876180.step2048`.
 
 Build the next prefix of the same fit to continue. For example,
-`//train:fit.alt-16-g4-4526d2ddc892e123.step4096` depends on the completed step 2,048
+`//train:fit.alt-16-g1-f9ab46b7905e18b7.step4096` depends on the completed step 2,048
 prefix. The full fit label without the step suffix stores the final result. For this
-fit the 1,024-pair validation label is `//train:validate.alt-16-g4-4526d2ddc892e123.kv1024`.
+fit the 1,024-pair validation label is `//train:validate.alt-16-g1-f9ab46b7905e18b7.kv1024`.
 After selection the 32,768-token held-out labels end in
-`capacity.alt-16-g4.123.t32768-kv1024`.
+`capacity.alt-16-g1.123.t32768-kv1024`.
 
 ## Why
 
