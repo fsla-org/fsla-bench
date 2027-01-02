@@ -308,6 +308,27 @@ fit the 1,024-pair validation label is `//train:validate.alt-16-g1-be5db3cf1f171
 After selection the 32,768-token held-out labels end in
 `capacity.alt-16-g1.123.t32768-kv1024`.
 
+## Grouped checkpoint scoring
+
+Validation loads each final checkpoint once and scores all its validation conditions in
+one action. Held-out scoring uses one action per selected reference checkpoint and one
+per selected capacity checkpoint and token length. Selection takes only pinned fit
+and validation records. The held-out actions depend on that selection.
+
+Every condition keeps its public label, declared split, dataset digest, counts and
+independent stored sample ID. The shared worker reads one split at a time and uses
+the same query scoring code. A nonfinite or unsupported score is recorded for that
+condition and scoring continues. An invalid input, broken runtime or timeout fails the
+action, so no outputs from that attempt are published. Existing pinned scores continue
+to work with the report.
+
+The 120 scientific validation scores use 21 accelerator actions. The 213 held-out
+scores use 42. These actions retain the 360-second timeout. Under the paper workload,
+a group holds at most seven splits. The largest capacity group stages about 438 MiB
+of split data plus the checkpoint and common worker inputs. Check cold transfer and
+execution time on the intended provider before starting a sweep. Grouping applies to
+accuracy only. Routing diagnostics, learned timing and peak memory remain separate.
+
 ## Why
 
 The training seed, model, training data and update recipe identify a fit. Selecting a learning

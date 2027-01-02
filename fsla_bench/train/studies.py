@@ -287,7 +287,8 @@ def graph(**options):
 
     result = json.loads(canonical(matrix(**options)))
     valid = {}
-    for _name, study in result["studies"].items():
+    evaluation_groups = {}
+    for name, study in result["studies"].items():
         cases = {}
         for identity, slot in study["roster"].items():
             for condition, split in study["validation"].items():
@@ -302,7 +303,13 @@ def graph(**options):
                 if s["config"] == config and s["seed"] == seed
             }
             for condition, split in study["tests"].items():
-                cases[f"{config}.{seed}.{condition}"] = {
+                slot = f"{config}.{seed}"
+                case = f"{slot}.{condition}"
+                group = f"{name}.{slot}"
+                if name == "capacity":
+                    group += f".t{split['length']}"
+                evaluation_groups.setdefault(group, []).append(f"{name}.{case}")
+                cases[case] = {
                     "config": config,
                     "seed": seed,
                     "options": options,
@@ -310,5 +317,9 @@ def graph(**options):
                     "window": study["window"],
                 }
         study["cases"] = cases
+    validation_groups = {}
+    for case, entry in valid.items():
+        validation_groups.setdefault(entry["run"], []).append(case)
     result["validations"] = valid
+    result["score_groups"] = {"validate": validation_groups, "evaluate": evaluation_groups}
     return result

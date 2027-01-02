@@ -383,3 +383,31 @@ def test_qualification_runfiles_and_shared_parameter_export(tmp_path):
     descriptor = checkpoint.save(tmp_path / "weights.pt", checkpoint.portable_state(model))
     state = checkpoint.load(tmp_path / "weights.pt", descriptor)
     assert state["lm_head.weight"] is state["backbone.embeddings.word_embeddings.weight"]
+
+
+def test_score_groups_preserve_case_identity_and_selection_boundary():
+    graph = studies.graph()
+    validations = graph["validations"]
+    studies_ = graph["studies"]
+    groups = graph["score_groups"]
+    validation_groups = groups["validate"]
+    assert sorted(case for members in validation_groups.values() for case in members) == sorted(validations)
+    for run, members in validation_groups.items():
+        assert {validations[case]["run"] for case in members} == {run}
+        assert {validations[case]["split"]["split"] for case in members} == {"validation"}
+
+    cases = {f"{study}.{case}": fields for study, spec in studies_.items() for case, fields in spec["cases"].items()}
+    eval_groups = groups["evaluate"]
+    assert sorted(case for members in eval_groups.values() for case in members) == sorted(cases)
+    for group, members in eval_groups.items():
+        study = group.split(".")[0]
+        assert all(case.startswith(study + ".") for case in members)
+        assert len({(cases[case]["config"], cases[case]["seed"]) for case in members}) == 1
+        assert {cases[case]["split"]["split"] for case in members} == {"test"}
+        if study == "capacity":
+            length = int(group.rsplit(".t", 1)[1])
+            assert {cases[case]["split"]["length"] for case in members} == {length}
+    scientific_runs = {slot["run"] for name in ("reference", "capacity") for slot in studies_[name]["roster"].values()}
+    assert len(validation_groups.keys() & scientific_runs) == 21
+    assert sum(group.startswith("reference.") for group in eval_groups) == 6
+    assert sum(group.startswith("capacity.") for group in eval_groups) == 36
