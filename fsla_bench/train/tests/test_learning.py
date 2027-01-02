@@ -251,7 +251,7 @@ def test_selection_requires_every_seed_and_every_rate():
         evidence.select(study, records)
 
 
-def test_learned_layer_replay(tmp_path):
+def test_learned_layer_replay(tmp_path, monkeypatch):
     import json
 
     from fsla_devtools.results import store_step
@@ -266,7 +266,17 @@ def test_learned_layer_replay(tmp_path):
     ref = checkpoint.measure(spec, "fit", mqar, {"start": 0, "end": 8}, execution, fit)
     weights = fit / "weights.pt"
     model, device = checkpoint.reload_model(weights, ref, spec)
-    result = learned.observe(model, mqar, split, device, ref)
+    capture = learned._capture
+
+    def reordered(*args):
+        hidden, expected, labels, plan, shape = capture(*args)
+        expected[0, 0, 0] = torch.nextafter(expected[0, 0, 0], expected.new_tensor(torch.inf))
+        return hidden, expected, labels, plan, shape
+
+    with monkeypatch.context() as patch:
+        patch.setattr(learned, "_capture", reordered)
+        result = learned.observe(model, mqar, split, device, ref)
+    assert result["validation"]["repeat"]["different"] > 0
     assert result["validation"]["status"] == "passed"
     record = dict(result, checkpoint=ref, split=split, execution=execution, stage="routing", status="ok",
                   fit=key(spec), attempt=ref["attempt"])
@@ -289,13 +299,26 @@ def test_learned_layer_replay(tmp_path):
     path = tmp_path / "input.pt"
     learned.reconstruct(path, weights, record, spec, mqar, execution)
     payload = torch.load(path, map_location="cpu", weights_only=True)
-    assert set(payload) == {"identity", "state", "hidden"}
-    first = path.read_bytes()
+    assert set(payload) == {"identity", "state", "hidden", "reference", "reference_sha256"}
     path.unlink()
     learned.reconstruct(path, weights, record, spec, mqar, execution)
-    assert path.read_bytes() == first
+    assert torch.load(path, map_location="cpu", weights_only=True)["identity"] == payload["identity"]
+    with pytest.raises(ValueError, match="plan"):
+        learned.prepare(path, dict(record, plan={}), spec["model"], "cpu")
     launch = learned.prepare(path, record, spec["model"], "cpu")
-    assert learned.digest(launch()) == result["workload"]["output_digest"]
+    validation = result["validation"]
+    assert validation["errors"]["isolated"]["passed"]
+    assert validation["repeat"]["elements"] == launch().numel()
+    rows = validation["rows"]
+    wide = payload["reference"]
+    assert learned._check(launch(), rows, wide)["passed"]
+    assert not learned._check(torch.zeros_like(launch()), rows, wide)["passed"]
+    corrupt = copy.deepcopy(payload)
+    corrupt["reference"].zero_()
+    torch.save(corrupt, path)
+    with pytest.raises(ValueError, match="reference bytes"):
+        learned.prepare(path, record, spec["model"], "cpu")
+    torch.save(payload, path)
     other = copy.deepcopy(spec["model"])
     other["blocks"][1]["implementation"] = "other"
     with pytest.raises(ValueError, match="artifact"):
@@ -311,7 +334,7 @@ def test_learned_layer_replay(tmp_path):
     corrupt = copy.deepcopy(payload)
     corrupt["state"]["out.weight"].zero_()
     torch.save(corrupt, path)
-    with pytest.raises(ValueError, match="output"):
+    with pytest.raises(ValueError, match="parameter bytes"):
         learned.prepare(path, record, spec["model"], "cpu")
     payload["hidden"].zero_()
     torch.save(payload, path)
@@ -402,3 +425,17 @@ def test_learned_slot_support_pools_heads_and_keeps_terms_distinct():
         bad = [dict(rows[0], **change), *rows[1:]]
         with pytest.raises(ValueError, match="support"):
             _product_support(dict(route, support={"products": bad}))
+
+
+def test_learned_output_uses_the_fp64_screen_and_checks_all_rows_for_finiteness():
+    from fsla_bench.train import learned
+
+    wide = torch.ones((1, 2, 128), dtype=torch.float64)
+    actual = torch.ones((1, 3, 128), dtype=torch.bfloat16)
+    actual[0, 1, 0] += 0.015625
+    assert learned._check(actual, [1, 2], wide)["passed"]
+    actual[0, 1, 0] += 1
+    assert not learned._check(actual, [1, 2], wide)["passed"]
+    actual[0, 0, 0] = torch.nan
+    with pytest.raises(FloatingPointError, match="nonfinite"):
+        learned._check(actual, [1, 2], wide)

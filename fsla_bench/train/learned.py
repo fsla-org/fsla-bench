@@ -1,7 +1,6 @@
 """Capture held-out operands outside timing. The public time boundary is one projected sequence mixer."""
 
 import hashlib
-from contextlib import nullcontext
 from dataclasses import asdict
 from pathlib import Path
 
@@ -120,23 +119,31 @@ def _capture(model, task, split, device):
         captured.append((args[0].clone(), output(result).clone()))
 
     hook = model.mixer.register_forward_hook(capture)
-    native = model.spec["method"] == "fsla"
-    if native:
-        from fsla.execution.prefill import _observe_execution
     try:
-        with _observe_execution() if native else nullcontext() as plans:
-            model.backbone(x)
+        _, plan, shape = _planned(model.spec, lambda: model.backbone(x))
     finally:
         hook.remove()
     ((hidden, expected),) = captured
-    plan, shape = model.spec, None
-    if native:
-        ((_, strategy, shape),) = plans
-        plan = {"strategy": type(strategy).__name__, "parameters": asdict(strategy), "shape": asdict(shape)}
     return hidden, expected, y, plan, shape
 
 
-def _identity(hidden, expected, spec, split, checkpoint):
+def _planned(spec, launch):
+    if spec["method"] != "fsla":
+        return launch(), spec, None
+    from fsla.execution.prefill import _observe_execution
+
+    with _observe_execution() as plans:
+        result = launch()
+    ((_, strategy, shape),) = plans
+    plan = {"strategy": type(strategy).__name__, "parameters": asdict(strategy), "shape": asdict(shape)}
+    return result, plan, shape
+
+
+def _mixer_digest(state):
+    return key({name: [str(x.dtype), list(x.shape), digest(x)] for name, x in state.items()})
+
+
+def _identity(hidden, state, spec, split, checkpoint):
     return {
         "layer": 1,
         "mixer": spec,
@@ -144,27 +151,50 @@ def _identity(hidden, expected, spec, split, checkpoint):
         "shape": list(hidden.shape),
         "precision": str(hidden.dtype),
         "input_digest": digest(hidden),
-        "output_digest": digest(expected),
+        "mixer_digest": _mixer_digest(state),
         "split": key(split),
         "weights": checkpoint["artifact"]["sha256"],
         "code": checkpoint["execution"]["code"],
     }
 
 
-@torch.no_grad()
-def observe(model, task, split, device, checkpoint):
+def _check(actual, rows, wide):
+    if not torch.isfinite(actual).all():
+        raise FloatingPointError("nonfinite learned layer output")
+    return errors(actual[:, rows], wide)
+
+
+def _observation(model, task, split, device, checkpoint):
     hidden, expected, labels, plan, shape = _capture(model, task, split, device)
-    torch.testing.assert_close(output(model.mixer(hidden)), expected, rtol=0, atol=0)
     rows = torch.where((labels != -100).any(0))[0]
+    if not len(rows):
+        raise ValueError("no designated queries")
     if shape is not None:
         wide, support = native_reference(model.mixer, hidden, rows, shape)
     else:
         wide = reference(model.mixer, model.spec, hidden, rows)
         support = None
-    validation = screen({"output": errors(expected[:, rows], wide)})
-    validation.update(rows=rows.tolist(), boundary="isolated layer", oracle="fp64")
-    identity = _identity(hidden, expected, model.spec, split, checkpoint)
-    return {"workload": identity, "support": support, "plan": plan, "validation": validation}
+    state = portable_state(model.mixer)
+    identity = _identity(hidden, state, model.spec, split, checkpoint)
+    isolated, isolated_plan, _ = _planned(model.spec, lambda: output(model.mixer(hidden)))
+    if key(isolated_plan) != key(plan):
+        raise ValueError("isolated execution plan differs from the backbone")
+    validation = screen({"output": _check(expected, rows, wide), "isolated": _check(isolated, rows, wide)})
+    # Reduction order can vary between launches. Keep the full comparison as evidence.
+    validation.update(
+        rows=rows.tolist(), boundary="isolated layer", oracle="fp64",
+        repeat={"different": int((isolated != expected).sum()), "elements": expected.numel(),
+                "max_abs": (isolated.double() - expected.double()).abs().max().item(),
+                "output_digest": digest(expected), "isolated_digest": digest(isolated)},
+    )
+    observation = {"workload": identity, "support": support, "plan": plan, "validation": validation}
+    return observation, hidden, state, wide
+
+
+@torch.no_grad()
+def observe(model, task, split, device, checkpoint):
+    observation, _, _, _ = _observation(model, task, split, device, checkpoint)
+    return observation
 
 
 @torch.no_grad()
@@ -177,12 +207,17 @@ def reconstruct(path, weights, record, spec, task, execution):
             raise ValueError(f"replay {field} differ from the observation")
     model, device = reload_model(weights, record["checkpoint"], spec)
     split = record["split"]
-    hidden, expected, _, plan, _ = _capture(model, task, split, device)
-    identity = _identity(hidden, expected, model.spec, split, record["checkpoint"])
-    if identity != record["workload"] or plan != record["plan"]:
-        raise ValueError("reconstructed inputs, output or plan differ from the pinned observation")
+    replay, hidden, state, wide = _observation(model, task, split, device, record["checkpoint"])
+    if (replay["workload"] != record["workload"] or key(replay["plan"]) != key(record["plan"])
+            or replay["validation"]["rows"] != record["validation"]["rows"]):
+        raise ValueError("reconstructed operands, rows or plan differ from the pinned observation")
+    if replay["validation"]["status"] != "passed":
+        raise ValueError("reconstructed layer output failed FP64 validation")
+    # This checksum protects one serialized artifact. A fresh oracle run may round differently.
+    payload = {"identity": replay["workload"], "state": state, "hidden": hidden.cpu(),
+               "reference": wide.cpu(), "reference_sha256": digest(wide)}
     with path.open("wb") as stream:
-        torch.save({"identity": identity, "state": portable_state(model.mixer), "hidden": hidden.cpu()}, stream)
+        torch.save(payload, stream)
 
 
 def cell(name, **params):
@@ -216,8 +251,17 @@ def prepare(path, record, model, device):
     def launch():
         return output(mixer(hidden))
 
-    if digest(launch()) != identity["output_digest"]:
-        raise ValueError("isolated mixer output differs from the pinned observation")
+    if _mixer_digest(mixer.state_dict()) != identity["mixer_digest"]:
+        raise ValueError("mixer parameter bytes differ")
+    wide = payload["reference"]
+    if wide.dtype != torch.float64 or digest(wide) != payload["reference_sha256"]:
+        raise ValueError("FP64 reference bytes differ")
+    rows = record["validation"]["rows"]
+    actual, plan, _ = _planned(identity["mixer"], launch)
+    if key(plan) != key(record["plan"]):
+        raise ValueError("isolated execution plan differs from the pinned observation")
+    if not _check(actual, rows, wide.to(device))["passed"]:
+        raise ValueError("isolated mixer output failed FP64 validation")
     return launch
 
 

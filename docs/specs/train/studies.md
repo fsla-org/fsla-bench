@@ -127,7 +127,13 @@ digest and producing code in the routing observation and check them before repor
    The observation window identifies the native plan. It does not partition accuracy.
 5. Pin the held-out observations. For a device case, learned_session and learned_memory take the
    same routing observation. The isolated layer includes output projection. The observation
-   records input and output digests from the original backbone. The numerical screen covers labeled rows.
+   pins the exact hidden input, mixer parameters, designated rows and execution plan.
+   Screen the backbone and isolated layer independently on labeled rows against the same FP64
+   equations. Require finite output everywhere. Record both output hashes, the number of differing
+   elements and the maximum difference because parallel reductions can vary in order.
+   Reconstruction verifies those operands and repeats the numerical screen. The timing and memory
+   workers validate the isolated layer against the reconstructed FP64 values during setup. The reference
+   lives only in the disposable Bazel operand and setup, outside the measured call.
    Structural support in FP64 and encoded routing support are separate diagnostics. Neither counts
    GPU instructions. These labels measure the actual small model.
 6. Pin cost sessions and rebuild the report. Report outputs preserve each seed, query counts, mean
@@ -175,10 +181,12 @@ Timing and memory share a single cacheable Bazel operand action for the case. Af
 the host verifies selection and validation, it imports the selected weights by digest.
 A cache miss runs the backbone in evaluation mode on the first held-out batch. The
 action checks the staged data and FSLA candidate against the original observation,
-then the hidden input, expected output and plan. It caches only the hidden input,
-mixer state and identity. A mismatch fails the action. The action never refits the
-model or publishes new evidence. Each measurement worker checks the input and an
-untimed output against the pinned digests before measurement.
+then verifies the hidden input, mixer state, labeled rows and plan. It recomputes the
+FP64 oracle and checks both layer calls independently. It caches the hidden input,
+mixer state, identity and FP64 values with a checksum for that cache entry. The
+action never refits the model or publishes new evidence. Each measurement worker
+checks the cached bytes and plan, then screens one untimed call against the cached
+FP64 values. Floating-point output digests are diagnostic only.
 
 A cache miss requires an accelerator action with a 360-second timeout. Schedule a
 case's timing and memory together to maximize reuse. The cached operands are subject
