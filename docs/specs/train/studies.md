@@ -33,7 +33,7 @@ levels of width 16 and one read term per head. All MQAR FSLA models alternate en
 alpha 2.0 and softmax. Writers use entmax at levels 1 and 3, readers at 2 and 4.
 All other levels use softmax. Reference FSLA initializes read and write projections independently using the native defaults.
 Synthetic timing gain settings have no effect on these fits. The device fixture
-exercises the capacity model's one-term initialization.
+exercises the capacity model's native one-term projections.
 
 Train on the following segments in order. Never shuffle, pack lengths together or drop a
 partial batch. Both inputs and query targets come from the pinned single-pass generator
@@ -49,11 +49,11 @@ with random filler, power 0.01 and vocabulary 8,192.
 
 Batch 256 gives 707 updates per epoch. Train for at most 32 epochs. AdamW uses weight
 decay 0.1, PyTorch's default betas and epsilon, and no clipping. Sweep initial rates
-0.001, 0.0031622776601683794, 0.01 and 0.03162277660168379. After each epoch evaluate
+0.001 and 0.0031622776601683794, the two lowest Zoology rates. After each epoch evaluate
 on validation and stop at the first mean per-example accuracy strictly above 0.99.
 Otherwise advance CosineAnnealingLR once per epoch with a 32-epoch horizon and zero
 minimum. The stopping checkpoint is final. The final receipt records the actual step,
-learning rates and validation history. The 24 fits yield six selected checkpoints and
+learning rates and validation history. The 12 fits yield six selected checkpoints and
 42 held-out cases.
 
 Validation and held-out scoring each use 1,000 examples in batches of 32 for every
@@ -184,15 +184,9 @@ Hold width at 128 with two heads, 64 value channels and a vocabulary of 65,536. 
 three alternating FSLA
 models have four levels of width 4, 8 or 16 and one read term per head.
 
-A capacity FSLA fit records `copy_write_to_read_v1` in
-`model.blocks[1].initialization`. After constructing the full model and before
-creating the FP32 master weights, copy each head's write projection to the
-corresponding read projection at every level. Also copy the head's write gain
-projection and gain bias to the read gain. The two sides have separate parameter
-rows and retain their alternating sparsemax and softmax activations from the first
-update. The copy consumes no extra random draw. A resumed fit restores both sides
-from its checkpoint. The initialization is part of fit identity, while the data
-splits, optimizer and validation rule remain shared with the controls.
+Read and write projections, including the gain projections, use the independent
+native initialization. Both gain biases start at zero. Sparsemax and softmax
+alternate from the first update.
 
 | Split | Lengths | Pairs at each length | Examples per condition |
 | --- | --- | --- | ---: |
@@ -205,8 +199,15 @@ Report the three high-load conditions separately as generalization beyond the
 training loads. Their independent test draws use seeds 6000, 6001 and 6002.
 They never enter validation, stopping or checkpoint selection.
 
-All three widths and model seeds reuse the same 8,192 distinct training sequences
-each epoch. Use the reference optimizer and stopping rule with one initial rate of
+Each epoch supplies 8,192 fresh sequences in the same order of loads. All three
+widths and all model seeds share each draw. For zero-based epoch e the generator
+adds e times `train.epoch_seed_stride` to each segment seed. Capacity uses stride
+100,000 with seeds 3000 through 3003 at epoch zero. This yields 64 independent
+training splits over 16 epochs. Model RNG never supplies a data seed. The stride is
+part of the fit identity. The reference uses its fixed Zoology segments every epoch.
+Validation and test draws stay fixed for both studies.
+
+Use the reference optimizer and stopping rule with one initial rate of
 0.001 and a 16-epoch cosine horizon. Seeds 123, 124 and 125 give nine fits. Validation
 checks every seed at that rate. All 19 held-out conditions reuse each of the nine
 checkpoints, yielding 144 cases at the training loads and 27 high-load cases.
@@ -226,21 +227,25 @@ Each declared split has one content-addressed host generation target. The genera
 draws the entire segment in its original order. Current splits store two unsigned
 16-bit planes. Value IDs are in the upper half of the vocabulary, so zero represents
 an ignored label on disk. The worker restores the ignore index once and memory maps
-the token plane. Only batches move to the accelerator. The worker records artifact
-digests. No fit consumes its held-out cases.
+the token plane. Only batches move to the accelerator. Bazel stages just the distinct draws required by a
+chunk and its validation inputs. At resume the worker restores the absolute update
+and model RNG, checks any repeated file against its saved digest and extends the
+dataset inventory with the newly staged draws. No fit consumes its held-out cases.
 
 The largest plane pair occupies 64 MiB before file headers. At the default settings,
-train and validation together need about 106 MB per reference action and 334 MB per
-capacity action on a cold worker. All scientific data occupies about 1.14 GB in total.
+train and validation together need about 106 MB per reference action and 602 MB per
+two-epoch capacity action on a cold worker. All scientific data occupies about 5.16 GB in total.
 These estimates exclude interpreter inputs, checkpoint transfers, container metadata
 and cache replication. A resumed action also reads its previous optimizer checkpoint.
 The host resolves its output to a continuation or final weights. Allow for transfer of
 both checkpoints when the host cache is cold.
 
-The 24 reference and nine capacity fits select 15 checkpoints across the two studies.
-At two epochs per chunk, the schedules require at most 384 reference and 72
-capacity chunks. Count the 204 validation observations separately. Each of the 213
-held-out cases has a score, routing observation, learned timing and memory pass.
+The 12 reference and nine capacity fits select 15 checkpoints across the two studies.
+At two epochs per chunk, the schedules require at most 192 reference and 72
+capacity chunks. Count the 120 validation observations separately. Each of the 213
+held-out cases has a score. Routing, learned timing and memory are separate targets.
+The paper requests those three diagnostics only at 8,192 tokens and 1,024 pairs
+for 16⁴ capacity, once for each seed.
 The CPU and device fixtures are excluded. Each reference fit can retain up to 15
 intermediate optimizer checkpoints and each capacity fit up to seven. Account for
 cache eviction and measure checkpoint size and chunk time before pricing a campaign.
@@ -261,14 +266,14 @@ For a first run use a private prefix of a real fit. The following targets select
 | --- | --- | --- |
 | Reference | FA4 | `//train:fit.fa4-w128-52fba04b9ab8d9b1.step1414` |
 | Reference | FSLA 16⁴ G1 | `//train:fit.fsla-w128-53f654801cc9e3bc.step1414` |
-| Capacity | FSLA 4⁴ G1 | `//train:fit.alt-4-g1-349ffd551103c672.step2048` |
-| Capacity | FSLA 8⁴ G1 | `//train:fit.alt-8-g1-3ddacce338705bed.step2048` |
-| Capacity | FSLA 16⁴ G1 | `//train:fit.alt-16-g1-30ff28329ca161ad.step2048` |
+| Capacity | FSLA 4⁴ G1 | `//train:fit.alt-4-g1-39419fcae4de9a61.step2048` |
+| Capacity | FSLA 8⁴ G1 | `//train:fit.alt-8-g1-b0ea045b678ae843.step2048` |
+| Capacity | FSLA 16⁴ G1 | `//train:fit.alt-16-g1-be5db3cf1f171d58.step2048` |
 
 Build the next prefix of the same fit to continue. For example,
-`//train:fit.alt-16-g1-30ff28329ca161ad.step4096` depends on the completed step 2,048
+`//train:fit.alt-16-g1-be5db3cf1f171d58.step4096` depends on the completed step 2,048
 prefix. The full fit label without the step suffix stores the final result. For this
-fit the 1,024-pair validation label is `//train:validate.alt-16-g1-30ff28329ca161ad.kv1024`.
+fit the 1,024-pair validation label is `//train:validate.alt-16-g1-be5db3cf1f171d58.kv1024`.
 After selection the 32,768-token held-out labels end in
 `capacity.alt-16-g1.123.t32768-kv1024`.
 

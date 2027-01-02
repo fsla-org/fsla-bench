@@ -4,7 +4,7 @@ import random
 
 import torch
 
-from .identity import key
+from .identity import epoch_segments, key
 
 
 def seed_all(seed, device):
@@ -32,6 +32,19 @@ def restore(model, state):
     model.load_state_dict(state, strict=True)
 
 
+def _batches(task, train, epoch, steps):
+    batches = []
+    for split in epoch_segments(train, epoch):
+        tensors = task.data(split)
+        size, batch = split["examples"], split["batch"]
+        if any(len(t) != size for t in tensors):
+            raise ValueError("invalid dataset size")
+        batches.extend(tuple(t[i:i + batch] for t in tensors) for i in range(0, size, batch))
+    if len(batches) != steps:
+        raise ValueError("invalid epoch geometry")
+    return batches
+
+
 def fit(model, task, spec, device, start, end, previous=None, *, provenance=None, tracked=()):
     """The task owns batching semantics and loss. Data generation uses a split-local generator."""
     recipe = spec["recipe"]
@@ -39,15 +52,8 @@ def fit(model, task, spec, device, start, end, previous=None, *, provenance=None
         raise ValueError("invalid update interval or missing predecessor")
     if recipe["schedule"] != "CosineAnnealingLR" or recipe["optimizer"] != "AdamW":
         raise ValueError("unsupported update policy")
-    batches = []
-    for split in spec["train"]["segments"]:
-        tensors = task.data(split)
-        size, batch = split["examples"], split["batch"]
-        if any(len(t) != size for t in tensors):
-            raise ValueError("invalid dataset size")
-        batches.extend(tuple(t[i:i + batch] for t in tensors) for i in range(0, size, batch))
-    steps = len(batches)
-    if steps != recipe["steps_per_epoch"] or recipe["updates"] != steps * recipe["epochs"]:
+    steps = recipe["steps_per_epoch"]
+    if steps <= 0 or recipe["updates"] != steps * recipe["epochs"]:
         raise ValueError("invalid epoch geometry")
     model.train()
     params = list(model.parameters())
@@ -90,6 +96,8 @@ def fit(model, task, spec, device, start, end, previous=None, *, provenance=None
             torch.cuda.set_rng_state(previous["rng"]["cuda"], device)
     before = {name: (p, p.detach().clone()) for name, p in tracked}
     for step in range(start, end):
+        if step == start or step % steps == 0:
+            batches = _batches(task, spec["train"], step // steps, steps)
         model.zero_grad(set_to_none=True)
         args, targets = task.supervision(*(t.to(device) for t in batches[step % steps]))
         loss = task.loss(model(*args), targets)

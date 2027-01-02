@@ -72,27 +72,6 @@ class Backbone(LanguageModel):
     def mixer(self):
         return self.backbone.layers[1].sequence_mixer.mixer
 
-    @torch.no_grad()
-    def initialize_fit(self):
-        """Start independent read rows at their corresponding write values."""
-        if "initialization" not in self.spec:
-            return
-        if self.spec["method"] != "fsla" or self.spec["initialization"] != "copy_write_to_read_v1":
-            raise ValueError("unknown mixer initialization")
-        layer = self.mixer
-        layout = layer.routing.layout()
-        if (
-            layout.gain_offsets != (0, 1)
-            or layout.packed_router_width != 2 * layout.side_width
-            or layer.route_bias is not None
-        ):
-            raise ValueError("expected one untied read term, both gains and no route bias")
-        for level in range(layout.D):
-            layer.route_W[:, layout.read_columns(0, level)].copy_(layer.route_W[:, layout.write_columns(level)])
-        gain = layout.packed_router_width
-        layer.route_W[:, gain + 1].copy_(layer.route_W[:, gain])
-        layer.gain_bias[:, 1].copy_(layer.gain_bias[:, 0])
-
     def inspect(self, spec, vocab):
         w = spec["width"]
         local, p = spec["blocks"]

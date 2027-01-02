@@ -39,7 +39,12 @@ def _inputs(request, spec):
     if request["stage"] != "fit":
         return [request["split"]]
     stop = spec["recipe"]["stop"]
-    return spec["train"]["segments"] + (stop["validation"].values() if stop else [])
+    epochs = LEARNING["training_inputs"][request["run"]]
+    steps = spec["recipe"]["steps_per_epoch"]
+    if len(epochs) > 1:
+        epochs = epochs[request["start"] // steps:(request["end"] - 1) // steps + 1]
+    draws = [LEARNING["datasets"][digest] for epoch in epochs for digest in epoch]
+    return draws + (stop["validation"].values() if stop else [])
 
 def _records(names):
     refs = {}
@@ -108,7 +113,7 @@ def _fit_impl(name, visibility, chunk_epochs, timeout_s):
         for start in range(0, total, stride):
             end = min(total, start + stride)
             label = target + ".step" + str(end)
-            _worker(label, dict(stage = "fit", spec = spec, start = start, end = end), spec, before, timeout_s if spec["recipe"]["stop"] else 360)
+            _worker(label, dict(stage = "fit", run = run, spec = spec, start = start, end = end), spec, before, timeout_s if spec["recipe"]["stop"] else 360)
             before = ":" + label
         _publish(target, before, visibility)
 

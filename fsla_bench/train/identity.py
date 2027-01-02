@@ -12,6 +12,14 @@ def key(value):
     return hashlib.sha256(canonical(value).encode()).hexdigest()
 
 
+def epoch_segments(train, epoch):
+    """Resolve the ordered segments for a zero-based epoch independently of model RNG."""
+    stride = train.get("epoch_seed_stride", 0)
+    if not stride:
+        return train["segments"]
+    return [dict(split, seed=split["seed"] + epoch * stride) for split in train["segments"]]
+
+
 def complete(recipe, step, epochs):
     """An earlier checkpoint is final only on the first qualifying validation boundary."""
     if not 0 < step <= recipe["updates"]:

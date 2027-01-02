@@ -99,19 +99,23 @@ def chunk(spec, task, start, end, out, execution, prior=None):
         previous = load(prior / "resume.pt", metadata["resume"])
         attempt = metadata["attempt"]
     model, device = construct(spec)
-    if previous is None:
-        model.initialize_fit()
+    environment = dict(execution)
+    current = environment.pop("datasets", {})
+    datasets = dict(previous["datasets"]) if previous else {}
+    for name, descriptor in current.items():
+        if datasets.setdefault(name, descriptor) != descriptor:
+            raise ValueError("staged dataset changed on resume")
     record = {
         "schema": "training-result/v1",
         "stage": "fit",
         "fit": key(spec),
         "spec": spec,
         "attempt": attempt,
-        "execution": execution,
+        "execution": dict(environment, datasets=datasets),
         "inventory": model.inventory,
     }
     state = loop.fit(
-        model, task, spec, device, start, end, previous, provenance=execution, tracked=model.mixer.named_parameters()
+        model, task, spec, device, start, end, previous, provenance=environment, tracked=model.mixer.named_parameters()
     )
     changed = state.pop("changed")
     if not changed or not all(torch.isfinite(p).all() for p in model.parameters()):
@@ -134,6 +138,7 @@ def chunk(spec, task, start, end, out, execution, prior=None):
         )
         record["artifact"]["url"] = artifacts.url(record["artifact"]["sha256"])
     else:
+        state["datasets"] = datasets
         record["resume"] = save(out / "resume.pt", state)
     return record
 

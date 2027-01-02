@@ -46,8 +46,8 @@ def test_device(method, tmp_path, monkeypatch):
     if method == "alt-16-g1":
         first, updated, restored, _ = snapshots
         n = (first.shape[1] - 2) // 2
-        assert torch.equal(first[:, :n], first[:, n:2 * n])
-        assert torch.equal(first[:, -2], first[:, -1])
+        assert not torch.equal(first[:, :n], first[:, n:2 * n])
+        assert not torch.equal(first[:, -2], first[:, -1])
         assert not torch.equal(updated[:, :n], updated[:, n:2 * n])
         assert torch.equal(restored.cpu(), resumed)
         monkeypatch.setattr(checkpoint, "construct", construct)

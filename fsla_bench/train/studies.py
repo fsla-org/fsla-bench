@@ -5,7 +5,7 @@ import re
 from dataclasses import asdict, dataclass, replace
 from itertools import product
 
-from fsla_bench.train.identity import canonical, key
+from fsla_bench.train.identity import canonical, epoch_segments, key
 
 
 @dataclass(frozen=True)
@@ -60,7 +60,7 @@ EVAL = (
     (512, 128, 3964712059, 2748567599),
     (1024, 256, 3350193721, 3831615561),
 )
-RATES = [0.001, 0.0031622776601683794, 0.01, 0.03162277660168379]
+RATES = [0.001, 0.0031622776601683794]
 
 
 def routing(widths, terms, *, bias=False):
@@ -83,7 +83,7 @@ def routing(widths, terms, *, bias=False):
     }
 
 
-def model(method, width, heads, dv, route=None, *, length=1024, copy_write_to_read=False):
+def model(method, width, heads, dv, route=None, *, length=1024):
     if (
         any(type(v) is not int for v in (width, heads, dv))
         or min(width, heads, dv) < 1
@@ -108,10 +108,6 @@ def model(method, width, heads, dv, route=None, *, length=1024, copy_write_to_re
             causal=True,
             dropout=0.0,
         )
-    if copy_write_to_read:
-        if method != "fsla" or len(route["read"]) != 1:
-            raise ValueError("write-to-read initialization requires a single FSLA read term")
-        mixer["initialization"] = "copy_write_to_read_v1"
     return {
         "width": width,
         "backbone": "zoology.LanguageModel",
@@ -146,7 +142,7 @@ def matrix(*, additional_tests=None, capacity_batch=CAPACITY_BATCH, capacity_exa
         raise ValueError("capacity batch must be 8 or 16")
     runs, names, studies = {}, {}, {}
 
-    def study(name, models, data, validation, tests, seeds, rates, epochs, device, *, early=False):
+    def study(name, models, data, validation, tests, seeds, rates, epochs, device, *, early=False, epoch_seed_stride=0):
         extra = (additional_tests or {}).get(name, {})
         if tests.keys() & extra.keys():
             raise ValueError("duplicate test condition")
@@ -165,6 +161,14 @@ def matrix(*, additional_tests=None, capacity_batch=CAPACITY_BATCH, capacity_exa
         ):
             raise ValueError("incompatible split, seed, condition name or vocabulary")
         train = {"vocab": data[0].vocab, "segments": [asdict(x) for x in data]}
+        if epoch_seed_stride:
+            train["epoch_seed_stride"] = epoch_seed_stride
+            seen = {s.seed for s in splits}
+            for epoch in range(1, epochs):
+                for draw in epoch_segments(train, epoch):
+                    if draw["seed"] in seen or not 0 <= draw["seed"] < 2**32:
+                        raise ValueError("overlapping or invalid epoch seed")
+                    seen.add(draw["seed"])
         steps = sum(math.ceil(x.examples / x.batch) for x in data)
         valid = {k: asdict(v) for k, v in validation.items()}
         roster = {}
@@ -218,8 +222,11 @@ def matrix(*, additional_tests=None, capacity_batch=CAPACITY_BATCH, capacity_exa
         tests = {"standard": replace(data, split="test", seed=data.seed + 2)}
         study(name, models, [data], validation, tests, [7], [rate], epochs, device)
 
-    def experiment(name, models, train, validation, tests, *, rates, epochs):
-        study(name, models, train, validation, tests, [123, 124, 125], rates, epochs, "cuda", early=True)
+    def experiment(name, models, train, validation, tests, *, rates, epochs, epoch_seed_stride=0):
+        study(
+            name, models, train, validation, tests, [123, 124, 125], rates, epochs, "cuda",
+            early=True, epoch_seed_stride=epoch_seed_stride,
+        )
 
     smoke = Split("train", 101, 4, 2, 16, 2, 32)
     fixture("smoke", {"cpu-reference": model("cpu-reference", 16, 2, 8, length=16)}, smoke, 0.01, 4, "cpu")
@@ -233,7 +240,7 @@ def matrix(*, additional_tests=None, capacity_batch=CAPACITY_BATCH, capacity_exa
     }
     experiment("reference", reference, train, validation, held, rates=RATES, epochs=32)
     variants = {
-        f"alt-{w}-g1": model("fsla", 128, 2, 64, routing([w] * 4, 1), length=max(LENGTHS), copy_write_to_read=True)
+        f"alt-{w}-g1": model("fsla", 128, 2, 64, routing([w] * 4, 1), length=max(LENGTHS))
         for w in (4, 8, 16)
     }
     small = {"fa4": reference["fa4-w128"], "alt-16-g1": variants["alt-16-g1"]}
@@ -252,13 +259,26 @@ def matrix(*, additional_tests=None, capacity_batch=CAPACITY_BATCH, capacity_exa
     }
     for i, load in enumerate(HIGH_LOADS):
         long_tests[f"t32768-kv{load}"] = Split("test", 6000 + i, capacity_examples, capacity_batch, 32768, load, 65536)
-    experiment("capacity", variants, long_train, long_validation, long_tests, rates=[0.001], epochs=16)
+    experiment(
+        "capacity", variants, long_train, long_validation, long_tests,
+        rates=[0.001], epochs=16, epoch_seed_stride=100_000,
+    )
     if (additional_tests or {}).keys() - studies.keys():
         raise ValueError("unknown study")
-    splits = [segment for run in runs.values() for segment in run["train"]["segments"]]
+    splits = []
+    training_inputs = {}
+    for name, run in runs.items():
+        train = run["train"]
+        epochs = run["recipe"]["epochs"] if "epoch_seed_stride" in train else 1
+        draws = [epoch_segments(train, i) for i in range(epochs)]
+        training_inputs[name] = [[key(x) for x in draw] for draw in draws]
+        splits.extend(x for draw in draws for x in draw)
     for desc in studies.values():
         splits.extend((*desc["validation"].values(), *desc["tests"].values()))
-    return {"runs": runs, "studies": studies, "datasets": {key(split): split for split in splits}}
+    return {
+        "runs": runs, "studies": studies, "training_inputs": training_inputs,
+        "datasets": {key(split): split for split in splits},
+    }
 
 
 def graph(**options):

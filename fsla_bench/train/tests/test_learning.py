@@ -89,7 +89,7 @@ def test_sources_and_coverage():
     _, s, q = positions(x, y, 1)
     assert int(s) == 1 and int(q) == 4
     studies = graph()
-    assert len(studies["studies"]["reference"]["roster"]) == 2 * 4 * 3
+    assert len(studies["studies"]["reference"]["roster"]) == 2 * 2 * 3
     capacity = studies["studies"]["capacity"]
     for condition in capacity["tests"].values():
         short = dict(condition, examples=2)

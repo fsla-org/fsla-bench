@@ -90,27 +90,14 @@ def test_fsla_learned_inputs_across_writer_blocks(monkeypatch):
         assert sum(r["samples"] for r in support[side]) == 2 * 9 * 2 * 2 * 3
 
 
-def test_capacity_initialization_copies_each_head_including_gains():
+def test_independent_router_initialization():
     import torch
 
     for width in (4, 8, 16):
-        spec = model("fsla", 32, 2, 8, routing([width] * 4, 1), copy_write_to_read=True)
-        network = Backbone(spec, 128)
-        layer = network.mixer
+        layer = Backbone(model("fsla", 32, 2, 8, routing([width] * 4, 1)), 128).mixer
         layout = layer.routing.layout()
-        n = layout.side_width
-        with torch.no_grad():
-            layer.gain_bias[:, 0].copy_(torch.tensor([1.0, -2.0]))
-            original = layer.route_W.clone()
-            network.initialize_fit()
-            assert torch.equal(layer.route_W[:, :n], original[:, :n])
-            assert torch.equal(layer.route_W[:, n:2 * n], original[:, :n])
-            assert torch.equal(layer.route_W[:, -2], original[:, -2])
-            assert torch.equal(layer.route_W[:, -1], original[:, -2])
-            assert layer.gain_bias.tolist() == [[1.0, 1.0], [-2.0, -2.0]]
-            layer.route_W[:, n:2 * n].zero_()
-            layer.route_W[:, -1].zero_()
-            layer.gain_bias[:, 1].zero_()
-            assert torch.equal(layer.route_W[:, :n], original[:, :n])
-            assert torch.equal(layer.route_W[:, -2], original[:, -2])
-            assert layer.gain_bias[:, 0].tolist() == [1.0, -2.0]
+        assert not layer.gain_bias.any() and layer.gain_bias.stride(1) == 1
+        for head in layer.route_W:
+            for i in range(layout.D):
+                assert not torch.equal(head[layout.write_columns(i)], head[layout.read_columns(0, i)])
+            assert not torch.equal(head[-2], head[-1])

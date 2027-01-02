@@ -22,7 +22,7 @@ def test_reference_resolves_zoology_declarations():
     data = pinned.data
     resolved = studies.matrix()
     ref = resolved["studies"]["reference"]
-    assert ref["rates"] == sorted({x.learning_rate for x in configs})
+    assert ref["rates"] == sorted({x.learning_rate for x in configs})[:2]
     assert ref["seeds"][0] == pinned.seed
     assert len(set(ref["seeds"])) == len(ref["seeds"])
     assert {resolved["runs"][x["run"]]["model"]["width"] for x in ref["roster"].values()} == {128}
@@ -129,9 +129,17 @@ def test_epoch_tails_cosine_and_early_checkpoint(tmp_path, monkeypatch):
         return next(scores)
 
     monkeypatch.setattr(mqar, "validation", validation)
-    a = checkpoint.measure(spec, "fit", mqar, {"start": 0, "end": 2}, {}, tmp_path / "first")
+    first = {"datasets": {"train0": "a", "valid": "v"}}
+    second = {"datasets": {"train1": "b", "valid": "v"}}
+    a = checkpoint.measure(spec, "fit", mqar, {"start": 0, "end": 2}, first, tmp_path / "first")
     assert "resume" in a and "artifact" not in a
-    b = checkpoint.measure(spec, "fit", mqar, {"start": 2, "end": 4}, {}, tmp_path / "early", tmp_path / "first")
+    with pytest.raises(ValueError, match="dataset changed"):
+        checkpoint.measure(
+            spec, "fit", mqar, {"start": 2, "end": 4}, {"datasets": {"valid": "changed"}},
+            tmp_path / "changed", tmp_path / "first",
+        )
+    b = checkpoint.measure(spec, "fit", mqar, {"start": 2, "end": 4}, second, tmp_path / "early", tmp_path / "first")
+    assert b["execution"]["datasets"] == first["datasets"] | second["datasets"]
     assert b["step"] == 4 and "artifact" in b
     assert [s["examples"] for s in b["history"]] == [2, 1, 2, 1]
     assert b["history"][2]["lr"] == pytest.approx(0.01 * (1 + np.cos(np.pi / 4)) / 2)
@@ -201,7 +209,8 @@ def test_staged_split_identity_and_parity(tmp_path, vocab):
         staged([again])
 
 
-def test_staged_multiepoch_resume_preserves_every_update(tmp_path, monkeypatch):
+@pytest.mark.parametrize("stride", [0, 100_000])
+def test_staged_multiepoch_resume_preserves_every_update(tmp_path, monkeypatch, stride):
     from fsla_bench.train import dataset
     from fsla_bench.train.identity import key
     from fsla_bench.train.mqar import staged
@@ -210,16 +219,28 @@ def test_staged_multiepoch_resume_preserves_every_update(tmp_path, monkeypatch):
     smoke = m["studies"]["smoke"]
     spec = m["runs"][next(iter(smoke["roster"].values()))["run"]]
     spec["recipe"]["stop"] = {"metric": "valid/accuracy", "threshold": 0.99, "validation": smoke["validation"]}
-    paths = []
-    for split in [*spec["train"]["segments"], *smoke["validation"].values(), *smoke["tests"].values()]:
-        path = tmp_path / f"data.{key(split)}.pt"
-        dataset.build(split, path)
-        paths.append(path)
+    from fsla_bench.train.identity import epoch_segments
+
+    if stride:
+        spec["train"]["epoch_seed_stride"] = stride
+    draws = [epoch_segments(spec["train"], i)[0] for i in range(4)]
+    assert len({x["seed"] for x in draws}) == (4 if stride else 1)
+    fixed = [*smoke["validation"].values(), *smoke["tests"].values()]
+
+    def inputs(splits):
+        return [tmp_path / f"data.{k}.pt" for k in dict.fromkeys(map(key, splits))]
+
+    paths = inputs(draws + fixed)
+    for split in draws + fixed:
+        path, = inputs([split])
+        if not path.exists():
+            dataset.build(split, path)
     monkeypatch.setattr(dataset, "generate", lambda _: pytest.fail("worker regenerated a split"))
 
     def run(start, end, previous=None):
         model, device = checkpoint.construct(spec)
-        return loop.fit(model, staged(paths), spec, device, start, end, previous)
+        chunk = inputs(draws[start // 2:end // 2] + fixed)
+        return loop.fit(model, staged(chunk), spec, device, start, end, previous)
 
     full = run(0, 8)
     part = run(0, 4)
@@ -251,12 +272,28 @@ def test_split_reuse_across_configurations():
     assert shared.isdisjoint(key(x) for x in ref["tests"].values())
 
 
+def test_capacity_draws_are_shared_across_fits_and_disjoint_across_epochs():
+    g = studies.graph()
+    cap = g["studies"]["capacity"]
+    runs = [r["run"] for r in cap["roster"].values()]
+    epochs = g["training_inputs"][runs[0]]
+    assert all(g["training_inputs"][run] == epochs for run in runs)
+    assert len(epochs) == 16 and len({k for epoch in epochs for k in epoch}) == 64
+    for i, epoch in enumerate(epochs):
+        splits = [g["datasets"][k] for k in epoch]
+        assert [s["seed"] for s in splits] == [3000 + j + i * 100_000 for j in range(4)]
+        assert [s["pairs"] for s in splits] == [32, 128, 512, 1024]
+    collision = studies.Split("test", 103000, 8, 8, 8192, 32, 65536)
+    with pytest.raises(ValueError, match="epoch seed"):
+        studies.graph(additional_tests={"capacity": {"collision": collision}})
+
+
 def test_paper_matrix_and_workload_controls():
     from itertools import product
 
     g = studies.graph()
     ref, capacity = (g["studies"][s] for s in ("reference", "capacity"))
-    assert len(ref["roster"]) == 24 and len(capacity["roster"]) == 9
+    assert len(ref["roster"]) == 12 and len(capacity["roster"]) == 9
     assert len(ref["cases"]) == 42 and len(capacity["cases"]) == 171
     selected = {(slot["config"], slot["seed"]) for study in (ref, capacity) for slot in study["roster"].values()}
     assert len(selected) == 15
@@ -316,7 +353,7 @@ def test_all_mqar_fsla_factors_alternate_entmax_two_and_softmax():
                 assert route["widths"] == [16] * 4 and len(route["read"]) == 1
                 assert "initialization" not in mixer
             else:
-                assert len(route["read"]) == 1 and mixer["initialization"] == "copy_write_to_read_v1"
+                assert len(route["read"]) == 1 and "initialization" not in mixer
         assert seen
 
 
