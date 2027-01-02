@@ -4,6 +4,7 @@ load("@rules_cc//cc:find_cc_toolchain.bzl", "use_cc_toolchain")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 
 Product = provider(doc = "A verified input or measured product.", fields = {"directory": "the stage's directory"})
+ScoreGroup = provider(doc = "Individually addressable score products.", fields = {"members": "observation name to directory"})
 Selection = provider(doc = "A frozen decision derived on the host.", fields = {"file": "selection JSON"})
 
 def _request(ctx, spec):
@@ -54,7 +55,16 @@ def _step(ctx):
     before = ctx.attr.before[Product].directory if ctx.attr.before else None
     resume = before and spec["stage"] == "fit"
     replay = spec["stage"] == "replay"
-    out = ctx.actions.declare_file(ctx.label.name + ".pt") if replay else ctx.actions.declare_directory(ctx.label.name + ".product")
+    grouped = spec["stage"] == "score"
+    members = {}
+    out = None
+    if grouped:
+        members = {name: ctx.actions.declare_directory(name + ".product") for name in spec["cases"]}
+        spec["outputs"] = {name: f.path for name, f in members.items()}
+    elif replay:
+        out = ctx.actions.declare_file(ctx.label.name + ".pt")
+    else:
+        out = ctx.actions.declare_directory(ctx.label.name + ".product")
     raw = ctx.actions.declare_directory(ctx.label.name + ".chunk") if resume else out
     sources = list(ctx.files.sources)
     paths = "."
@@ -73,7 +83,7 @@ def _step(ctx):
     own = device_backend(ctx) if ctx.attr._gpu else None
     inputs = [env.key, request] + ctx.files.sources + ctx.files.native + ctx.files.datasets + (own.inputs if own else [])
     tools = jit.files if jit else []
-    args = ["-m", ctx.attr.worker, request.path, raw.path, before.path if before else "", env.key.path] + [f.path for f in sources]
+    args = ["-m", ctx.attr.worker, request.path, raw.path if raw else "", before.path if before else "", env.key.path] + [f.path for f in sources]
     runtime = {"PYTHONPATH": paths, "OMP_NUM_THREADS": "1", "PYTHONDONTWRITEBYTECODE": "1"} | (own.env if own else {"CUDA_VISIBLE_DEVICES": ""})
     if resume:
         ctx.actions.map_directory(
@@ -101,12 +111,14 @@ def _step(ctx):
             executable = env.tool,
             inputs = depset(inputs + ([before] if before else []), transitive = tools),
             arguments = args,
-            outputs = [out],
+            outputs = members.values() if grouped else [out],
             env = runtime,
             exec_group = DEVICE if own else None,
-            mnemonic = "ReconstructMixerInput" if replay else "TrainingStep",
+            mnemonic = "ScoreCheckpoint" if grouped else "ReconstructMixerInput" if replay else "TrainingStep",
             progress_message = "Running %{label}",
         )
+    if grouped:
+        return [DefaultInfo(files = depset(members.values())), ScoreGroup(members = members)]
     return [DefaultInfo(files = depset([out]))] + ([] if replay else [Product(directory = out)])
 
 _STEP = {
@@ -131,6 +143,15 @@ device_step = rule(
     exec_groups = DEVICE_EXEC_GROUPS,
     toolchains = use_cc_toolchain(),
 )
+
+
+def _score_member(ctx):
+    out = ctx.attr.group[ScoreGroup].members[ctx.label.name]
+    return [DefaultInfo(files = depset([out])), Product(directory = out)]
+
+score_member = rule(implementation = _score_member, attrs = {
+    "group": attr.label(mandatory = True, providers = [ScoreGroup]),
+})
 
 def _host(ctx):
     env = environment(ctx)

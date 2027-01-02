@@ -1,6 +1,7 @@
 """Exercise fit, interruption and independent held-out scoring with the CPU reference."""
 
 import copy
+from pathlib import Path
 
 import pytest
 import torch
@@ -105,12 +106,14 @@ def test_designated_queries_only():
         task.score(Predict(), split, "cpu")
 
 
-def test_end_to_end(tmp_path):
+def test_end_to_end(tmp_path, monkeypatch):
     from fsla_devtools.results import store_step
+    from fsla_devtools.results.artifacts import describe
     from fsla_devtools.results.store import label_path
 
     from fsla_bench.train import checkpoint as ck
-    from fsla_bench.train import evidence, host
+    from fsla_bench.train import evidence, host, score
+    from fsla_bench.train.dataset import build
     from fsla_bench.train.identity import key
 
     spec, study, _ = small()
@@ -145,16 +148,37 @@ def test_end_to_end(tmp_path):
     weights.write_bytes(remote[ref["artifact"]["url"]])
     assert not list(store.rglob("*.pt"))
     host.fetch({"status": "ok", "checkpoint": ref}, weights, tmp_path / "validate")
-    ck.measure(
-        spec,
-        "validate",
-        mqar,
-        {"split": study["validation"]["standard"], "window": study["window"]},
-        {},
-        tmp_path / "counts",
-        tmp_path / "validate",
-    )
-    record("validate." + run + ".standard", tmp_path / "counts")
+    env = tmp_path / "env"
+    env.write_text("test worker")
+    sources = [Path(score.__file__)]
+    reloads = []
+    reload_model = ck.reload_model
+
+    def reload_once(*args):
+        reloads.append(args[1]["artifact"])
+        return reload_model(*args)
+
+    monkeypatch.setattr(ck, "reload_model", reload_once)
+
+    def action(kind, splits, **checkpoint):
+        cases, outputs, datasets = {}, {}, []
+        for name, split in splits.items():
+            cases[name] = {"split": split, "window": study["window"]}
+            outputs[name] = str(tmp_path / (kind + "." + name))
+            dataset = tmp_path / f"data.{key(split)}.pt"
+            build(split, dataset)
+            datasets.append(str(dataset))
+        return dict(kind=kind, cases=cases, outputs=outputs, datasets=datasets, **checkpoint)
+
+    validation = action("validate", study["validation"], spec=spec)
+    score.score(validation, tmp_path / "validate", env, sources)
+    assert reloads == [ref["artifact"]]
+    target = "validate." + run + ".standard"
+    record(target, Path(validation["outputs"]["standard"]))
+    val = study["validation"]["standard"]
+    expected = ck.measure(spec, "validate", mqar, {"split": val, "window": study["window"]},
+                          {}, tmp_path / "valid-standalone", tmp_path / "validate")
+    assert records[target]["counts"] == expected["counts"]
     frozen = evidence.select(study, records)
     winner = frozen["configs"]["cpu-reference"]["winners"]["7"]
     assert winner == ref
@@ -169,10 +193,49 @@ def test_end_to_end(tmp_path):
     study = expanded["studies"]["smoke"]
     assert expanded["runs"][run] == spec
     assert evidence.select(study, records) == frozen
+    grouped = action("evaluate", study["tests"], options={key(spec): spec})
+    with pytest.raises(ValueError, match="wrong split"):
+        score.score(dict(grouped, kind="validate", spec=spec), tmp_path / "validate", env, sources)
+    with pytest.raises(ValueError, match="staged dataset set"):
+        score.score(dict(grouped, datasets=grouped["datasets"][:-1]), tmp_path / "evaluate", env, sources)
+    assert len(reloads) == 2
+    score.score(grouped, tmp_path / "evaluate", env, sources)
+    assert reloads == [ref["artifact"]] * 3
+    attempts = set()
     for name, split in study["tests"].items():
-        action = {"split": split, "window": study["window"]}
-        ck.measure(spec, "evaluate", mqar, action, {}, tmp_path / "held", tmp_path / "evaluate")
-        record("evaluate.smoke.cpu-reference.7." + name, tmp_path / "held")
+        target = "evaluate.smoke.cpu-reference.7." + name
+        record(target, Path(grouped["outputs"][name]))
+        grouped_row = records[target]
+        single = ck.measure(
+            spec, "evaluate", mqar, {"split": split, "window": study["window"]},
+            {}, tmp_path / "held", tmp_path / "evaluate",
+        )
+        assert grouped_row["counts"] == single["counts"]
+        dataset = f"data.{key(split)}.pt"
+        assert grouped_row["execution"]["datasets"] == {dataset: describe(tmp_path / dataset)}
+        attempts.add(grouped_row["attempt"])
+    assert len(attempts) == len(study["tests"])
+
+    original_score = Task.score
+
+    def nonfinite(self, model, split, device):
+        if split == study["tests"]["standard"]:
+            raise FloatingPointError("injected nonfinite score")
+        return original_score(self, model, split, device)
+
+    monkeypatch.setattr(Task, "score", nonfinite)
+    score.score(grouped, tmp_path / "evaluate", env, sources)
+    bad = host.read(grouped["outputs"]["standard"] + "/record.json")
+    good = host.read(grouped["outputs"]["long"] + "/record.json")
+    assert bad["status"] == "failed" and "counts" not in bad
+    assert good["counts"] == records["evaluate.smoke.cpu-reference.7.long"]["counts"]
+    assert bad["attempt"] != good["attempt"]
+
+    # A declared filename does not legitimize another split's data.
+    paths = [Path(p) for p in grouped["datasets"]]
+    paths[0].write_bytes(paths[1].read_bytes())
+    with pytest.raises(ValueError, match="dataset identity"):
+        score.score(grouped, tmp_path / "evaluate", env, sources)
     assert frozen == evidence.select(study, records)
     weights.unlink()
     table = evidence.report(study, frozen, records, "smoke")

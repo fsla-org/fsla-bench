@@ -2,7 +2,7 @@
 load("@bench_env//:flags.bzl", "VENV")
 load("@bench_groups//:groups.bzl", "DRAW", "LEARNING", "PINS", "WEIGHTS")
 load("@fsla_devtools//bazel:defs.bzl", "cell", "device_routing", "device_session", "store_samples", "timing_entry")
-load("//bazel:defs.bzl", "descriptor", "device_step", "evidence", "host_step", "timing_bundle", "training_data")
+load("//bazel:defs.bzl", "descriptor", "device_step", "evidence", "host_step", "score_member", "timing_bundle", "training_data")
 
 load("//measure:policy.bzl", "ACTIONS", "PROCESSES", "REPS", "ROUNDS", "TIMING_NEEDS")
 
@@ -36,6 +36,9 @@ def _datasets_impl(name, visibility):
 datasets = macro(implementation = _datasets_impl)
 
 def _inputs(request, spec):
+    if request["stage"] == "score":
+        splits = {json.encode(case["split"]): case["split"] for case in request["cases"].values()}
+        return splits.values()
     if request["stage"] != "fit":
         return [request["split"]]
     stop = spec["recipe"]["stop"]
@@ -68,14 +71,18 @@ def _layer_files(spec):
 def _worker(name, request, spec, before, timeout_s = 360):
     native = spec["model"]["blocks"][1]["method"] == "fsla"
     modules = ["loop", "mqar", "model", "checkpoint"]
+    worker = "checkpoint"
     if request["stage"] in ("routing", "replay"):
         modules.append("learned")
+    if request["stage"] == "score":
+        worker = "score"
+        modules.append(worker)
     gpu = spec["device"] == "cuda"
     step = device_step if gpu else host_step
     step(
         name = name,
         venv = VENV,
-        worker = "fsla_bench.train.checkpoint",
+        worker = "fsla_bench.train." + worker,
         spec = json.encode(request),
         before = before,
         sources = _ROOT + _layer_files(spec) + ["//fsla_bench/train:" + m + ".py" for m in modules] + (_SCREEN if request["stage"] in ("routing", "replay") else []),
@@ -129,22 +136,33 @@ def _winner(study, fields):
     key = study + "." + fields["config"] + "." + str(fields["seed"])
     return _weights(WEIGHTS["selected"].get(key))
 
+def _score_group(label, before, request, spec, visibility):
+    _worker(label + ".scores", dict(request, stage = "score"), spec, before)
+    for case in request["cases"]:
+        score_member(name = case, group = ":" + label + ".scores", tags = _MANUAL)
+        _publish(case[:-len(".observation")], ":" + case, visibility)
+
+def _score_cases(name, entries):
+    return {
+        name + "." + case + ".observation": dict(split = fields["split"], window = fields["window"])
+        for case, fields in entries.items()
+    }
+
 def _validate_impl(name, visibility):
-    for case, desc in LEARNING["validations"].items():
-        label = name + "." + case
-        spec = _RUNS[desc["run"]]
-        target = "fit." + desc["run"]
+    for run, members in LEARNING["score_groups"]["validate"].items():
+        label = name + "." + run
+        entries = {case: LEARNING["validations"][case] for case in members}
+        target = "fit." + run
         evidence(
             name = label + ".input",
-            spec = json.encode(dict(stage = "validation_input", target = target, identity = desc["identity"])),
+            spec = json.encode(dict(stage = "validation_input", target = target, identity = entries.values()[0]["identity"])),
             records = _records([target]),
             weights = _weights(target),
             tags = _MANUAL,
             **_HOST
         )
-        _worker(label + ".observation", dict(stage = "validate", spec = spec, split = desc["split"], window = desc["window"]),
-                spec, ":" + label + ".input")
-        _publish(label, ":" + label + ".observation", visibility)
+        request = dict(kind = "validate", spec = _RUNS[run], cases = _score_cases(name, entries))
+        _score_group(label, ":" + label + ".input", request, _RUNS[run], visibility)
 
 validate = macro(implementation = _validate_impl)
 
@@ -178,6 +196,29 @@ def _offline_impl(name, visibility):
         )
 
 offline = macro(implementation = _offline_impl)
+
+def _evaluate_impl(name, visibility):
+    cases = {study + "." + case: fields for study, desc in _STUDIES.items() for case, fields in desc["cases"].items()}
+    inputs = {}
+    for group, members in LEARNING["score_groups"]["evaluate"].items():
+        study = group.split(".")[0]
+        fields = cases[members[0]]
+        source = name + "." + study + "." + fields["config"] + "." + str(fields["seed"]) + ".input"
+        if source not in inputs:
+            evidence(
+                name = source,
+                spec = json.encode(dict(stage = "test_input", config = fields["config"], seed = fields["seed"])),
+                selected = ":select." + study,
+                weights = _winner(study, fields),
+                tags = _MANUAL,
+                **_HOST
+            )
+            inputs[source] = True
+        entries = {case: cases[case] for case in members}
+        request = dict(kind = "evaluate", options = fields["options"], cases = _score_cases(name, entries))
+        _score_group(name + "." + group, ":" + source, request, fields["options"].values()[0], visibility)
+
+evaluate = macro(implementation = _evaluate_impl)
 
 def _observe_impl(name, visibility):
     for study, desc in _STUDIES.items():
