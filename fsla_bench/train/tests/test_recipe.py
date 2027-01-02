@@ -313,7 +313,7 @@ def test_all_mqar_fsla_factors_alternate_entmax_two_and_softmax():
             assert route["write"]["levels"] == [sparse, dense, sparse, dense]
             assert all(term["levels"] == [dense, sparse, dense, sparse] for term in route["read"])
             if name == "reference":
-                assert route["widths"] == [16] * 4 and len(route["read"]) == 4
+                assert route["widths"] == [16] * 4 and len(route["read"]) == 1
                 assert "initialization" not in mixer
             else:
                 assert len(route["read"]) == 1 and mixer["initialization"] == "copy_write_to_read_v1"

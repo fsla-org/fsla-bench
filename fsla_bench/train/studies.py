@@ -228,7 +228,7 @@ def matrix(*, additional_tests=None, capacity_batch=CAPACITY_BATCH, capacity_exa
     held = {f"kv{k}": Split("test", seed, 1000, 32, t, k, 8192) for t, k, _, seed in EVAL}
     reference = {
         f"{method}-w128": model(method, 128, 2, 64,
-                                  routing([16] * 4, 4) if method == "fsla" else None)
+                                  routing([16] * 4, 1) if method == "fsla" else None)
         for method in ("fa4", "fsla")
     }
     experiment("reference", reference, train, validation, held, rates=RATES, epochs=32)

@@ -29,9 +29,9 @@ A GPU run requires explicit device enablement and a candidate checkout for FSLA.
 The reference study follows the [original Zoology sweep](https://github.com/HazyResearch/zoology/blob/1ad20d193b6113cae1e8f3c655c300d7b4b3f4bb/zoology/experiments/mqar_example_configs/original_mqar_configs.py)
 as resolved by the pinned Zoology fork. Use its width-128 setting with two heads and
 64 value channels per head. Compare native FA4 and FSLA with four
-levels of width 16 and four terms. All MQAR FSLA models alternate entmax with
+levels of width 16 and one read term per head. All MQAR FSLA models alternate entmax with
 alpha 2.0 and softmax. Writers use entmax at levels 1 and 3, readers at 2 and 4.
-All other levels use softmax. Reference mixers use native initialization.
+All other levels use softmax. Reference FSLA initializes read and write projections independently using the native defaults.
 Synthetic timing gain settings have no effect on these fits. The device fixture
 exercises the capacity model's one-term initialization.
 
@@ -260,7 +260,7 @@ For a first run use a private prefix of a real fit. The following targets select
 | Study | Method | First prefix |
 | --- | --- | --- |
 | Reference | FA4 | `//train:fit.fa4-w128-52fba04b9ab8d9b1.step1414` |
-| Reference | FSLA 16⁴ G4 | `//train:fit.fsla-w128-0504e644eee868cd.step1414` |
+| Reference | FSLA 16⁴ G1 | `//train:fit.fsla-w128-53f654801cc9e3bc.step1414` |
 | Capacity | FSLA 4⁴ G1 | `//train:fit.alt-4-g1-349ffd551103c672.step2048` |
 | Capacity | FSLA 8⁴ G1 | `//train:fit.alt-8-g1-3ddacce338705bed.step2048` |
 | Capacity | FSLA 16⁴ G1 | `//train:fit.alt-16-g1-30ff28329ca161ad.step2048` |
