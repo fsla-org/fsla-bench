@@ -206,7 +206,7 @@
         "bzlTransitiveDigest": "n8ropJ44OSME/cS4Ya8ACq4TEpASAH24myuNMQ/PQZQ=",
         "usagesDigest": "tUSgEhmRc0ScAuCHWAaeXqlYjkVeOeWv+vQaNnhkcIw=",
         "recordedInputs": [
-          "FILE:@@//train/pins.json 8143699ddc6cb0480d2f97221c2045e57439e25116a6e0cc986b7d27468ebdb4",
+          "FILE:@@//train/pins.json 8feaaae03b17532379a444c226ba4c89177d11bf93d84a430d7abd0cd3e6fc67",
           "REPO_MAPPING:,training_data fsla_devtools++environment+training_data"
         ],
         "generatedRepoSpecs": {
