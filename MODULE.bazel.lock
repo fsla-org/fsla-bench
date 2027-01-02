@@ -206,12 +206,139 @@
         "bzlTransitiveDigest": "n8ropJ44OSME/cS4Ya8ACq4TEpASAH24myuNMQ/PQZQ=",
         "usagesDigest": "tUSgEhmRc0ScAuCHWAaeXqlYjkVeOeWv+vQaNnhkcIw=",
         "recordedInputs": [
-          "FILE:@@//train/pins.json 83ac23da9f0bb7a9c5384f79cec19ff7b1b97f15aa8990389de5c7c047568ec0"
+          "FILE:@@//train/pins.json 8143699ddc6cb0480d2f97221c2045e57439e25116a6e0cc986b7d27468ebdb4",
+          "REPO_MAPPING:,training_data fsla_devtools++environment+training_data"
         ],
         "generatedRepoSpecs": {
           "bench_groups": {
             "repoRuleId": "@@//bazel:private/groups.bzl%_groups_repo",
             "attributes": {}
+          },
+          "checkpoint_fit.alt-16-g1-274cd17f35bbdd98": {
+            "repoRuleId": "@@//bazel:private/groups.bzl%_weights_repo",
+            "attributes": {
+              "result": "@@fsla_devtools++environment+training_data//:records/fsla_bench/train/fit.alt-16-g1-274cd17f35bbdd98/20270102T063950Z-705337-f68deece/output.json"
+            }
+          },
+          "checkpoint_fit.alt-16-g1-884659a9acd72b6e": {
+            "repoRuleId": "@@//bazel:private/groups.bzl%_weights_repo",
+            "attributes": {
+              "result": "@@fsla_devtools++environment+training_data//:records/fsla_bench/train/fit.alt-16-g1-884659a9acd72b6e/20270102T060217Z-503469-f3bbbd2f/output.json"
+            }
+          },
+          "checkpoint_fit.alt-16-g1-be5db3cf1f171d58": {
+            "repoRuleId": "@@//bazel:private/groups.bzl%_weights_repo",
+            "attributes": {
+              "result": "@@fsla_devtools++environment+training_data//:records/fsla_bench/train/fit.alt-16-g1-be5db3cf1f171d58/20270102T052602Z-807135-48b3150e/output.json"
+            }
+          },
+          "checkpoint_fit.alt-4-g1-39419fcae4de9a61": {
+            "repoRuleId": "@@//bazel:private/groups.bzl%_weights_repo",
+            "attributes": {
+              "result": "@@fsla_devtools++environment+training_data//:records/fsla_bench/train/fit.alt-4-g1-39419fcae4de9a61/20270102T053718Z-648369-1826d901/output.json"
+            }
+          },
+          "checkpoint_fit.alt-4-g1-632d179c15a81707": {
+            "repoRuleId": "@@//bazel:private/groups.bzl%_weights_repo",
+            "attributes": {
+              "result": "@@fsla_devtools++environment+training_data//:records/fsla_bench/train/fit.alt-4-g1-632d179c15a81707/20270102T061532Z-910407-5732d772/output.json"
+            }
+          },
+          "checkpoint_fit.alt-4-g1-fe7cf2f774db4717": {
+            "repoRuleId": "@@//bazel:private/groups.bzl%_weights_repo",
+            "attributes": {
+              "result": "@@fsla_devtools++environment+training_data//:records/fsla_bench/train/fit.alt-4-g1-fe7cf2f774db4717/20270102T064800Z-381529-43ada1fe/output.json"
+            }
+          },
+          "checkpoint_fit.alt-8-g1-549c725169b87579": {
+            "repoRuleId": "@@//bazel:private/groups.bzl%_weights_repo",
+            "attributes": {
+              "result": "@@fsla_devtools++environment+training_data//:records/fsla_bench/train/fit.alt-8-g1-549c725169b87579/20270102T062653Z-217279-15d0aae4/output.json"
+            }
+          },
+          "checkpoint_fit.alt-8-g1-a7840015b6a5770f": {
+            "repoRuleId": "@@//bazel:private/groups.bzl%_weights_repo",
+            "attributes": {
+              "result": "@@fsla_devtools++environment+training_data//:records/fsla_bench/train/fit.alt-8-g1-a7840015b6a5770f/20270102T070201Z-156566-5bf624be/output.json"
+            }
+          },
+          "checkpoint_fit.alt-8-g1-b0ea045b678ae843": {
+            "repoRuleId": "@@//bazel:private/groups.bzl%_weights_repo",
+            "attributes": {
+              "result": "@@fsla_devtools++environment+training_data//:records/fsla_bench/train/fit.alt-8-g1-b0ea045b678ae843/20270102T055049Z-018049-0ec2865b/output.json"
+            }
+          },
+          "checkpoint_fit.fa4-w128-3db248e13433d59f": {
+            "repoRuleId": "@@//bazel:private/groups.bzl%_weights_repo",
+            "attributes": {
+              "result": "@@fsla_devtools++environment+training_data//:records/fsla_bench/train/fit.fa4-w128-3db248e13433d59f/20270102T055014Z-599311-b2b1162b/output.json"
+            }
+          },
+          "checkpoint_fit.fa4-w128-52fba04b9ab8d9b1": {
+            "repoRuleId": "@@//bazel:private/groups.bzl%_weights_repo",
+            "attributes": {
+              "result": "@@fsla_devtools++environment+training_data//:records/fsla_bench/train/fit.fa4-w128-52fba04b9ab8d9b1/20270102T051818Z-936101-6f63d2ae/output.json"
+            }
+          },
+          "checkpoint_fit.fa4-w128-b6054af27b6c2935": {
+            "repoRuleId": "@@//bazel:private/groups.bzl%_weights_repo",
+            "attributes": {
+              "result": "@@fsla_devtools++environment+training_data//:records/fsla_bench/train/fit.fa4-w128-b6054af27b6c2935/20270102T061459Z-051075-db4e3a9a/output.json"
+            }
+          },
+          "checkpoint_fit.fa4-w128-bf896ffb74535612": {
+            "repoRuleId": "@@//bazel:private/groups.bzl%_weights_repo",
+            "attributes": {
+              "result": "@@fsla_devtools++environment+training_data//:records/fsla_bench/train/fit.fa4-w128-bf896ffb74535612/20270102T063917Z-253527-d55bca79/output.json"
+            }
+          },
+          "checkpoint_fit.fa4-w128-c30b06da26d32bbf": {
+            "repoRuleId": "@@//bazel:private/groups.bzl%_weights_repo",
+            "attributes": {
+              "result": "@@fsla_devtools++environment+training_data//:records/fsla_bench/train/fit.fa4-w128-c30b06da26d32bbf/20270102T052124Z-578571-39d3cbe6/output.json"
+            }
+          },
+          "checkpoint_fit.fa4-w128-daab33e4f700dff7": {
+            "repoRuleId": "@@//bazel:private/groups.bzl%_weights_repo",
+            "attributes": {
+              "result": "@@fsla_devtools++environment+training_data//:records/fsla_bench/train/fit.fa4-w128-daab33e4f700dff7/20270102T070444Z-461363-64a25a2d/output.json"
+            }
+          },
+          "checkpoint_fit.fsla-w128-2ecd3b5d75735bef": {
+            "repoRuleId": "@@//bazel:private/groups.bzl%_weights_repo",
+            "attributes": {
+              "result": "@@fsla_devtools++environment+training_data//:records/fsla_bench/train/fit.fsla-w128-2ecd3b5d75735bef/20270102T062817Z-221674-ce57d50c/output.json"
+            }
+          },
+          "checkpoint_fit.fsla-w128-53f654801cc9e3bc": {
+            "repoRuleId": "@@//bazel:private/groups.bzl%_weights_repo",
+            "attributes": {
+              "result": "@@fsla_devtools++environment+training_data//:records/fsla_bench/train/fit.fsla-w128-53f654801cc9e3bc/20270102T051935Z-103696-c7b75a8e/output.json"
+            }
+          },
+          "checkpoint_fit.fsla-w128-60f80a3ec211e38f": {
+            "repoRuleId": "@@//bazel:private/groups.bzl%_weights_repo",
+            "attributes": {
+              "result": "@@fsla_devtools++environment+training_data//:records/fsla_bench/train/fit.fsla-w128-60f80a3ec211e38f/20270102T053833Z-939291-8d6fc887/output.json"
+            }
+          },
+          "checkpoint_fit.fsla-w128-9bb153eb4689a9d6": {
+            "repoRuleId": "@@//bazel:private/groups.bzl%_weights_repo",
+            "attributes": {
+              "result": "@@fsla_devtools++environment+training_data//:records/fsla_bench/train/fit.fsla-w128-9bb153eb4689a9d6/20270102T060335Z-001657-6c5ec740/output.json"
+            }
+          },
+          "checkpoint_fit.fsla-w128-b480acfeda23b35c": {
+            "repoRuleId": "@@//bazel:private/groups.bzl%_weights_repo",
+            "attributes": {
+              "result": "@@fsla_devtools++environment+training_data//:records/fsla_bench/train/fit.fsla-w128-b480acfeda23b35c/20270102T071806Z-124802-f4d5e58c/output.json"
+            }
+          },
+          "checkpoint_fit.fsla-w128-f3c78409b533bd35": {
+            "repoRuleId": "@@//bazel:private/groups.bzl%_weights_repo",
+            "attributes": {
+              "result": "@@fsla_devtools++environment+training_data//:records/fsla_bench/train/fit.fsla-w128-f3c78409b533bd35/20270102T064913Z-470343-739a0a8c/output.json"
+            }
           }
         }
       }
